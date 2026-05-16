@@ -1329,31 +1329,42 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
         });
 
         const tokenData = await tokenRes.json();
-        
-        if (tokenData.error) {
+        console.log("TikTok token exchange result:", tokenData);
+
+        if (tokenData.error || !tokenData.access_token) {
             console.error("TikTok Token Error:", tokenData);
             return res.redirect("/settings?error=tiktok_token_failed");
         }
 
-        // Get TikTok profile info (to get username/ID)
-        const userRes = await fetch("https://open.tiktokapis.com/v2/user/info/", {
-            headers: {
-                "Authorization": `Bearer ${tokenData.access_token}`
+        // Get TikTok profile info (v2 requires explicit `fields` query param)
+        const userRes = await fetch(
+            "https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,display_name,avatar_url",
+            {
+                headers: {
+                    "Authorization": `Bearer ${tokenData.access_token}`
+                }
             }
-        });
+        );
         const userData = await userRes.json();
-        const user = userData.data?.user;
+        console.log("TikTok user profile result:", userData);
 
-        if (supabase && user) {
-            await supabase.from("connected_accounts").upsert({
+        const user = userData?.data?.user;
+        if (!user || !user.open_id) {
+            console.error("TikTok Profile Fetch Failed:", userData);
+            return res.redirect("/settings?error=tiktok_profile_failed");
+        }
+
+        if (supabase) {
+            const upsertResult = await supabase.from("connected_accounts").upsert({
                 platform: "tiktok",
                 platform_account_id: user.open_id,
-                username: user.display_name || user.username,
+                username: user.display_name,
                 access_token: tokenData.access_token,
                 refresh_token: tokenData.refresh_token,
                 token_expires_at: new Date(Date.now() + (tokenData.expires_in || 3600) * 1000).toISOString(),
                 is_active: true
             }, { onConflict: "platform,platform_account_id" });
+            console.log("TikTok Supabase upsert result:", upsertResult);
         }
 
         res.redirect("/settings?success=tiktok_connected");
