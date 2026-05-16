@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { 
   Video, 
   Clock, 
@@ -29,7 +30,7 @@ import { StatCard, SectionHeader, GlassCard, Badge } from '../components/ui/Card
 import { useStore } from '../store/useStore';
 import { QuotaMonitor } from '../components/QuotaMonitor';
 import { formatNumber, cn } from '../lib/utils';
-import { format } from 'date-fns';
+import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
 import { 
   AreaChart, 
   Area, 
@@ -40,7 +41,8 @@ import {
   ResponsiveContainer
 } from 'recharts';
 
-export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string) => void }) {
+export default function Dashboard() {
+  const navigate = useNavigate();
   const { 
     stats, 
     contents, 
@@ -90,15 +92,25 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
   useEffect(() => {
     const calculateTime = () => {
       const upcoming = [...scheduledQueue]
-        .filter(i => i.status === 'queued')
-        .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())[0];
+        .filter(i => i.status === 'queued' && isValidScheduledAt(i.scheduledAt))
+        .sort((a, b) => {
+          const aTime = parseScheduledAt(a.scheduledAt)?.getTime() ?? Infinity;
+          const bTime = parseScheduledAt(b.scheduledAt)?.getTime() ?? Infinity;
+          return aTime - bTime;
+        })[0];
 
       if (!upcoming) {
         setNextPostTimer('No upcoming posts');
         return;
       }
 
-      const target = new Date(upcoming.scheduledAt).getTime();
+      const upcomingDate = parseScheduledAt(upcoming.scheduledAt);
+      if (!upcomingDate) {
+        setNextPostTimer('No upcoming posts');
+        return;
+      }
+
+      const target = upcomingDate.getTime();
       const now = new Date().getTime();
       const diff = target - now;
 
@@ -373,7 +385,7 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-black text-neo-text uppercase tracking-widest">Active Queue</h3>
               <button 
-                onClick={() => onChangeTab?.('queue')}
+                onClick={() => navigate('/queue')}
                 className="text-xs text-brand-purple font-black hover:underline transition-all"
               >
                 Queue Manager
@@ -424,7 +436,7 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
                             {item.platform === 'instagram' && <Instagram size={10} className="text-purple-600" />}
                           </div>
                         </div>
-                        <span className="text-[10px] text-neo-text/50 font-bold">Planned: {format(new Date(item.scheduledAt), 'MMM dd @ HH:mm')}</span>
+                        <span className="text-[10px] text-neo-text/50 font-bold">Planned: {formatScheduledAt(item.scheduledAt, 'MMM dd @ HH:mm')}</span>
                       </div>
                     </div>
                     
@@ -525,7 +537,7 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
 
             <div 
               className="p-6 rounded-lg bg-neo-surface border-3 border-neo-border group cursor-pointer hover:bg-brand-lime/10 transition-all"
-              onClick={() => onChangeTab?.('health')}
+              onClick={() => navigate('/health')}
               style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
             >
               <h5 className="text-brand-purple text-[10px] font-black mb-2 uppercase tracking-widest">System Health</h5>

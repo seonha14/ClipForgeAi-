@@ -4,6 +4,7 @@
  */
 
 import React, { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { 
   LayoutDashboard, 
   Upload, 
@@ -25,29 +26,28 @@ import { cn } from '../../lib/utils';
 interface NavItem {
   name: string;
   id: string;
+  path: string;
   icon: React.ElementType;
 }
 
 const navItems: NavItem[] = [
-  { name: 'Dashboard', id: 'dashboard', icon: LayoutDashboard },
-  { name: 'Upload Center', id: 'upload', icon: Upload },
-  { name: 'Distribution Queue', id: 'queue', icon: Clock },
-  { name: 'Content Calendar', id: 'calendar', icon: Calendar },
-  { name: 'Trend Analyzer', id: 'trends', icon: TrendingUp },
-  { name: 'Analytics', id: 'analytics', icon: BarChart3 },
-  { name: 'Connected Accounts', id: 'accounts', icon: Link2 },
-  { name: 'Content Library', id: 'library', icon: Library },
-  { name: 'System Health', id: 'health', icon: Activity },
-  { name: 'Settings', id: 'settings', icon: Settings },
+  { name: 'Dashboard', id: 'dashboard', path: '/', icon: LayoutDashboard },
+  { name: 'Upload Center', id: 'upload', path: '/upload', icon: Upload },
+  { name: 'Distribution Queue', id: 'queue', path: '/queue', icon: Clock },
+  { name: 'Content Calendar', id: 'calendar', path: '/calendar', icon: Calendar },
+  { name: 'Trend Analyzer', id: 'trends', path: '/trends', icon: TrendingUp },
+  { name: 'Analytics', id: 'analytics', path: '/analytics', icon: BarChart3 },
+  { name: 'Connected Accounts', id: 'accounts', path: '/accounts', icon: Link2 },
+  { name: 'Content Library', id: 'library', path: '/library', icon: Library },
+  { name: 'System Health', id: 'health', path: '/health', icon: Activity },
+  { name: 'Settings', id: 'settings', path: '/settings', icon: Settings },
 ];
 
-interface SidebarProps {
-  activeTab: string;
-  onChangeTab: (id: string) => void;
-}
-
-export default function Sidebar({ activeTab, onChangeTab }: SidebarProps) {
+export default function Sidebar() {
   const [isOpen, setIsOpen] = useState(false);
+  const pathname = useLocation().pathname;
+  const isActive = (path: string) =>
+    path === '/' ? pathname === '/' : pathname.startsWith(path);
 
   return (
     <>
@@ -98,29 +98,30 @@ export default function Sidebar({ activeTab, onChangeTab }: SidebarProps) {
 
           {/* Navigation */}
           <nav className="flex-1 px-4 space-y-2">
-            {navItems.map((item) => (
-              <button
-                key={item.id}
-                id={`nav-item-${item.id}`}
-                onClick={() => {
-                  onChangeTab(item.id);
-                  setIsOpen(false);
-                }}
-                className={cn(
-                  "w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-150 group relative font-bold",
-                  activeTab === item.id 
-                    ? "bg-brand-yellow border-3 border-neo-border text-neo-text" 
-                    : "text-neo-text/70 hover:text-neo-text hover:bg-brand-lime/20 border-3 border-transparent"
-                )}
-                style={activeTab === item.id ? { boxShadow: '3px 3px 0px 0px #1a1a1a' } : {}}
-              >
-                <item.icon size={18} className={cn(
-                  "transition-colors",
-                  activeTab === item.id ? "text-neo-text" : "group-hover:text-neo-text"
-                )} />
-                <span className="text-sm font-bold">{item.name}</span>
-              </button>
-            ))}
+            {navItems.map((item) => {
+              const active = isActive(item.path);
+              return (
+                <Link
+                  key={item.id}
+                  to={item.path}
+                  id={`nav-item-${item.id}`}
+                  onClick={() => setIsOpen(false)}
+                  className={cn(
+                    "w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-150 group relative font-bold",
+                    active
+                      ? "bg-brand-yellow border-3 border-neo-border text-neo-text"
+                      : "text-neo-text/70 hover:text-neo-text hover:bg-brand-lime/20 border-3 border-transparent"
+                  )}
+                  style={active ? { boxShadow: '3px 3px 0px 0px #1a1a1a' } : {}}
+                >
+                  <item.icon size={18} className={cn(
+                    "transition-colors",
+                    active ? "text-neo-text" : "group-hover:text-neo-text"
+                  )} />
+                  <span className="text-sm font-bold">{item.name}</span>
+                </Link>
+              );
+            })}
           </nav>
 
           {/* Footer */}

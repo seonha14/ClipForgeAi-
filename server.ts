@@ -65,6 +65,12 @@ app.use("/api/*", (req, res, next) => {
 
 // --- Scheduler Logic ---
 
+function isValidIsoDate(val: unknown): boolean {
+  if (typeof val !== 'string' || !val) return false;
+  const d = new Date(val);
+  return Number.isFinite(d.getTime());
+}
+
 async function processScheduledUploads() {
   if (!supabase) return;
 
@@ -87,9 +93,19 @@ async function processScheduledUploads() {
     }
     if (!uploads || uploads.length === 0) return;
 
-    console.log(`[SCHEDULER] Found ${uploads.length} items to process.`);
+    const validUploads = (uploads as any[]).filter((upload: any) => {
+      if (!isValidIsoDate(upload.scheduled_at)) {
+        console.warn(`[SCHEDULER] Skipping upload ${upload.id} due to invalid scheduled_at: ${upload.scheduled_at}`);
+        return false;
+      }
+      return true;
+    });
 
-    for (const upload of uploads) {
+    if (validUploads.length === 0) return;
+
+    console.log(`[SCHEDULER] Found ${validUploads.length} items to process.`);
+
+    for (const upload of validUploads) {
       await publishContent(upload);
     }
   } catch (err: any) {
@@ -514,6 +530,9 @@ app.get("/api/scheduled-uploads", async (req, res) => {
 
 app.post("/api/scheduled-uploads", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  if (!isValidIsoDate(req.body?.scheduled_at)) {
+    return res.status(400).json({ error: "Invalid scheduled_at", code: "INVALID_SCHEDULED_AT" });
+  }
   try {
     const { data, error } = await supabase.from("scheduled_uploads").insert(req.body).select().single();
     if (error) throw error;
@@ -525,6 +544,13 @@ app.post("/api/scheduled-uploads", async (req, res) => {
 
 app.patch("/api/scheduled-uploads/:id", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  if (
+    req.body &&
+    Object.prototype.hasOwnProperty.call(req.body, "scheduled_at") &&
+    !isValidIsoDate(req.body.scheduled_at)
+  ) {
+    return res.status(400).json({ error: "Invalid scheduled_at", code: "INVALID_SCHEDULED_AT" });
+  }
   try {
     const { data, error } = await supabase.from("scheduled_uploads").update(req.body).eq("id", req.params.id).select().single();
     if (error) throw error;

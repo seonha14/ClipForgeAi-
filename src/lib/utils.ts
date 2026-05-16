@@ -5,6 +5,7 @@
 
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
+import { parseScheduledAt } from "./dateUtils";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -17,10 +18,16 @@ export function formatNumber(num: number | undefined | null): string {
   return num.toString();
 }
 
-export function formatDate(date: string | Date): string {
-  return new Date(date).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+export function formatDate(date: string | Date | null | undefined): string {
+  const parsed = parseScheduledAt(date);
+  if (!parsed) return "Not scheduled";
+  try {
+    return parsed.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  } catch {
+    return "Not scheduled";
+  }
 }

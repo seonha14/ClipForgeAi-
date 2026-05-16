@@ -19,6 +19,7 @@ import {
   AnalyticsSnapshot
 } from '../types';
 import { supabase } from '../lib/supabase';
+import { isValidScheduledAt } from '../lib/dateUtils';
 import toast from 'react-hot-toast';
 
 interface AppState {
@@ -385,6 +386,17 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   scheduleUpload: async (uploadData) => {
+    // Defense-in-depth: refuse to send a malformed schedule timestamp to the
+    // server even if the calling page forgot to validate. UploadCenter is the
+    // primary gate, but anything that makes it here also gets checked.
+    if (
+      Object.prototype.hasOwnProperty.call(uploadData ?? {}, 'scheduled_at') &&
+      !isValidScheduledAt(uploadData.scheduled_at)
+    ) {
+      toast.error('Invalid schedule time, refusing to send to server.');
+      return;
+    }
+
     if (get().isDemoMode) {
       const mock: ScheduledUpload = {
         ...uploadData,
