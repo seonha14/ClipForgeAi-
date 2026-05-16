@@ -58,28 +58,35 @@ export default function DashboardLayout() {
   const { isBackendOnline } = useStore();
 
   return (
-    <div className="flex h-screen bg-[#020408] text-slate-200 overflow-hidden font-sans">
+    <div className="flex h-screen bg-neo-bg text-neo-text overflow-hidden font-sans">
       <Sidebar activeTab={activeTab} onChangeTab={setActiveTab} />
       
       <main className="flex-1 flex flex-col relative overflow-hidden">
-        {/* Glow Accents */}
-        <div className="absolute top-[-100px] right-[-100px] w-96 h-96 bg-cyan-500/10 rounded-full blur-[120px] pointer-events-none z-0"></div>
-        <div className="absolute bottom-[-100px] left-[200px] w-80 h-80 bg-purple-600/10 rounded-full blur-[120px] pointer-events-none z-0"></div>
+        {/* Decorative elements - neo brutalism style */}
+        <div className="absolute top-10 right-10 w-32 h-32 bg-brand-yellow/20 border-3 border-neo-border/10 rounded-lg rotate-12 pointer-events-none z-0"></div>
+        <div className="absolute bottom-20 left-40 w-24 h-24 bg-brand-purple/10 border-3 border-neo-border/10 rounded-lg -rotate-6 pointer-events-none z-0"></div>
 
         {isBackendOnline === false && (
-          <div className="bg-rose-500/20 border-b border-rose-500/30 px-8 py-2 flex items-center justify-center gap-3 backdrop-blur-md z-[60]">
-            <span className="w-2 h-2 bg-rose-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(244,63,94,0.6)]" />
-            <p className="text-[10px] font-black uppercase tracking-[0.1em] text-rose-200">
+          <div 
+            className="bg-rose-400 border-b-3 border-neo-border px-8 py-2 flex items-center justify-center gap-3 z-[60]"
+          >
+            <span className="w-3 h-3 bg-neo-text rounded-full animate-pulse" />
+            <p className="text-[11px] font-black uppercase tracking-[0.1em] text-neo-text">
               Backend Offline — OAuth and real video distribution currently unavailable
             </p>
           </div>
         )}
 
         {/* Header */}
-        <header className="h-16 border-b border-slate-800 px-8 flex items-center justify-between backdrop-blur-md bg-[#020408]/20 z-20 shrink-0">
+        <header className="h-16 border-b-3 border-neo-border px-8 flex items-center justify-between bg-neo-surface z-20 shrink-0">
           <div className="flex items-center gap-4">
-            <h2 className="text-lg font-semibold text-white tracking-tight">{getPageTitle()}</h2>
-            <span className="px-2 py-0.5 bg-slate-800 text-slate-400 rounded text-[9px] font-black uppercase tracking-wider border border-slate-700/50">v1.2.0</span>
+            <h2 className="text-lg font-black text-neo-text tracking-tight">{getPageTitle()}</h2>
+            <span 
+              className="px-2.5 py-1 bg-brand-lime/30 text-neo-text rounded-md text-[9px] font-black uppercase tracking-wider border-2 border-neo-border"
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            >
+              v1.2.0
+            </span>
           </div>
           
           <div className="flex items-center gap-6">
@@ -87,30 +94,33 @@ export default function DashboardLayout() {
               onClick={() => setActiveTab('upload')}
               className="btn-primary flex items-center gap-2"
             >
-              <Zap size={14} className="fill-white" />
+              <Zap size={14} className="fill-neo-text" />
               <span>Create Content</span>
             </button>
 
-            <div className="flex items-center gap-3 border-l border-slate-800 pl-6 h-8">
-              <div className="w-8 h-8 rounded-full bg-slate-800 flex items-center justify-center border border-slate-700 relative group cursor-pointer overflow-hidden">
-                <span className="text-xs font-bold text-slate-300">AC</span>
-                <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-cyan-400 border-2 border-[#020408] rounded-full"></div>
+            <div className="flex items-center gap-3 border-l-3 border-neo-border pl-6 h-8">
+              <div 
+                className="w-9 h-9 rounded-lg bg-brand-orange/30 flex items-center justify-center border-3 border-neo-border relative group cursor-pointer overflow-hidden"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+              >
+                <span className="text-xs font-black text-neo-text">AC</span>
+                <div className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-400 border-2 border-neo-border rounded-full"></div>
               </div>
               <div className="hidden md:block">
-                <p className="text-[11px] font-bold text-white leading-none mb-0.5">Alex Creator</p>
-                <p className="text-[9px] text-slate-500 font-bold uppercase tracking-widest leading-none">Pro Creator</p>
+                <p className="text-[11px] font-black text-neo-text leading-none mb-0.5">Alex Creator</p>
+                <p className="text-[9px] text-neo-text/60 font-bold uppercase tracking-widest leading-none">Pro Creator</p>
               </div>
             </div>
           </div>
         </header>
 
         {/* Content Area */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-6 md:p-10 relative z-10 scrollbar-hide">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-6 md:p-10 relative z-10">
           <motion.div
             key={activeTab}
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
+            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
             className="max-w-7xl mx-auto"
           >
             {renderContent()}
@@ -122,10 +132,12 @@ export default function DashboardLayout() {
         position="top-right"
         toastOptions={{
           style: {
-            background: '#0f172a',
-            color: '#fff',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '16px'
+            background: '#ffffff',
+            color: '#1a1a1a',
+            border: '3px solid #1a1a1a',
+            borderRadius: '8px',
+            boxShadow: '4px 4px 0px 0px #1a1a1a',
+            fontWeight: 700,
           },
         }}
       />

@@ -27,23 +27,25 @@ export default function Modal({ isOpen, onClose, title, children, className, max
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="absolute inset-0 bg-black/60 backdrop-blur-md"
+            className="absolute inset-0 bg-neo-text/50"
           />
           <motion.div
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             className={cn(
-              "relative w-full bg-slate-900 border border-white/10 rounded-3xl shadow-2xl overflow-hidden overflow-y-auto max-h-[90vh]",
+              "relative w-full bg-neo-surface border-3 border-neo-border rounded-lg overflow-hidden overflow-y-auto max-h-[90vh]",
               maxWidth,
               className
             )}
+            style={{ boxShadow: '8px 8px 0px 0px #1a1a1a' }}
           >
-            <div className="flex items-center justify-between p-6 border-b border-white/10">
-              <h2 className="text-xl font-bold font-display text-white">{title}</h2>
+            <div className="flex items-center justify-between p-6 border-b-3 border-neo-border">
+              <h2 className="text-xl font-black text-neo-text">{title}</h2>
               <button 
                 onClick={onClose}
-                className="p-2 hover:bg-white/5 rounded-full text-slate-400 hover:text-white transition-colors"
+                className="p-2 hover:bg-rose-200 rounded-lg text-neo-text border-2 border-neo-border transition-colors"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
               >
                 <X size={20} />
               </button>
@@ -80,20 +82,22 @@ export function ConfirmModal({
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="max-w-md">
       <div className="space-y-6">
-        <p className="text-slate-400">{message}</p>
+        <p className="text-neo-text/70 font-medium">{message}</p>
         <div className="flex gap-4">
           <button 
             onClick={onClose}
-            className="flex-1 py-3 bg-white/5 hover:bg-white/10 text-white font-bold rounded-xl transition-all"
+            className="flex-1 py-3 bg-neo-bg hover:bg-neo-bg/80 text-neo-text font-black rounded-lg border-3 border-neo-border transition-all"
+            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
           >
             {cancelText}
           </button>
           <button 
             onClick={() => { onConfirm(); onClose(); }}
             className={cn(
-              "flex-1 py-3 text-white font-bold rounded-xl transition-all",
-              variant === 'brand' ? "bg-brand-cyan" : "bg-rose-500"
+              "flex-1 py-3 text-neo-text font-black rounded-lg border-3 border-neo-border transition-all",
+              variant === 'brand' ? "bg-brand-yellow" : "bg-rose-300"
             )}
+            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
           >
             {confirmText}
           </button>

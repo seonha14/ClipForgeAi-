@@ -53,9 +53,10 @@ export default function Sidebar({ activeTab, onChangeTab }: SidebarProps) {
     <>
       {/* Mobile Toggle */}
       <button 
-        className="lg:hidden fixed top-4 left-4 z-50 p-2 glass rounded-lg"
+        className="lg:hidden fixed top-4 left-4 z-50 p-2 bg-brand-yellow border-3 border-neo-border rounded-lg font-black"
         onClick={() => setIsOpen(!isOpen)}
         id="mobile-sidebar-toggle"
+        style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
       >
         {isOpen ? <X size={20} /> : <Menu size={20} />}
       </button>
@@ -68,7 +69,7 @@ export default function Sidebar({ activeTab, onChangeTab }: SidebarProps) {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setIsOpen(false)}
-            className="lg:hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-40"
+            className="lg:hidden fixed inset-0 bg-neo-text/40 z-40"
           />
         )}
       </AnimatePresence>
@@ -77,21 +78,26 @@ export default function Sidebar({ activeTab, onChangeTab }: SidebarProps) {
       <motion.aside
         id="sidebar"
         className={cn(
-          "fixed lg:static inset-y-0 left-0 w-64 lg:w-72 bg-[#020408]/50 backdrop-blur-xl border-r border-slate-800 z-40 transition-transform duration-300 transform",
+          "fixed lg:static inset-y-0 left-0 w-64 lg:w-72 bg-neo-surface border-r-3 border-neo-border z-40 transition-transform duration-300 transform",
           isOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         )}
       >
         <div className="flex flex-col h-full">
-          <div className="p-6 mb-4 flex items-center gap-3" id="sidebar-header">
-            <div className="w-8 h-8 bg-gradient-to-br from-cyan-400 to-purple-600 rounded-lg flex items-center justify-center shadow-lg shadow-cyan-500/10">
-              <Zap className="text-white fill-white" size={18} />
+          {/* Logo */}
+          <div className="p-6 mb-4 flex items-center gap-3 border-b-3 border-neo-border" id="sidebar-header">
+            <div 
+              className="w-10 h-10 bg-brand-yellow border-3 border-neo-border rounded-lg flex items-center justify-center"
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            >
+              <Zap className="text-neo-text fill-neo-text" size={20} />
             </div>
-            <span className="text-xl font-bold tracking-tight text-white">
-              ClipForge <span className="text-cyan-400">AI</span>
+            <span className="text-xl font-black tracking-tight text-neo-text">
+              ClipForge <span className="text-brand-purple">AI</span>
             </span>
           </div>
 
-          <nav className="flex-1 px-4 space-y-1">
+          {/* Navigation */}
+          <nav className="flex-1 px-4 space-y-2">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -101,37 +107,47 @@ export default function Sidebar({ activeTab, onChangeTab }: SidebarProps) {
                   setIsOpen(false);
                 }}
                 className={cn(
-                  "w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group relative",
+                  "w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-150 group relative font-bold",
                   activeTab === item.id 
-                    ? "bg-gradient-to-r from-cyan-500/10 to-transparent border-l-2 border-cyan-400 text-cyan-400 font-medium" 
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
+                    ? "bg-brand-yellow border-3 border-neo-border text-neo-text" 
+                    : "text-neo-text/70 hover:text-neo-text hover:bg-brand-lime/20 border-3 border-transparent"
                 )}
+                style={activeTab === item.id ? { boxShadow: '3px 3px 0px 0px #1a1a1a' } : {}}
               >
                 <item.icon size={18} className={cn(
                   "transition-colors",
-                  activeTab === item.id ? "text-cyan-400" : "group-hover:text-slate-300"
+                  activeTab === item.id ? "text-neo-text" : "group-hover:text-neo-text"
                 )} />
-                <span className="text-sm font-medium">{item.name}</span>
+                <span className="text-sm font-bold">{item.name}</span>
               </button>
             ))}
           </nav>
 
-          <div className="p-4 border-t border-slate-800">
-            <div className="p-4 rounded-xl bg-slate-900/50 border border-slate-700/50 mb-6">
-              <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest mb-2">Storage Used</p>
-              <div className="w-full h-1.5 bg-slate-800 rounded-full mb-2 overflow-hidden">
-                <div className="h-full bg-cyan-400 rounded-full shadow-[0_0_8px_rgba(6,182,212,0.4)]" style={{ width: '65%' }}></div>
+          {/* Footer */}
+          <div className="p-4 border-t-3 border-neo-border">
+            {/* Storage */}
+            <div 
+              className="p-4 rounded-lg bg-brand-lime/20 border-3 border-neo-border mb-6"
+              style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+            >
+              <p className="text-[10px] text-neo-text font-black uppercase tracking-widest mb-2">Storage Used</p>
+              <div className="w-full h-3 bg-neo-bg border-2 border-neo-border rounded-sm mb-2 overflow-hidden">
+                <div className="h-full bg-brand-orange border-r-2 border-neo-border" style={{ width: '65%' }}></div>
               </div>
-              <p className="text-[10px] font-bold text-slate-200">32.5 GB / 50 GB</p>
+              <p className="text-[11px] font-black text-neo-text">32.5 GB / 50 GB</p>
             </div>
 
+            {/* User */}
             <div className="flex items-center gap-3 px-2">
-              <div className="w-8 h-8 rounded-full bg-slate-800 flex items-center justify-center border border-slate-700">
-                <span className="text-xs font-bold text-slate-300">AC</span>
+              <div 
+                className="w-9 h-9 rounded-lg bg-brand-purple/20 flex items-center justify-center border-3 border-neo-border"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+              >
+                <span className="text-xs font-black text-neo-text">AC</span>
               </div>
               <div className="overflow-hidden">
-                <p className="text-xs font-bold text-white truncate">Alex Creator</p>
-                <p className="text-[10px] text-slate-500 truncate">Pro Account</p>
+                <p className="text-xs font-black text-neo-text truncate">Alex Creator</p>
+                <p className="text-[10px] text-neo-text/60 font-bold truncate uppercase tracking-wider">Pro Account</p>
               </div>
             </div>
           </div>
