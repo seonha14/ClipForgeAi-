@@ -137,7 +137,12 @@ export default function Settings() {
                    { id: 'tiktok', name: 'TikTok', icon: Music, color: 'text-neo-text' },
                    { id: 'instagram', name: 'Instagram', icon: Instagram, color: 'text-pink-600' },
                  ].map((platform) => {
-                   const account = accounts.find(a => a.platform === platform.id);
+                   const account = accounts.find(a => {
+                     if (a.platform !== platform.id) return false;
+                     // TikTok must have a real access token to be considered connected
+                     if (platform.id === 'tiktok' && !a.accessToken) return false;
+                     return true;
+                   });
                    const isConnected = !!account;
                    
                    return (
@@ -149,7 +154,7 @@ export default function Settings() {
                          <div>
                            <h4 className="font-bold text-neo-text leading-tight">{platform.name}</h4>
                            <p className="text-xs text-neo-text/50 font-medium">
-                             {isConnected ? `@${account.username || account.accountName || account.platform_account_id}` : 'Not connected'}
+                             {isConnected ? (account!.accountName || account!.username || 'TikTok Account') : 'Not connected'}
                            </p>
                          </div>
                        </div>

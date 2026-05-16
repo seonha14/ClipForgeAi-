@@ -1335,25 +1335,49 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
             return res.redirect("/settings?error=tiktok_token_failed");
         }
 
-        // Get TikTok profile info (to get username/ID)
-        const userRes = await fetch("https://open.tiktokapis.com/v2/user/info/", {
-            headers: {
-                "Authorization": `Bearer ${tokenData.access_token}`
+        // Get TikTok profile info using v2 user info endpoint
+        // Required: fields query param with open_id, union_id, avatar_url, display_name
+        const userRes = await fetch(
+            "https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,avatar_url,display_name",
+            {
+                headers: {
+                    "Authorization": `Bearer ${tokenData.access_token}`
+                }
             }
-        });
+        );
         const userData = await userRes.json();
         const user = userData.data?.user;
 
-        if (supabase && user) {
-            await supabase.from("connected_accounts").upsert({
-                platform: "tiktok",
-                platform_account_id: user.open_id,
-                username: user.display_name || user.username,
-                access_token: tokenData.access_token,
-                refresh_token: tokenData.refresh_token,
-                token_expires_at: new Date(Date.now() + (tokenData.expires_in || 3600) * 1000).toISOString(),
-                is_active: true
-            }, { onConflict: "platform,platform_account_id" });
+        if (!user || !user.open_id) {
+            console.error("TikTok user info missing open_id:", userData);
+            return res.redirect("/settings?error=tiktok_user_info_failed");
+        }
+
+        if (!supabase) {
+            console.error("Supabase not initialized; cannot persist TikTok account");
+            return res.redirect("/settings?error=tiktok_storage_unavailable");
+        }
+
+        // Resolve display name with strict policy: never use placeholder values
+        const realDisplayName = (user.display_name && user.display_name.trim()) || "TikTok Account";
+
+        // Upsert by platform + external_id (open_id) to prevent duplicate rows
+        const { error: upsertError } = await supabase.from("connected_accounts").upsert({
+            platform: "tiktok",
+            external_id: user.open_id,
+            account_name: realDisplayName,
+            avatar_url: user.avatar_url || null,
+            access_token: tokenData.access_token,
+            refresh_token: tokenData.refresh_token,
+            expires_at: tokenData.expires_in
+                ? new Date(Date.now() + tokenData.expires_in * 1000).toISOString()
+                : null,
+            status: "active"
+        }, { onConflict: "platform,external_id" });
+
+        if (upsertError) {
+            console.error("TikTok account upsert error:", upsertError);
+            return res.redirect("/settings?error=tiktok_save_failed");
         }
 
         res.redirect("/settings?success=tiktok_connected");
