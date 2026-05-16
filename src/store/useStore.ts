@@ -155,10 +155,11 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   connectPlatform: (platform) => {
+    const backendBase = (import.meta.env.VITE_BACKEND_URL || window.location.origin).replace(/\/$/, '');
     if (platform === 'youtube') {
-      window.location.href = '/api/auth/google';
+      window.location.href = `${backendBase}/api/auth/google`;
     } else if (platform === 'tiktok') {
-      window.location.href = '/api/auth/tiktok';
+      window.location.href = `${backendBase}/api/auth/tiktok`;
     }
   },
 
@@ -476,8 +477,7 @@ export const useStore = create<AppState>((set, get) => ({
       if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_URL.startsWith('http')) {
         console.warn('Supabase not configured. Loading demo data.');
         const mockAccounts: ConnectedAccount[] = [
-          { id: '1', platform: 'youtube', accountName: '@techforge_gaming', status: 'connected', createdAt: new Date().toISOString() },
-          { id: '2', platform: 'tiktok', accountName: '@clipforge_ai', status: 'connected', createdAt: new Date().toISOString() }
+          { id: '1', platform: 'youtube', accountName: '@techforge_gaming', status: 'connected', createdAt: new Date().toISOString() }
         ];
         const mockContents: Content[] = [
           { id: '1', title: 'Top 5 FPS Games 2024', description: 'Gaming highlights', caption: 'Best FPS games coming this year!', status: 'posted', videoUrl: '', thumbnailUrl: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400', platforms: ['youtube'], scheduleDate: '2024-05-15', scheduleTime: '18:00', visibility: 'public', createdAt: new Date().toISOString(), hashtags: ['gaming', 'highlights'] },
@@ -521,11 +521,11 @@ export const useStore = create<AppState>((set, get) => ({
       const mappedAccounts: ConnectedAccount[] = safeAccounts.map(a => ({
         ...a,
         createdAt: a.created_at,
-        accountName: a.account_name,
+        accountName: a.account_name || a.username || '',
         avatarUrl: a.avatar_url,
         accessToken: a.access_token,
         refreshToken: a.refresh_token,
-        expiresAt: a.expires_at
+        expiresAt: a.expires_at || a.token_expires_at
       }));
 
       const mappedTrends: TrendIdea[] = safeTrends.map(t => ({
@@ -950,6 +950,12 @@ export const useStore = create<AppState>((set, get) => ({
       };
       set(state => ({ accounts: [...state.accounts, newAccount] }));
       toast.success('Connected in Demo Mode');
+      return;
+    }
+
+    if (platform === 'tiktok') {
+      const backendBase = (import.meta.env.VITE_BACKEND_URL || window.location.origin).replace(/\/$/, '');
+      window.location.href = `${backendBase}/api/auth/tiktok`;
       return;
     }
 
