@@ -16,6 +16,7 @@ import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
 import { ScheduledUpload } from '../types';
 import { format, formatDistanceToNow } from 'date-fns';
+import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
 import { motion, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
 
@@ -23,9 +24,14 @@ function CountdownTimer({ targetDate }: { targetDate: string }) {
   const [timeLeft, setTimeLeft] = useState('');
 
   useEffect(() => {
-    const interval = setInterval(() => {
+    const target = parseScheduledAt(targetDate);
+    if (!target) {
+      setTimeLeft('Not scheduled');
+      return;
+    }
+
+    const tick = () => {
       const now = new Date();
-      const target = new Date(targetDate);
       const diff = target.getTime() - now.getTime();
 
       if (diff <= 0) {
@@ -38,8 +44,10 @@ function CountdownTimer({ targetDate }: { targetDate: string }) {
       const seconds = Math.floor((diff % (1000 * 60)) / 1000);
 
       setTimeLeft(`${hours}h ${minutes}m ${seconds}s`);
-    }, 1000);
+    };
 
+    tick();
+    const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
   }, [targetDate]);
 
@@ -164,7 +172,7 @@ export default function UploadQueue() {
                           <p className="text-sm text-neo-text/60 line-clamp-2 mb-4">{item.description}</p>
                         </div>
                         <div className="flex items-center gap-2">
-                          {item.status === 'queued' && (
+                          {item.status === 'queued' && isValidScheduledAt(item.scheduledAt) && (
                             <div className="hidden md:flex flex-col items-end mr-4">
                               <span className="text-[10px] font-black uppercase text-neo-text/50 tracking-wider">Publishing In</span>
                               <CountdownTimer targetDate={item.scheduledAt} />
@@ -187,7 +195,7 @@ export default function UploadQueue() {
                       <div className="flex flex-wrap items-center gap-y-3 gap-x-6 text-xs text-neo-text/50">
                         <div className="flex items-center gap-2">
                           <Calendar size={14} />
-                          <span>{format(new Date(item.scheduledAt), 'MMM dd, yyyy • HH:mm')}</span>
+                          <span>{formatScheduledAt(item.scheduledAt, 'MMM dd, yyyy • HH:mm')}</span>
                         </div>
                         {item.retryCount && item.retryCount > 0 && (
                           <div className="flex items-center gap-2 text-amber-700">

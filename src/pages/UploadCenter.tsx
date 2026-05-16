@@ -25,6 +25,7 @@ import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { cn } from '../lib/utils';
 import { useStore } from '../store/useStore';
 import { storageService } from '../services/storageService';
+import { combineDateAndTime } from '../lib/dateUtils';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -92,6 +93,15 @@ export default function UploadCenter() {
       return;
     }
 
+    // Compute the shared schedule timestamp ONCE so every per-platform
+    // scheduleUpload call lands on the same instant. For non-draft publishes
+    // a valid date+time is required up-front.
+    const sharedScheduledAt = combineDateAndTime(formData.scheduleDate, formData.scheduleTime);
+    if (!asDraft && formData.platforms.length > 0 && !sharedScheduledAt) {
+      toast.error('Please pick a valid schedule date and time before publishing.');
+      return;
+    }
+
     setIsUploading(true);
     setUploadProgress(0);
 
@@ -123,9 +133,7 @@ export default function UploadCenter() {
         visibility: formData.visibility,
       } as any);
 
-      if (!asDraft && formData.platforms.length > 0) {
-        const scheduledTime = new Date(`${formData.scheduleDate || new Date().toISOString().split('T')[0]}T${formData.scheduleTime || new Date().toTimeString().split(' ')[0].substring(0, 5)}`);
-        
+      if (!asDraft && formData.platforms.length > 0 && sharedScheduledAt) {
         for (const platform of formData.platforms) {
           const accountId = selectedAccounts[platform] || accounts.find(a => a.platform === platform)?.id;
           if (!accountId) {
@@ -142,7 +150,7 @@ export default function UploadCenter() {
             hashtags: formData.hashtags.split(',').map(h => h.trim()).filter(h => h),
             video_url: finalVideoUrl,
             thumbnail_url: finalThumbnailUrl,
-            scheduled_at: scheduledTime.toISOString(),
+            scheduled_at: sharedScheduledAt,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
           });
         }
