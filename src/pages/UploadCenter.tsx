@@ -1,0 +1,458 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useRef } from 'react';
+import { 
+  Upload, 
+  X, 
+  FileVideo, 
+  Image as ImageIcon, 
+  Youtube, 
+  Instagram, 
+  Music, 
+  Plus, 
+  CheckCircle2, 
+  Loader2,
+  Calendar as CalendarIcon,
+  Clock,
+  Eye,
+  Type,
+  Zap
+} from 'lucide-react';
+import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
+import { cn } from '../lib/utils';
+import { useStore } from '../store/useStore';
+import { storageService } from '../services/storageService';
+import toast from 'react-hot-toast';
+import { motion, AnimatePresence } from 'motion/react';
+
+interface UploadFormData {
+  title: string;
+  description: string;
+  caption: string;
+  hashtags: string;
+  platforms: ('youtube' | 'tiktok' | 'instagram')[];
+  scheduleDate: string;
+  scheduleTime: string;
+  visibility: 'public' | 'private' | 'unlisted';
+  thumbnailUrl: string;
+}
+
+const initialForm: UploadFormData = {
+  title: '',
+  description: '',
+  caption: '',
+  hashtags: '',
+  platforms: [],
+  scheduleDate: '',
+  scheduleTime: '',
+  visibility: 'public',
+  thumbnailUrl: '',
+};
+
+export default function UploadCenter() {
+  const { addContent, scheduleUpload, accounts } = useStore();
+  const [formData, setFormData] = useState<UploadFormData>(initialForm);
+  const [selectedAccounts, setSelectedAccounts] = useState<Record<string, string>>({});
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      if (file.size > 500 * 1024 * 1024) {
+        toast.error('File too large. Maximum size is 500MB');
+        return;
+      }
+      setVideoFile(file);
+      toast.success(`Selected ${file.name}`);
+    }
+  };
+
+  const togglePlatform = (platform: 'youtube' | 'tiktok' | 'instagram') => {
+    setFormData(prev => ({
+      ...prev,
+      platforms: prev.platforms.includes(platform)
+        ? prev.platforms.filter(p => p !== platform)
+        : [...prev.platforms, platform]
+    }));
+  };
+
+  const handleUpload = async (asDraft = false) => {
+    if (!videoFile && !asDraft) {
+      toast.error('Please select a video file');
+      return;
+    }
+    if (formData.platforms.length === 0 && !asDraft) {
+      toast.error('Please select at least one platform');
+      return;
+    }
+
+    setIsUploading(true);
+    setUploadProgress(0);
+
+    try {
+      let finalVideoUrl = '';
+      let finalThumbnailUrl = formData.thumbnailUrl;
+
+      // 1. Upload to storage (Simulation or real storage if configured)
+      if (videoFile) {
+        toast.loading('Uploading video to processing server...', { id: 'storage-upload' });
+        finalVideoUrl = await storageService.uploadVideo(videoFile, (p) => {
+          setUploadProgress(p.percentage);
+        });
+        finalThumbnailUrl = await storageService.generateThumbnail(videoFile);
+        toast.success('Video ready for distribution', { id: 'storage-upload' });
+      }
+
+      // 2. Add to central content library
+      const contentId = Math.random().toString(36).substr(2, 9);
+      await addContent({
+        id: contentId,
+        title: formData.title || 'Untitled Video',
+        description: formData.description,
+        caption: formData.caption,
+        hashtags: formData.hashtags.split(',').map(h => h.trim()).filter(h => h),
+        thumbnailUrl: finalThumbnailUrl || 'https://images.unsplash.com/photo-1626814026160-2237a95fc5a0?w=400&q=80',
+        videoUrl: finalVideoUrl,
+        platforms: formData.platforms,
+        scheduleDate: formData.scheduleDate,
+        scheduleTime: formData.scheduleTime,
+        visibility: formData.visibility,
+      } as any);
+
+      // 3. Create scheduled entries for EACH platform
+      if (!asDraft && formData.platforms.length > 0) {
+        const scheduledTime = new Date(`${formData.scheduleDate || new Date().toISOString().split('T')[0]}T${formData.scheduleTime || new Date().toTimeString().split(' ')[0].substring(0, 5)}`);
+        
+        for (const platform of formData.platforms) {
+          const accountId = selectedAccounts[platform] || accounts.find(a => a.platform === platform)?.id;
+          if (!accountId) {
+             toast.error(`No account connected for ${platform}. Skipping queue.`);
+             continue;
+          }
+
+          await scheduleUpload({
+            content_id: contentId, // Map to main record
+            platform,
+            account_id: accountId,
+            title: formData.title,
+            description: formData.description,
+            hashtags: formData.hashtags.split(',').map(h => h.trim()).filter(h => h),
+            video_url: finalVideoUrl,
+            thumbnail_url: finalThumbnailUrl,
+            scheduled_at: scheduledTime.toISOString(),
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+          });
+        }
+      }
+
+      toast.success(asDraft ? 'Draft saved successfully!' : 'Content queued for distribution!');
+      setFormData(initialForm);
+      setVideoFile(null);
+      setUploadProgress(0);
+    } catch (error) {
+      console.error('Upload error:', error);
+      toast.error(error instanceof Error ? error.message : 'Upload failed');
+    } finally {
+      setIsUploading(false);
+      setUploadProgress(0);
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      <SectionHeader 
+        title="Upload Center" 
+        description="Optimize and schedule your content across multiple platforms simultaneously."
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="lg:col-span-2 space-y-6">
+          {/* Main Upload Form */}
+          <GlassCard className="p-8">
+            <div className="space-y-6">
+              {/* File Dropzone */}
+              <div 
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const file = e.dataTransfer.files[0];
+                  if (file) handleFileChange({ target: { files: [file] } } as any);
+                }}
+                className={cn(
+                  "border-2 border-dashed rounded-3xl p-10 flex flex-col items-center justify-center transition-all cursor-pointer group hover:bg-white/5",
+                  videoFile ? "border-brand-cyan/40 bg-brand-cyan/5" : "border-white/10"
+                )}
+              >
+                <input 
+                  type="file" 
+                  ref={fileInputRef} 
+                  onChange={handleFileChange} 
+                  accept="video/*" 
+                  className="hidden" 
+                />
+                
+                {videoFile ? (
+                  <div className="flex flex-col items-center text-center">
+                    <div className="p-4 bg-brand-cyan/20 rounded-2xl text-brand-cyan mb-4">
+                      <FileVideo size={48} />
+                    </div>
+                    <p className="text-white font-bold mb-1">{videoFile.name}</p>
+                    <p className="text-slate-500 text-sm">{(videoFile.size / (1024 * 1024)).toFixed(2)} MB • Ready to process</p>
+                    <button 
+                      onClick={(e) => { e.stopPropagation(); setVideoFile(null); }}
+                      className="mt-4 text-xs font-bold text-rose-500 hover:underline"
+                    >
+                      Remove Video
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center text-center">
+                    <div className="p-4 bg-white/5 rounded-2xl text-slate-400 mb-4 group-hover:scale-110 group-hover:text-brand-cyan transition-all">
+                      <Upload size={48} />
+                    </div>
+                    <p className="text-white font-bold mb-1">Upload Video</p>
+                    <p className="text-slate-500 text-sm">Drag and drop or click to browse</p>
+                    <div className="mt-4 flex gap-3">
+                      <Badge variant="default">MP4, MOV</Badge>
+                      <Badge variant="default">Max 500MB</Badge>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Form Fields */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-sm font-bold text-slate-400 mb-2 block flex items-center gap-2">
+                       <Type size={14} className="text-brand-cyan" /> Video Title
+                    </label>
+                    <input 
+                      type="text" 
+                      placeholder="e.g. My Viral Workout Clip" 
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 focus:border-brand-cyan/50 transition-all"
+                      value={formData.title}
+                      onChange={(e) => setFormData({...formData, title: e.target.value})}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm font-bold text-slate-400 mb-2 block flex items-center gap-2">
+                       <Plus size={14} className="text-brand-cyan" /> Hashtags
+                    </label>
+                    <input 
+                      type="text" 
+                      placeholder="comma separated, e.g. fitness, motivation, gym" 
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 focus:border-brand-cyan/50 transition-all"
+                      value={formData.hashtags}
+                      onChange={(e) => setFormData({...formData, hashtags: e.target.value})}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-sm font-bold text-slate-400 mb-2 block">Caption (Overlay Text)</label>
+                  <textarea 
+                    placeholder="Enter short punchy caption for overlays..." 
+                    rows={5}
+                    className="w-full h-full min-h-[140px] bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 focus:border-brand-cyan/50 transition-all resize-none"
+                    value={formData.caption}
+                    onChange={(e) => setFormData({...formData, caption: e.target.value})}
+                  />
+                </div>
+              </div>
+
+              <div>
+                 <label className="text-sm font-bold text-slate-400 mb-3 block">Description (Captions/Meta)</label>
+                 <textarea 
+                    placeholder="Provide a detailed description for YouTube/TikTok..." 
+                    rows={4}
+                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 focus:border-brand-cyan/50 transition-all"
+                    value={formData.description}
+                    onChange={(e) => setFormData({...formData, description: e.target.value})}
+                  />
+              </div>
+            </div>
+          </GlassCard>
+
+          {/* Platform Selector */}
+          <GlassCard>
+            <h3 className="font-bold font-display mb-6">Select Distribution Platforms</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {['youtube', 'tiktok', 'instagram'].map((platform) => {
+                  const platformAccounts = accounts.filter(a => a.platform === platform);
+                  const isSelected = formData.platforms.includes(platform as any);
+                  const Icon = platform === 'youtube' ? Youtube : platform === 'tiktok' ? Music : Instagram;
+                  const colorClass = platform === 'youtube' ? 'text-rose-500' : platform === 'tiktok' ? 'text-cyan-400' : 'text-purple-400';
+                  const bgClass = platform === 'youtube' ? 'bg-rose-500/10 border-rose-500/30' : platform === 'tiktok' ? 'bg-cyan-500/10 border-cyan-500/30' : 'bg-purple-500/10 border-purple-500/30';
+
+                  return (
+                    <div key={platform} className="space-y-2">
+                      <button 
+                        onClick={() => togglePlatform(platform as any)}
+                        className={cn(
+                          "w-full flex items-center gap-3 p-4 rounded-2xl border transition-all",
+                          isSelected ? `${bgClass} text-white` : "bg-white/5 border-white/10 text-slate-400 hover:bg-white/10"
+                        )}
+                      >
+                        <Icon className={isSelected ? colorClass : ""} />
+                        <div className="text-left overflow-hidden">
+                          <p className="text-sm font-bold capitalize">{platform === 'instagram' ? 'IG Reels' : platform === 'tiktok' ? 'TikTok' : 'YouTube Shorts'}</p>
+                        </div>
+                      </button>
+                      
+                      {isSelected && platformAccounts.length > 0 && (
+                        <select 
+                          className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-[10px] text-slate-300 outline-none focus:border-brand-cyan/50"
+                          value={selectedAccounts[platform] || platformAccounts[0].id}
+                          onChange={(e) => setSelectedAccounts({...selectedAccounts, [platform]: e.target.value})}
+                        >
+                          {platformAccounts.map(a => (
+                            <option key={a.id} value={a.id}>{a.accountName}</option>
+                          ))}
+                        </select>
+                      )}
+                      
+                      {isSelected && platformAccounts.length === 0 && (
+                        <p className="text-[10px] text-rose-400 italic px-1">No account connected</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+          </GlassCard>
+        </div>
+
+        <div className="space-y-6">
+          {/* Scheduling Sidebar */}
+          <GlassCard className="p-6">
+            <h3 className="font-bold font-display mb-6">Scheduling Options</h3>
+            <div className="space-y-6">
+              <div>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 block flex items-center gap-2">
+                  <CalendarIcon size={14} /> Schedule Date
+                </label>
+                <input 
+                  type="date" 
+                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 transition-all dark:[color-scheme:dark]"
+                  value={formData.scheduleDate}
+                  onChange={(e) => setFormData({...formData, scheduleDate: e.target.value})}
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 block flex items-center gap-2">
+                  <Clock size={14} /> Posting Time (UTC)
+                </label>
+                <input 
+                  type="time" 
+                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 transition-all dark:[color-scheme:dark]"
+                  value={formData.scheduleTime}
+                  onChange={(e) => setFormData({...formData, scheduleTime: e.target.value})}
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 block flex items-center gap-2">
+                  <Eye size={14} /> Initial Visibility
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {['public', 'private', 'unlisted'].map((v) => (
+                    <button 
+                      key={v}
+                      onClick={() => setFormData({...formData, visibility: v as any})}
+                      className={cn(
+                        "px-3 py-2 rounded-lg text-xs font-bold border transition-all",
+                        formData.visibility === v 
+                          ? "bg-brand-cyan/20 border-brand-cyan/40 text-brand-cyan" 
+                          : "bg-white/5 border-white/5 text-slate-500 hover:text-slate-300"
+                      )}
+                    >
+                      {v.charAt(0).toUpperCase() + v.slice(1)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            
+            <div className="mt-8 space-y-3">
+              <button 
+                onClick={() => handleUpload()}
+                disabled={isUploading}
+                className="w-full bg-gradient-to-r from-brand-cyan to-brand-purple text-white font-bold py-4 rounded-2xl flex items-center justify-center gap-3 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-70 disabled:cursor-not-allowed shadow-lg shadow-brand-cyan/20"
+              >
+                {isUploading ? (
+                  <>
+                    <Loader2 className="animate-spin" size={20} />
+                    Uploading {Math.round(uploadProgress)}%
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={20} />
+                    Schedule & Post
+                  </>
+                )}
+              </button>
+              <button 
+                 onClick={() => handleUpload(true)}
+                 className="w-full bg-white/5 hover:bg-white/10 text-white font-bold py-4 rounded-2xl transition-all"
+              >
+                Save as Draft
+              </button>
+            </div>
+          </GlassCard>
+
+          {/* AI Optimizer Suggestion */}
+          <GlassCard className="border-brand-purple/20 bg-gradient-to-br from-brand-purple/5 to-transparent">
+             <div className="flex items-center gap-2 mb-4">
+              <Zap className="text-brand-purple" size={18} />
+              <h3 className="font-bold font-display text-sm tracking-tight text-brand-purple">AI Smart Optimizer</h3>
+            </div>
+            <p className="text-xs text-slate-400 mb-4 leading-relaxed">
+              Based on your niche, we recommend posting this content on **Tuesday at 6 PM** for maximum engagement on TikTok.
+            </p>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-slate-500 uppercase font-bold tracking-widest">Viral Score</span>
+                <span className="text-emerald-400 font-bold">88/100</span>
+              </div>
+              <div className="w-full h-1 bg-white/5 rounded-full overflow-hidden">
+                <div className="w-[88%] h-full bg-gradient-to-r from-emerald-500 to-emerald-400" />
+              </div>
+            </div>
+          </GlassCard>
+        </div>
+      </div>
+
+       {/* Progress HUD Overlay */}
+       <AnimatePresence>
+        {isUploading && (
+          <motion.div 
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            className="fixed bottom-8 right-8 z-50 w-80 bg-slate-900/90 backdrop-blur-2xl border border-white/10 p-6 rounded-3xl shadow-2xl"
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h4 className="text-sm font-bold flex items-center gap-2">
+                 <Loader2 className="animate-spin text-brand-cyan" size={16} /> Processing Video
+              </h4>
+              <span className="text-xs font-mono text-brand-cyan">{Math.round(uploadProgress)}%</span>
+            </div>
+            <div className="w-full h-2 bg-white/5 rounded-full overflow-hidden mb-4">
+               <motion.div 
+                 initial={{ width: 0 }}
+                 animate={{ width: `${uploadProgress}%` }}
+                 className="h-full bg-gradient-to-r from-brand-cyan to-brand-purple" 
+               />
+            </div>
+            <p className="text-[10px] text-slate-500 text-center italic">"Simulating Cloudflare R2 Edge distribution..."</p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

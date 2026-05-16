@@ -1,0 +1,6 @@
+{
+  "name": "ClipForge AI",
+  "description": "A modern short-form video creator automation platform for YouTube Shorts, TikTok, and Instagram Reels with AI-powered trend analysis and scheduling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
