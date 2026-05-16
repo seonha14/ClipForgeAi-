@@ -75,7 +75,13 @@ export default function Settings() {
            ].map((item) => (
              <button 
                key={item.label}
-               className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${item.active ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20' : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'}`}
+               className={cn(
+                 "w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all border-2",
+                 item.active 
+                   ? 'bg-cyan-200 text-cyan-800 border-cyan-400 font-black' 
+                   : 'text-neo-text/60 hover:text-neo-text hover:bg-brand-lime/20 border-transparent hover:border-neo-border'
+               )}
+               style={item.active ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
              >
                <item.icon size={18} />
                <span className="font-semibold text-sm">{item.label}</span>
@@ -86,33 +92,33 @@ export default function Settings() {
         {/* Settings Form */}
         <div className="lg:col-span-3 space-y-8">
            {/* Connection Status Card */}
-           <GlassCard className="p-6 border-cyan-500/20">
+           <div className="bg-neo-surface border-3 border-cyan-400 rounded-lg p-6" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 bg-cyan-500/10 rounded-lg text-cyan-400">
+                  <div className="p-2 bg-cyan-200 rounded-lg text-cyan-700 border-2 border-cyan-400">
                     <Database size={20} />
                   </div>
                   <div>
-                    <h3 className="font-bold text-white">Supabase Connection</h3>
-                    <p className="text-xs text-slate-500">Real-time database status</p>
+                    <h3 className="font-black text-neo-text">Supabase Connection</h3>
+                    <p className="text-xs text-neo-text/50">Real-time database status</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  {dbStatus === 'testing' && <span className="text-xs text-slate-500 animate-pulse">Checking sync...</span>}
+                  {dbStatus === 'testing' && <span className="text-xs text-neo-text/50 animate-pulse">Checking sync...</span>}
                   {dbStatus === 'connected' && (
-                    <div className="flex items-center gap-2 px-3 py-1 bg-emerald-500/10 text-emerald-400 rounded-full border border-emerald-500/20 text-xs font-bold">
+                    <div className="flex items-center gap-2 px-3 py-1 bg-emerald-200 text-emerald-800 rounded-lg border-2 border-emerald-400 text-xs font-bold">
                       <CheckCircle2 size={12} /> Live Sync
                     </div>
                   )}
                   {dbStatus === 'error' && (
-                    <div className="flex items-center gap-2 px-3 py-1 bg-rose-500/10 text-rose-400 rounded-full border border-rose-500/20 text-xs font-bold">
+                    <div className="flex items-center gap-2 px-3 py-1 bg-rose-200 text-rose-800 rounded-lg border-2 border-rose-400 text-xs font-bold">
                       <AlertCircle size={12} /> Sync Failed
                     </div>
                   )}
                 </div>
               </div>
               {dbStatus === 'error' && (
-                <div className="mt-4 text-[10px] text-rose-400 bg-rose-500/5 p-4 rounded-xl border border-rose-500/10 space-y-2">
+                <div className="mt-4 text-[10px] text-rose-700 bg-rose-100 p-4 rounded-lg border-2 border-rose-300 space-y-2">
                   <p className="font-bold uppercase tracking-wider">Troubleshooting:</p>
                   <ul className="list-disc pl-4 space-y-1">
                     <li>Add <b>VITE_SUPABASE_URL</b> & <b>VITE_SUPABASE_ANON_KEY</b> in the Settings menu.</li>
@@ -121,28 +127,28 @@ export default function Settings() {
                   </ul>
                 </div>
               )}
-           </GlassCard>
+           </div>
 
-           <GlassCard className="p-8">
-              <h3 className="text-xl font-bold font-display text-white mb-8 border-b border-white/5 pb-4">Connected Accounts</h3>
+           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+              <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">Connected Accounts</h3>
               <div className="space-y-4">
                  {[
-                   { id: 'youtube', name: 'YouTube', icon: Youtube, color: 'text-rose-500' },
-                   { id: 'tiktok', name: 'TikTok', icon: Music, color: 'text-white' },
-                   { id: 'instagram', name: 'Instagram', icon: Instagram, color: 'text-pink-500' },
+                   { id: 'youtube', name: 'YouTube', icon: Youtube, color: 'text-rose-600' },
+                   { id: 'tiktok', name: 'TikTok', icon: Music, color: 'text-neo-text' },
+                   { id: 'instagram', name: 'Instagram', icon: Instagram, color: 'text-pink-600' },
                  ].map((platform) => {
                    const account = accounts.find(a => a.platform === platform.id);
                    const isConnected = !!account;
                    
                    return (
-                     <div key={platform.id} className="flex items-center justify-between p-4 bg-white/5 border border-white/10 rounded-2xl group hover:border-white/20 transition-all">
+                     <div key={platform.id} className="flex items-center justify-between p-4 bg-neo-bg border-2 border-neo-border rounded-lg group hover:border-brand-cyan transition-all">
                        <div className="flex items-center gap-4">
-                         <div className={cn("p-3 rounded-xl bg-black/40", platform.color)}>
+                         <div className={cn("p-3 rounded-lg bg-neo-surface border-2 border-neo-border", platform.color)}>
                            <platform.icon size={24} />
                          </div>
                          <div>
-                           <h4 className="font-bold text-white leading-tight">{platform.name}</h4>
-                           <p className="text-xs text-slate-500 font-medium">
+                           <h4 className="font-bold text-neo-text leading-tight">{platform.name}</h4>
+                           <p className="text-xs text-neo-text/50 font-medium">
                              {isConnected ? `@${account.username || account.accountName || account.platform_account_id}` : 'Not connected'}
                            </p>
                          </div>
@@ -150,12 +156,12 @@ export default function Settings() {
                        
                        {isConnected ? (
                          <div className="flex items-center gap-2">
-                            <div className="px-3 py-1 bg-emerald-500/10 text-emerald-400 rounded-full border border-emerald-500/20 text-[10px] font-black uppercase tracking-wider">
+                            <div className="px-3 py-1 bg-emerald-200 text-emerald-800 rounded-lg border-2 border-emerald-400 text-[10px] font-black uppercase tracking-wider">
                               Ready
                             </div>
                             <button 
                               onClick={() => disconnectAccount(account.id, platform.id as any)}
-                              className="p-2 text-slate-500 hover:text-rose-400 transition-colors"
+                              className="p-2 text-neo-text/40 hover:text-rose-600 transition-colors"
                             >
                               <Trash2 size={16} />
                             </button>
@@ -163,7 +169,7 @@ export default function Settings() {
                        ) : (
                          <button 
                            onClick={() => connectPlatform(platform.id as any)}
-                           className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-xl transition-all"
+                           className="px-4 py-2 bg-neo-bg hover:bg-brand-lime/20 text-neo-text text-xs font-bold rounded-lg border-2 border-neo-border transition-all"
                          >
                            Connect
                          </button>
@@ -172,27 +178,27 @@ export default function Settings() {
                    );
                  })}
               </div>
-           </GlassCard>
+           </div>
 
-           <GlassCard className="p-8">
-              <h3 className="text-xl font-bold font-display text-white mb-8 border-b border-white/5 pb-4">General Preferences</h3>
+           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+              <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">General Preferences</h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                  <div className="space-y-6">
                     <div>
-                       <label className="text-xs font-black text-slate-500 uppercase tracking-widest mb-3 block flex items-center gap-2">
+                       <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block flex items-center gap-2">
                           <Languages size={14} /> Primary Language
                        </label>
-                       <select className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50">
+                       <select className="w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan">
                           <option>English (United States)</option>
                           <option>Spanish</option>
                           <option>French</option>
                        </select>
                     </div>
                     <div>
-                       <label className="text-xs font-black text-slate-500 uppercase tracking-widest mb-3 block flex items-center gap-2">
+                       <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block flex items-center gap-2">
                           <Clock size={14} /> Timezone
                        </label>
-                       <select className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50">
+                       <select className="w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan">
                           <option>(UTC-08:00) Pacific Time</option>
                           <option>(UTC+00:00) London</option>
                           <option>(UTC+05:30) Mumbai</option>
@@ -201,56 +207,57 @@ export default function Settings() {
                  </div>
                  <div className="space-y-6">
                     <div>
-                       <label className="text-xs font-black text-slate-500 uppercase tracking-widest mb-3 block flex items-center gap-2">
+                       <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block flex items-center gap-2">
                           <Palette size={14} /> UI Theme
                        </label>
                        <div className="grid grid-cols-2 gap-3">
-                          <button className="py-3 bg-brand-cyan/10 border border-brand-cyan/30 rounded-xl text-brand-cyan font-bold text-xs uppercase">Premium Dark</button>
-                          <button className="py-3 bg-white/5 border border-white/10 rounded-xl text-slate-500 font-bold text-xs uppercase">Classic Dark</button>
+                          <button className="py-3 bg-brand-yellow border-2 border-neo-border rounded-lg text-neo-text font-bold text-xs uppercase" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>Neo Brutal</button>
+                          <button className="py-3 bg-neo-bg border-2 border-neo-border rounded-lg text-neo-text/50 font-bold text-xs uppercase">Classic</button>
                        </div>
                     </div>
                     <div>
-                       <label className="text-xs font-black text-slate-500 uppercase tracking-widest mb-3 block flex items-center gap-2">
+                       <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block flex items-center gap-2">
                           <Upload size={14} /> Default Visibility
                        </label>
                        <div className="flex gap-3">
-                          <Badge variant="info">Public</Badge>
-                          <Badge className="opacity-50">Private</Badge>
-                          <Badge className="opacity-50">Unlisted</Badge>
+                          <span className="px-2 py-1 bg-cyan-200 text-cyan-800 text-[10px] font-black uppercase rounded border-2 border-cyan-400">Public</span>
+                          <span className="px-2 py-1 bg-neo-bg text-neo-text/40 text-[10px] font-black uppercase rounded border-2 border-neo-border opacity-50">Private</span>
+                          <span className="px-2 py-1 bg-neo-bg text-neo-text/40 text-[10px] font-black uppercase rounded border-2 border-neo-border opacity-50">Unlisted</span>
                        </div>
                     </div>
                  </div>
               </div>
-           </GlassCard>
+           </div>
 
-           <GlassCard className="p-8">
-              <h3 className="text-xl font-bold font-display text-white mb-8 border-b border-white/5 pb-4">Automation Presets</h3>
+           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+              <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">Automation Presets</h3>
               <div className="space-y-6">
                  <div>
-                    <label className="text-xs font-black text-slate-500 uppercase tracking-widest mb-3 block">Global Default Hashtags</label>
+                    <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block">Global Default Hashtags</label>
                     <input 
                       type="text" 
                       placeholder="#shorts #trending #clipforge" 
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50"
+                      className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan"
                     />
-                    <p className="text-[10px] text-slate-500 mt-2 italic">These will be appended to every new upload unless modified.</p>
+                    <p className="text-[10px] text-neo-text/50 mt-2 italic">These will be appended to every new upload unless modified.</p>
                  </div>
                  <div>
-                    <label className="text-xs font-black text-slate-500 uppercase tracking-widest mb-3 block">Caption Template</label>
+                    <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block">Caption Template</label>
                     <textarea 
                        rows={4}
                        placeholder="🔥 Check out the link in bio for more! \n\n {DESCRIPTION_GOES_HERE}"
-                       className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 resize-none font-mono text-sm"
+                       className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan resize-none font-mono text-sm"
                     />
                  </div>
               </div>
-           </GlassCard>
+           </div>
 
            <div className="flex justify-end gap-4">
-              <button className="px-8 py-3 bg-white/5 hover:bg-white/10 text-white font-bold rounded-xl transition-all">Cancel</button>
+              <button className="px-8 py-3 bg-neo-bg hover:bg-brand-lime/20 text-neo-text font-bold rounded-lg border-2 border-neo-border transition-all">Cancel</button>
               <button 
                 onClick={handleSave}
-                className="px-8 py-3 bg-brand-cyan text-slate-950 font-extrabold rounded-xl hover:scale-105 active:scale-95 transition-all shadow-lg shadow-brand-cyan/20"
+                className="px-8 py-3 bg-brand-yellow text-neo-text font-black rounded-lg border-3 border-neo-border hover:translate-y-[-2px] active:translate-y-[1px] transition-all"
+                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
               >
                 Save Changes
               </button>
@@ -258,15 +265,15 @@ export default function Settings() {
 
            <div className="pt-10 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                 <div className="p-2 bg-slate-800 rounded-lg text-slate-400">
+                 <div className="p-2 bg-neo-bg rounded-lg border-2 border-neo-border text-neo-text/60">
                     <HelpCircle size={18} />
                  </div>
                  <div>
-                    <p className="text-sm font-bold text-white">Need help?</p>
-                    <p className="text-xs text-slate-500">Check our documentation or contact support.</p>
+                    <p className="text-sm font-bold text-neo-text">Need help?</p>
+                    <p className="text-xs text-neo-text/50">Check our documentation or contact support.</p>
                  </div>
               </div>
-              <p className="text-[10px] text-slate-700 font-bold uppercase tracking-widest">Version v1.2.4-stable</p>
+              <p className="text-[10px] text-neo-text/30 font-bold uppercase tracking-widest">Version v1.2.4-stable</p>
            </div>
         </div>
       </div>

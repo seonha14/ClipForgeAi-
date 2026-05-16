@@ -99,7 +99,6 @@ export default function UploadCenter() {
       let finalVideoUrl = '';
       let finalThumbnailUrl = formData.thumbnailUrl;
 
-      // 1. Upload to storage (Simulation or real storage if configured)
       if (videoFile) {
         toast.loading('Uploading video to processing server...', { id: 'storage-upload' });
         finalVideoUrl = await storageService.uploadVideo(videoFile, (p) => {
@@ -109,7 +108,6 @@ export default function UploadCenter() {
         toast.success('Video ready for distribution', { id: 'storage-upload' });
       }
 
-      // 2. Add to central content library
       const contentId = Math.random().toString(36).substr(2, 9);
       await addContent({
         id: contentId,
@@ -125,7 +123,6 @@ export default function UploadCenter() {
         visibility: formData.visibility,
       } as any);
 
-      // 3. Create scheduled entries for EACH platform
       if (!asDraft && formData.platforms.length > 0) {
         const scheduledTime = new Date(`${formData.scheduleDate || new Date().toISOString().split('T')[0]}T${formData.scheduleTime || new Date().toTimeString().split(' ')[0].substring(0, 5)}`);
         
@@ -137,7 +134,7 @@ export default function UploadCenter() {
           }
 
           await scheduleUpload({
-            content_id: contentId, // Map to main record
+            content_id: contentId,
             platform,
             account_id: accountId,
             title: formData.title,
@@ -174,7 +171,7 @@ export default function UploadCenter() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 space-y-6">
           {/* Main Upload Form */}
-          <GlassCard className="p-8">
+          <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
             <div className="space-y-6">
               {/* File Dropzone */}
               <div 
@@ -186,8 +183,8 @@ export default function UploadCenter() {
                   if (file) handleFileChange({ target: { files: [file] } } as any);
                 }}
                 className={cn(
-                  "border-2 border-dashed rounded-3xl p-10 flex flex-col items-center justify-center transition-all cursor-pointer group hover:bg-white/5",
-                  videoFile ? "border-brand-cyan/40 bg-brand-cyan/5" : "border-white/10"
+                  "border-3 border-dashed rounded-lg p-10 flex flex-col items-center justify-center transition-all cursor-pointer group hover:bg-brand-lime/10",
+                  videoFile ? "border-brand-cyan bg-cyan-50" : "border-neo-border"
                 )}
               >
                 <input 
@@ -200,28 +197,28 @@ export default function UploadCenter() {
                 
                 {videoFile ? (
                   <div className="flex flex-col items-center text-center">
-                    <div className="p-4 bg-brand-cyan/20 rounded-2xl text-brand-cyan mb-4">
+                    <div className="p-4 bg-cyan-200 rounded-lg text-cyan-800 mb-4 border-2 border-neo-border">
                       <FileVideo size={48} />
                     </div>
-                    <p className="text-white font-bold mb-1">{videoFile.name}</p>
-                    <p className="text-slate-500 text-sm">{(videoFile.size / (1024 * 1024)).toFixed(2)} MB • Ready to process</p>
+                    <p className="text-neo-text font-black mb-1">{videoFile.name}</p>
+                    <p className="text-neo-text/50 text-sm">{(videoFile.size / (1024 * 1024)).toFixed(2)} MB • Ready to process</p>
                     <button 
                       onClick={(e) => { e.stopPropagation(); setVideoFile(null); }}
-                      className="mt-4 text-xs font-bold text-rose-500 hover:underline"
+                      className="mt-4 text-xs font-bold text-rose-600 hover:underline"
                     >
                       Remove Video
                     </button>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center text-center">
-                    <div className="p-4 bg-white/5 rounded-2xl text-slate-400 mb-4 group-hover:scale-110 group-hover:text-brand-cyan transition-all">
+                    <div className="p-4 bg-neo-bg rounded-lg text-neo-text/40 mb-4 border-2 border-neo-border group-hover:scale-110 group-hover:text-brand-cyan transition-all">
                       <Upload size={48} />
                     </div>
-                    <p className="text-white font-bold mb-1">Upload Video</p>
-                    <p className="text-slate-500 text-sm">Drag and drop or click to browse</p>
+                    <p className="text-neo-text font-black mb-1">Upload Video</p>
+                    <p className="text-neo-text/50 text-sm">Drag and drop or click to browse</p>
                     <div className="mt-4 flex gap-3">
-                      <Badge variant="default">MP4, MOV</Badge>
-                      <Badge variant="default">Max 500MB</Badge>
+                      <span className="px-2 py-1 bg-neo-bg border-2 border-neo-border rounded text-[10px] font-bold text-neo-text">MP4, MOV</span>
+                      <span className="px-2 py-1 bg-neo-bg border-2 border-neo-border rounded text-[10px] font-bold text-neo-text">Max 500MB</span>
                     </div>
                   </div>
                 )}
@@ -231,36 +228,36 @@ export default function UploadCenter() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-4">
                   <div>
-                    <label className="text-sm font-bold text-slate-400 mb-2 block flex items-center gap-2">
+                    <label className="text-sm font-bold text-neo-text/60 mb-2 block flex items-center gap-2">
                        <Type size={14} className="text-brand-cyan" /> Video Title
                     </label>
                     <input 
                       type="text" 
                       placeholder="e.g. My Viral Workout Clip" 
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 focus:border-brand-cyan/50 transition-all"
+                      className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan transition-all"
                       value={formData.title}
                       onChange={(e) => setFormData({...formData, title: e.target.value})}
                     />
                   </div>
                   <div>
-                    <label className="text-sm font-bold text-slate-400 mb-2 block flex items-center gap-2">
+                    <label className="text-sm font-bold text-neo-text/60 mb-2 block flex items-center gap-2">
                        <Plus size={14} className="text-brand-cyan" /> Hashtags
                     </label>
                     <input 
                       type="text" 
                       placeholder="comma separated, e.g. fitness, motivation, gym" 
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 focus:border-brand-cyan/50 transition-all"
+                      className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan transition-all"
                       value={formData.hashtags}
                       onChange={(e) => setFormData({...formData, hashtags: e.target.value})}
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="text-sm font-bold text-slate-400 mb-2 block">Caption (Overlay Text)</label>
+                  <label className="text-sm font-bold text-neo-text/60 mb-2 block">Caption (Overlay Text)</label>
                   <textarea 
                     placeholder="Enter short punchy caption for overlays..." 
                     rows={5}
-                    className="w-full h-full min-h-[140px] bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 focus:border-brand-cyan/50 transition-all resize-none"
+                    className="neo-input w-full h-full min-h-[140px] bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan transition-all resize-none"
                     value={formData.caption}
                     onChange={(e) => setFormData({...formData, caption: e.target.value})}
                   />
@@ -268,37 +265,38 @@ export default function UploadCenter() {
               </div>
 
               <div>
-                 <label className="text-sm font-bold text-slate-400 mb-3 block">Description (Captions/Meta)</label>
+                 <label className="text-sm font-bold text-neo-text/60 mb-3 block">Description (Captions/Meta)</label>
                  <textarea 
                     placeholder="Provide a detailed description for YouTube/TikTok..." 
                     rows={4}
-                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 focus:border-brand-cyan/50 transition-all"
+                    className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan transition-all"
                     value={formData.description}
                     onChange={(e) => setFormData({...formData, description: e.target.value})}
                   />
               </div>
             </div>
-          </GlassCard>
+          </div>
 
           {/* Platform Selector */}
-          <GlassCard>
-            <h3 className="font-bold font-display mb-6">Select Distribution Platforms</h3>
+          <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+            <h3 className="font-black text-neo-text mb-6">Select Distribution Platforms</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {['youtube', 'tiktok', 'instagram'].map((platform) => {
                   const platformAccounts = accounts.filter(a => a.platform === platform);
                   const isSelected = formData.platforms.includes(platform as any);
                   const Icon = platform === 'youtube' ? Youtube : platform === 'tiktok' ? Music : Instagram;
-                  const colorClass = platform === 'youtube' ? 'text-rose-500' : platform === 'tiktok' ? 'text-cyan-400' : 'text-purple-400';
-                  const bgClass = platform === 'youtube' ? 'bg-rose-500/10 border-rose-500/30' : platform === 'tiktok' ? 'bg-cyan-500/10 border-cyan-500/30' : 'bg-purple-500/10 border-purple-500/30';
+                  const colorClass = platform === 'youtube' ? 'text-rose-600' : platform === 'tiktok' ? 'text-cyan-600' : 'text-purple-600';
+                  const bgClass = platform === 'youtube' ? 'bg-rose-200 border-rose-400' : platform === 'tiktok' ? 'bg-cyan-200 border-cyan-400' : 'bg-purple-200 border-purple-400';
 
                   return (
                     <div key={platform} className="space-y-2">
                       <button 
                         onClick={() => togglePlatform(platform as any)}
                         className={cn(
-                          "w-full flex items-center gap-3 p-4 rounded-2xl border transition-all",
-                          isSelected ? `${bgClass} text-white` : "bg-white/5 border-white/10 text-slate-400 hover:bg-white/10"
+                          "w-full flex items-center gap-3 p-4 rounded-lg border-2 transition-all",
+                          isSelected ? `${bgClass} text-neo-text` : "bg-neo-bg border-neo-border text-neo-text/60 hover:bg-brand-lime/20"
                         )}
+                        style={isSelected ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
                       >
                         <Icon className={isSelected ? colorClass : ""} />
                         <div className="text-left overflow-hidden">
@@ -308,7 +306,7 @@ export default function UploadCenter() {
                       
                       {isSelected && platformAccounts.length > 0 && (
                         <select 
-                          className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-[10px] text-slate-300 outline-none focus:border-brand-cyan/50"
+                          className="w-full bg-neo-bg border-2 border-neo-border rounded-lg px-3 py-2 text-[10px] text-neo-text outline-none focus:border-brand-cyan"
                           value={selectedAccounts[platform] || platformAccounts[0].id}
                           onChange={(e) => setSelectedAccounts({...selectedAccounts, [platform]: e.target.value})}
                         >
@@ -319,44 +317,44 @@ export default function UploadCenter() {
                       )}
                       
                       {isSelected && platformAccounts.length === 0 && (
-                        <p className="text-[10px] text-rose-400 italic px-1">No account connected</p>
+                        <p className="text-[10px] text-rose-600 italic px-1">No account connected</p>
                       )}
                     </div>
                   );
                 })}
               </div>
-          </GlassCard>
+          </div>
         </div>
 
         <div className="space-y-6">
           {/* Scheduling Sidebar */}
-          <GlassCard className="p-6">
-            <h3 className="font-bold font-display mb-6">Scheduling Options</h3>
+          <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+            <h3 className="font-black text-neo-text mb-6">Scheduling Options</h3>
             <div className="space-y-6">
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 block flex items-center gap-2">
+                <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block flex items-center gap-2">
                   <CalendarIcon size={14} /> Schedule Date
                 </label>
                 <input 
                   type="date" 
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 transition-all dark:[color-scheme:dark]"
+                  className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan transition-all"
                   value={formData.scheduleDate}
                   onChange={(e) => setFormData({...formData, scheduleDate: e.target.value})}
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 block flex items-center gap-2">
+                <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block flex items-center gap-2">
                   <Clock size={14} /> Posting Time (UTC)
                 </label>
                 <input 
                   type="time" 
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 transition-all dark:[color-scheme:dark]"
+                  className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan transition-all"
                   value={formData.scheduleTime}
                   onChange={(e) => setFormData({...formData, scheduleTime: e.target.value})}
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 block flex items-center gap-2">
+                <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block flex items-center gap-2">
                   <Eye size={14} /> Initial Visibility
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -365,11 +363,12 @@ export default function UploadCenter() {
                       key={v}
                       onClick={() => setFormData({...formData, visibility: v as any})}
                       className={cn(
-                        "px-3 py-2 rounded-lg text-xs font-bold border transition-all",
+                        "px-3 py-2 rounded-lg text-xs font-bold border-2 transition-all",
                         formData.visibility === v 
-                          ? "bg-brand-cyan/20 border-brand-cyan/40 text-brand-cyan" 
-                          : "bg-white/5 border-white/5 text-slate-500 hover:text-slate-300"
+                          ? "bg-cyan-200 border-cyan-400 text-cyan-800" 
+                          : "bg-neo-bg border-neo-border text-neo-text/50 hover:text-neo-text"
                       )}
+                      style={formData.visibility === v ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
                     >
                       {v.charAt(0).toUpperCase() + v.slice(1)}
                     </button>
@@ -382,7 +381,8 @@ export default function UploadCenter() {
               <button 
                 onClick={() => handleUpload()}
                 disabled={isUploading}
-                className="w-full bg-gradient-to-r from-brand-cyan to-brand-purple text-white font-bold py-4 rounded-2xl flex items-center justify-center gap-3 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-70 disabled:cursor-not-allowed shadow-lg shadow-brand-cyan/20"
+                className="w-full bg-brand-yellow text-neo-text font-black py-4 rounded-lg flex items-center justify-center gap-3 border-3 border-neo-border hover:translate-y-[-2px] active:translate-y-[1px] transition-all disabled:opacity-70 disabled:cursor-not-allowed"
+                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
               >
                 {isUploading ? (
                   <>
@@ -398,32 +398,32 @@ export default function UploadCenter() {
               </button>
               <button 
                  onClick={() => handleUpload(true)}
-                 className="w-full bg-white/5 hover:bg-white/10 text-white font-bold py-4 rounded-2xl transition-all"
+                 className="w-full bg-neo-bg hover:bg-brand-lime/20 text-neo-text font-bold py-4 rounded-lg border-2 border-neo-border transition-all"
               >
                 Save as Draft
               </button>
             </div>
-          </GlassCard>
+          </div>
 
           {/* AI Optimizer Suggestion */}
-          <GlassCard className="border-brand-purple/20 bg-gradient-to-br from-brand-purple/5 to-transparent">
+          <div className="bg-purple-100 border-3 border-purple-400 rounded-lg p-6" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
              <div className="flex items-center gap-2 mb-4">
-              <Zap className="text-brand-purple" size={18} />
-              <h3 className="font-bold font-display text-sm tracking-tight text-brand-purple">AI Smart Optimizer</h3>
+              <Zap className="text-purple-700" size={18} />
+              <h3 className="font-black text-sm tracking-tight text-purple-700">AI Smart Optimizer</h3>
             </div>
-            <p className="text-xs text-slate-400 mb-4 leading-relaxed">
+            <p className="text-xs text-neo-text/70 mb-4 leading-relaxed">
               Based on your niche, we recommend posting this content on **Tuesday at 6 PM** for maximum engagement on TikTok.
             </p>
             <div className="space-y-2">
               <div className="flex items-center justify-between text-[10px]">
-                <span className="text-slate-500 uppercase font-bold tracking-widest">Viral Score</span>
-                <span className="text-emerald-400 font-bold">88/100</span>
+                <span className="text-neo-text/50 uppercase font-bold tracking-widest">Viral Score</span>
+                <span className="text-emerald-700 font-black">88/100</span>
               </div>
-              <div className="w-full h-1 bg-white/5 rounded-full overflow-hidden">
-                <div className="w-[88%] h-full bg-gradient-to-r from-emerald-500 to-emerald-400" />
+              <div className="w-full h-2 bg-neo-bg rounded-full overflow-hidden border-2 border-neo-border">
+                <div className="w-[88%] h-full bg-emerald-400" />
               </div>
             </div>
-          </GlassCard>
+          </div>
         </div>
       </div>
 
@@ -434,22 +434,23 @@ export default function UploadCenter() {
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
-            className="fixed bottom-8 right-8 z-50 w-80 bg-slate-900/90 backdrop-blur-2xl border border-white/10 p-6 rounded-3xl shadow-2xl"
+            className="fixed bottom-8 right-8 z-50 w-80 bg-neo-surface border-3 border-neo-border p-6 rounded-lg"
+            style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
           >
             <div className="flex items-center justify-between mb-4">
-              <h4 className="text-sm font-bold flex items-center gap-2">
+              <h4 className="text-sm font-black flex items-center gap-2 text-neo-text">
                  <Loader2 className="animate-spin text-brand-cyan" size={16} /> Processing Video
               </h4>
               <span className="text-xs font-mono text-brand-cyan">{Math.round(uploadProgress)}%</span>
             </div>
-            <div className="w-full h-2 bg-white/5 rounded-full overflow-hidden mb-4">
+            <div className="w-full h-3 bg-neo-bg rounded-full overflow-hidden border-2 border-neo-border mb-4">
                <motion.div 
                  initial={{ width: 0 }}
                  animate={{ width: `${uploadProgress}%` }}
-                 className="h-full bg-gradient-to-r from-brand-cyan to-brand-purple" 
+                 className="h-full bg-brand-yellow" 
                />
             </div>
-            <p className="text-[10px] text-slate-500 text-center italic">"Simulating Cloudflare R2 Edge distribution..."</p>
+            <p className="text-[10px] text-neo-text/50 text-center italic">"Simulating Cloudflare R2 Edge distribution..."</p>
           </motion.div>
         )}
       </AnimatePresence>

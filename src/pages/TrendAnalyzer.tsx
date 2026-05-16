@@ -91,16 +91,11 @@ export default function TrendAnalyzer() {
       // Save to Supabase
       await saveTrendIdeas(formattedResults);
       
-      // Update local results view (the store will update results from Supabase if we fetch again, 
-      // but saveTrendIdeas updates the store's trends array already)
-      // I'll filter the store trends to show the latest for this niche if I want, or just use the returned data.
-      
-      setResults(formattedResults as any); // Type cast for simplicity in local view
+      setResults(formattedResults as any);
       toast.success('AI Trends generated successfully!');
     } catch (error) {
       console.error(error);
       toast.error('Failed to generate ideas. Using fallback cache.');
-      // Use fallback mock data if AI fails
     } finally {
       setLoading(false);
     }
@@ -116,41 +111,41 @@ export default function TrendAnalyzer() {
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
         {/* Input Sidebar */}
         <div className="space-y-6">
-          <GlassCard className="p-6">
-            <h3 className="font-bold flex items-center gap-2 mb-6">
+          <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+            <h3 className="font-black flex items-center gap-2 mb-6 text-neo-text">
               <BrainCircuit className="text-brand-cyan" size={18} /> Analysis Parameters
             </h3>
             <div className="space-y-5">
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 block flex items-center gap-2">
+                <label className="text-xs font-bold text-neo-text/60 uppercase tracking-widest mb-2 block flex items-center gap-2">
                   <Search size={12} /> Niche Keyword
                 </label>
                 <input 
                   type="text" 
                   placeholder="e.g. Mechanical Keyboards" 
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 transition-all text-sm"
+                  className="neo-input w-full rounded-lg px-4 py-3 text-neo-text text-sm bg-neo-bg border-2 border-neo-border outline-none focus:ring-2 focus:ring-brand-cyan transition-all"
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 block flex items-center gap-2">
+                <label className="text-xs font-bold text-neo-text/60 uppercase tracking-widest mb-2 block flex items-center gap-2">
                   <Users size={12} /> Target Audience
                 </label>
                 <input 
                   type="text" 
                   placeholder="e.g. Tech hobbyists, Coders" 
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 transition-all text-sm"
+                  className="neo-input w-full rounded-lg px-4 py-3 text-neo-text text-sm bg-neo-bg border-2 border-neo-border outline-none focus:ring-2 focus:ring-brand-cyan transition-all"
                   value={audience}
                   onChange={(e) => setAudience(e.target.value)}
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 block flex items-center gap-2">
+                <label className="text-xs font-bold text-neo-text/60 uppercase tracking-widest mb-2 block flex items-center gap-2">
                    <Palette size={12} /> Content Style
                 </label>
                 <select 
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:ring-2 focus:ring-brand-cyan/50 transition-all text-sm appearance-none"
+                  className="neo-input w-full rounded-lg px-4 py-3 text-neo-text text-sm bg-neo-bg border-2 border-neo-border outline-none focus:ring-2 focus:ring-brand-cyan transition-all appearance-none"
                   value={style}
                   onChange={(e) => setStyle(e.target.value)}
                 >
@@ -166,23 +161,21 @@ export default function TrendAnalyzer() {
               <button 
                 onClick={generateIdeas}
                 disabled={isLoading}
-                className={cn(
-                  "w-full bg-brand-cyan text-slate-950 font-bold py-4 rounded-xl flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50",
-                  "shadow-[0_0_20px_rgba(6,182,212,0.2)]"
-                )}
+                className="w-full bg-brand-yellow text-neo-text font-black py-4 rounded-lg flex items-center justify-center gap-2 border-3 border-neo-border hover:translate-y-[-2px] active:translate-y-[1px] transition-all disabled:opacity-50"
+                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
               >
                 {isLoading ? <Loader2 className="animate-spin" size={20} /> : <Sparkles size={20} />}
                 {isLoading ? 'Analyzing...' : 'Generate Viral Ideas'}
               </button>
             </div>
-          </GlassCard>
+          </div>
 
-          <div className="p-6 rounded-2xl border border-brand-purple/20 bg-brand-purple/5">
+          <div className="p-6 rounded-lg border-3 border-purple-400 bg-purple-100" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
              <div className="flex items-center gap-2 mb-3">
-               <Zap className="text-brand-purple" size={16} />
-               <h4 className="text-sm font-bold text-brand-purple">Market Insight</h4>
+               <Zap className="text-purple-700" size={16} />
+               <h4 className="text-sm font-black text-purple-700">Market Insight</h4>
              </div>
-             <p className="text-xs text-slate-400 leading-relaxed">
+             <p className="text-xs text-neo-text/70 leading-relaxed">
                AI suggests focusing on **ASMR long-tail keywords** for the mechanical keyboard niche right now. TikTok search volume for "creamy switches" is up **340%** month-over-month.
              </p>
           </div>
@@ -205,57 +198,57 @@ export default function TrendAnalyzer() {
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     transition={{ delay: idx * 0.1 }}
                   >
-                    <GlassCard className="h-full flex flex-col p-8 border-white/5 hover:border-brand-cyan/30">
+                    <div className="h-full flex flex-col p-8 bg-neo-surface border-3 border-neo-border rounded-lg hover:border-brand-cyan hover:translate-y-[-2px] transition-all" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
                       <div className="flex items-start justify-between mb-6">
                         <div className="space-y-1">
-                          <h3 className="text-xl font-bold font-display text-white">{item.title}</h3>
+                          <h3 className="text-xl font-black text-neo-text">{item.title}</h3>
                           <p className="text-xs text-brand-cyan uppercase font-black tracking-widest">Viral Angle</p>
                         </div>
-                        <Badge variant="info" className="glow-cyan">{item.trendScore}/10 Score</Badge>
+                        <span className="px-2 py-1 bg-cyan-200 text-cyan-800 text-[10px] font-black uppercase rounded border-2 border-cyan-400">{item.trendScore}/10 Score</span>
                       </div>
 
-                      <p className="text-slate-300 text-sm mb-6 leading-relaxed line-clamp-3">
+                      <p className="text-neo-text/70 text-sm mb-6 leading-relaxed line-clamp-3">
                         {item.idea}
                       </p>
 
                       <div className="space-y-4 flex-1">
-                        <div className="p-4 bg-white/5 rounded-xl border border-white/5">
+                        <div className="p-4 bg-neo-bg rounded-lg border-2 border-neo-border">
                            <div className="flex items-center gap-2 mb-2">
-                             <Target className="text-brand-purple" size={14} />
-                             <span className="text-[10px] font-bold text-slate-500 uppercase">The Hook</span>
+                             <Target className="text-purple-600" size={14} />
+                             <span className="text-[10px] font-bold text-neo-text/50 uppercase">The Hook</span>
                            </div>
-                           <p className="text-xs text-white italic">"{item.hook}"</p>
+                           <p className="text-xs text-neo-text italic">"{item.hook}"</p>
                         </div>
                         
                         <div className="grid grid-cols-2 gap-4">
-                           <div className="p-3 bg-white/5 rounded-lg border border-white/5">
-                              <p className="text-[9px] font-bold text-slate-500 uppercase mb-1">Competition</p>
+                           <div className="p-3 bg-amber-100 rounded-lg border-2 border-neo-border">
+                              <p className="text-[9px] font-bold text-neo-text/50 uppercase mb-1">Competition</p>
                               <div className="flex items-center gap-2">
-                                <Trophy size={12} className="text-amber-500" />
-                                <span className="text-xs font-bold text-white">{item.competitionLevel}</span>
+                                <Trophy size={12} className="text-amber-600" />
+                                <span className="text-xs font-black text-neo-text">{item.competitionLevel}</span>
                               </div>
                            </div>
-                           <div className="p-3 bg-white/5 rounded-lg border border-white/5">
-                              <p className="text-[9px] font-bold text-slate-500 uppercase mb-1">Impact</p>
+                           <div className="p-3 bg-emerald-100 rounded-lg border-2 border-neo-border">
+                              <p className="text-[9px] font-bold text-neo-text/50 uppercase mb-1">Impact</p>
                               <div className="flex items-center gap-2">
-                                <BarChart size={12} className="text-emerald-500" />
-                                <span className="text-xs font-bold text-white">High ROI</span>
+                                <BarChart size={12} className="text-emerald-600" />
+                                <span className="text-xs font-black text-neo-text">High ROI</span>
                               </div>
                            </div>
                         </div>
                       </div>
 
-                      <div className="mt-8 pt-6 border-t border-white/10 flex items-center justify-between">
+                      <div className="mt-8 pt-6 border-t-2 border-neo-border flex items-center justify-between">
                          <div className="flex gap-1">
                            {item.hashtags.slice(0, 3).map((h, i) => (
-                             <span key={i} className="text-[9px] text-slate-500">#{h}</span>
+                             <span key={i} className="text-[9px] text-neo-text/50">#{h}</span>
                            ))}
                          </div>
-                         <button className="flex items-center gap-1.5 text-xs font-bold py-2 px-4 bg-white/10 hover:bg-brand-cyan hover:text-slate-950 rounded-lg transition-all">
+                         <button className="flex items-center gap-1.5 text-xs font-black py-2 px-4 bg-brand-lime/20 hover:bg-brand-yellow text-neo-text rounded-lg border-2 border-neo-border transition-all" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
                            Auto-Draft <ArrowRight size={14} />
                          </button>
                       </div>
-                    </GlassCard>
+                    </div>
                   </motion.div>
                 ))}
               </motion.div>
@@ -264,24 +257,20 @@ export default function TrendAnalyzer() {
                 key="empty"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                className="h-[500px] flex flex-col items-center justify-center text-center p-12 glass rounded-[2.5rem]"
+                className="h-[500px] flex flex-col items-center justify-center text-center p-12 bg-neo-surface border-3 border-neo-border rounded-lg"
+                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
               >
-                <div className="w-24 h-24 bg-white/5 rounded-full flex items-center justify-center mb-6 relative">
-                  <TrendingUp size={40} className="text-slate-700" />
-                  <motion.div 
-                    animate={{ scale: [1, 1.2, 1], opacity: [0.3, 0.6, 0.3] }}
-                    transition={{ repeat: Infinity, duration: 2 }}
-                    className="absolute inset-0 bg-brand-cyan/10 rounded-full blur-xl" 
-                  />
+                <div className="w-24 h-24 bg-neo-bg border-3 border-neo-border rounded-lg flex items-center justify-center mb-6 relative">
+                  <TrendingUp size={40} className="text-neo-text/30" />
                 </div>
-                <h3 className="text-2xl font-bold font-display text-white mb-3">Awaiting Parameters</h3>
-                <p className="text-slate-500 max-w-sm mb-8 leading-relaxed">
+                <h3 className="text-2xl font-black text-neo-text mb-3">Awaiting Parameters</h3>
+                <p className="text-neo-text/50 max-w-sm mb-8 leading-relaxed">
                   Enter your niche details and target audience to let ClipForge AI scan the market for viral opportunities.
                 </p>
-                <div className="flex gap-4 opacity-30 grayscale pointer-events-none">
-                  <div className="w-32 h-1 bg-white/10 rounded-full" />
-                  <div className="w-24 h-1 bg-white/10 rounded-full" />
-                  <div className="w-40 h-1 bg-white/10 rounded-full" />
+                <div className="flex gap-4 opacity-30 pointer-events-none">
+                  <div className="w-32 h-1 bg-neo-border rounded-full" />
+                  <div className="w-24 h-1 bg-neo-border rounded-full" />
+                  <div className="w-40 h-1 bg-neo-border rounded-full" />
                 </div>
               </motion.div>
             )}
