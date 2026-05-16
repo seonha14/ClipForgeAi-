@@ -9,12 +9,41 @@ import { useStore } from './store/useStore';
 import { supabaseConfigured } from './lib/supabase';
 import SetupError from './components/ui/SetupError';
 import { Loader2, AlertCircle, RefreshCw } from 'lucide-react';
+import toast from 'react-hot-toast';
 
 export default function App() {
   const { fetchInitialData, checkScheduledJobs, isInitialized, isDemoMode } = useStore();
   const [initError, setInitError] = useState<string | null>(null);
   const [isServerUp, setIsServerUp] = useState<boolean | null>(null);
   const [initTimeout, setInitTimeout] = useState(false);
+
+  // Handle OAuth return from TikTok — refetch accounts and surface status
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get('connected');
+    const error = params.get('error');
+
+    if (connected === 'tiktok') {
+      toast.success('TikTok account connected!');
+      fetchInitialData();
+      params.delete('connected');
+      const newSearch = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        window.location.pathname + (newSearch ? `?${newSearch}` : '')
+      );
+    } else if (error === 'tiktok_oauth_failed') {
+      toast.error('TikTok connection failed. Please try again.');
+      params.delete('error');
+      const newSearch = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        window.location.pathname + (newSearch ? `?${newSearch}` : '')
+      );
+    }
+  }, [fetchInitialData]);
 
   useEffect(() => {
     const timer = setTimeout(() => {

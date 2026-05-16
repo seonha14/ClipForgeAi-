@@ -1307,85 +1307,127 @@ app.get("/api/auth/tiktok", (req, res) => {
 });
 
 app.get("/api/auth/tiktok/callback", async (req, res) => {
-    const { code, state } = req.query;
-    
-    if (!code) {
-        return res.redirect("/settings?error=tiktok_auth_failed");
+    const { code } = req.query;
+
+    // 1. Validate code exists
+    if (!code || typeof code !== "string") {
+        console.error("TikTok callback missing authorization code");
+        return res.redirect("/settings?error=tiktok_oauth_failed");
+    }
+
+    if (!supabase) {
+        console.error("Supabase not initialized; cannot persist TikTok account");
+        return res.redirect("/settings?error=tiktok_oauth_failed");
+    }
+
+    if (!TIKTOK_CLIENT_KEY || !TIKTOK_CLIENT_SECRET) {
+        console.error("TikTok client credentials not configured");
+        return res.redirect("/settings?error=tiktok_oauth_failed");
     }
 
     try {
+        // 2. Exchange code for access_token
         const tokenRes = await fetch("https://open.tiktokapis.com/v2/oauth/token/", {
             method: "POST",
-            headers: {
-                "Content-Type": "application/x-www-form-urlencoded"
-            },
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
             body: new URLSearchParams({
-                client_key: TIKTOK_CLIENT_KEY || "",
-                client_secret: TIKTOK_CLIENT_SECRET || "",
-                code: code as string,
+                client_key: TIKTOK_CLIENT_KEY,
+                client_secret: TIKTOK_CLIENT_SECRET,
+                code,
                 grant_type: "authorization_code",
                 redirect_uri: TIKTOK_REDIRECT_URI || ""
             })
         });
 
         const tokenData = await tokenRes.json();
-        
-        if (tokenData.error) {
-            console.error("TikTok Token Error:", tokenData);
-            return res.redirect("/settings?error=tiktok_token_failed");
+
+        if (!tokenRes.ok || tokenData.error || !tokenData.access_token) {
+            console.error("TikTok token exchange failed:", tokenData);
+            return res.redirect("/settings?error=tiktok_oauth_failed");
         }
 
-        // Get TikTok profile info using v2 user info endpoint
-        // Required: fields query param with open_id, union_id, avatar_url, display_name
+        // 3. Call TikTok user info endpoint with required fields
         const userRes = await fetch(
             "https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,avatar_url,display_name",
-            {
-                headers: {
-                    "Authorization": `Bearer ${tokenData.access_token}`
-                }
-            }
+            { headers: { "Authorization": `Bearer ${tokenData.access_token}` } }
         );
         const userData = await userRes.json();
-        const user = userData.data?.user;
+        const user = userData?.data?.user;
 
-        if (!user || !user.open_id) {
-            console.error("TikTok user info missing open_id:", userData);
-            return res.redirect("/settings?error=tiktok_user_info_failed");
+        if (!userRes.ok || !user?.open_id) {
+            console.error("TikTok user info fetch failed:", userData);
+            return res.redirect("/settings?error=tiktok_oauth_failed");
         }
 
-        if (!supabase) {
-            console.error("Supabase not initialized; cannot persist TikTok account");
-            return res.redirect("/settings?error=tiktok_storage_unavailable");
-        }
-
-        // Resolve display name with strict policy: never use placeholder values
+        // 4. Resolve real display name (never a placeholder)
         const realDisplayName = (user.display_name && user.display_name.trim()) || "TikTok Account";
+        const expiresAt = tokenData.expires_in
+            ? new Date(Date.now() + Number(tokenData.expires_in) * 1000).toISOString()
+            : null;
 
-        // Upsert by platform + external_id (open_id) to prevent duplicate rows
+        // 5. Upsert by (platform, external_id) — open_id is the stable TikTok user ID
         const { error: upsertError } = await supabase.from("connected_accounts").upsert({
             platform: "tiktok",
             external_id: user.open_id,
             account_name: realDisplayName,
+            username: realDisplayName,
             avatar_url: user.avatar_url || null,
             access_token: tokenData.access_token,
-            refresh_token: tokenData.refresh_token,
-            expires_at: tokenData.expires_in
-                ? new Date(Date.now() + tokenData.expires_in * 1000).toISOString()
-                : null,
-            status: "active"
+            refresh_token: tokenData.refresh_token || null,
+            expires_at: expiresAt,
+            status: "connected"
         }, { onConflict: "platform,external_id" });
 
         if (upsertError) {
-            console.error("TikTok account upsert error:", upsertError);
-            return res.redirect("/settings?error=tiktok_save_failed");
+            console.error("TikTok account upsert failed:", upsertError);
+            return res.redirect("/settings?error=tiktok_oauth_failed");
         }
 
-        res.redirect("/settings?success=tiktok_connected");
+        // 6. Success
+        return res.redirect("/settings?connected=tiktok");
     } catch (e) {
-        console.error("TikTok Auth Error:", e);
-        res.redirect("/settings?error=tiktok_exception");
+        console.error("TikTok OAuth callback exception:", e);
+        return res.redirect("/settings?error=tiktok_oauth_failed");
     }
 });
+
+// --- Cleanup: Remove legacy mock/placeholder TikTok rows on startup ---
+async function cleanupMockTikTokAccounts() {
+    if (!supabase) return;
+    try {
+        // Delete rows that are clearly fake: NULL access_token OR placeholder name
+        const { data, error } = await supabase
+            .from("connected_accounts")
+            .delete()
+            .eq("platform", "tiktok")
+            .or("access_token.is.null,account_name.eq.@creator_tiktok,username.eq.@creator_tiktok")
+            .select("id");
+
+        if (error) {
+            // Schema may not have `username` column; fall back to a simpler delete
+            const { error: fallbackError, data: fallbackData } = await supabase
+                .from("connected_accounts")
+                .delete()
+                .eq("platform", "tiktok")
+                .or("access_token.is.null,account_name.eq.@creator_tiktok")
+                .select("id");
+            if (fallbackError) {
+                console.warn("[Cleanup] TikTok mock cleanup skipped:", fallbackError.message);
+                return;
+            }
+            if (fallbackData?.length) {
+                console.log(`[Cleanup] Removed ${fallbackData.length} mock TikTok account row(s)`);
+            }
+            return;
+        }
+        if (data?.length) {
+            console.log(`[Cleanup] Removed ${data.length} mock TikTok account row(s)`);
+        }
+    } catch (e: any) {
+        console.warn("[Cleanup] TikTok mock cleanup error:", e?.message || e);
+    }
+}
+cleanupMockTikTokAccounts();
 
 app.get("/api/accounts", async (req, res) => {
     try {
