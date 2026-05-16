@@ -522,6 +522,7 @@ export const useStore = create<AppState>((set, get) => ({
         ...a,
         createdAt: a.created_at,
         accountName: a.account_name || a.username || '',
+        externalId: a.external_id || a.platform_account_id,
         avatarUrl: a.avatar_url,
         accessToken: a.access_token,
         refreshToken: a.refresh_token,
@@ -941,6 +942,10 @@ export const useStore = create<AppState>((set, get) => ({
 
   connectAccount: async (platform) => {
     if (get().isDemoMode) {
+      if (platform === 'tiktok') {
+        toast.error('TikTok requires a real OAuth connection. Demo Mode does not simulate TikTok accounts.');
+        return;
+      }
       const newAccount: ConnectedAccount = {
         id: Math.random().toString(36).substr(2, 9),
         platform,
@@ -987,27 +992,10 @@ export const useStore = create<AppState>((set, get) => ({
       return;
     }
 
-    try {
-      const { data, error } = await supabase.from('connected_accounts').insert({
-        platform,
-        account_name: `@creator_${platform}`,
-        status: 'connected'
-      }).select().single();
-
-      if (error) throw error;
-
-      const newAccount: ConnectedAccount = {
-        ...data,
-        createdAt: data.created_at,
-        accountName: data.account_name,
-        avatarUrl: data.avatar_url
-      };
-
-      set((state) => ({ accounts: [...state.accounts, newAccount] }));
-    } catch (error) {
-      console.error('Error connecting account:', error);
-      toast.error('Failed to connect account');
-    }
+    // Non-OAuth platforms (e.g., instagram fallback) — never insert placeholder accounts.
+    // YouTube and TikTok are handled via OAuth flows above.
+    console.warn(`connectAccount called for unsupported platform: ${platform}`);
+    toast.error(`${platform} connection is not yet supported.`);
   },
 
   generateTrendIdeas: (params) => {

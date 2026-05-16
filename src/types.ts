@@ -104,7 +104,7 @@ export interface ConnectedAccount {
   platform: Platform;
   accountName: string;
   username?: string;
-  platform_account_id?: string;
+  externalId?: string;
   avatarUrl?: string;
   status: 'connected' | 'disconnected' | 'expired' | 'active';
   accessToken?: string;
