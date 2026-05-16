@@ -66,16 +66,6 @@ export default function App() {
   if (isInitialized) {
     return (
       <>
-        <div 
-          className="fixed top-0 left-0 right-0 z-[110] h-2 bg-emerald-400 border-b-2 border-neo-border" 
-        />
-        <div 
-          className="fixed top-2 left-1/2 -translate-x-1/2 z-[110] px-4 py-1 bg-emerald-200 border-2 border-neo-border rounded-b-lg text-[9px] font-black uppercase tracking-[0.1em] text-emerald-800 flex items-center gap-2"
-          style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-        >
-           <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
-           Safety Mode Enabled
-        </div>
         <DashboardLayout />
         {isDemoMode && (
           <div 
