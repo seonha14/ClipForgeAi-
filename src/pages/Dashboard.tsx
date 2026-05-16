@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { 
   Video, 
   Clock, 
@@ -40,7 +41,8 @@ import {
   ResponsiveContainer
 } from 'recharts';
 
-export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string) => void }) {
+export default function Dashboard() {
+  const navigate = useNavigate();
   const { 
     stats, 
     contents, 
@@ -383,7 +385,7 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-black text-neo-text uppercase tracking-widest">Active Queue</h3>
               <button 
-                onClick={() => onChangeTab?.('queue')}
+                onClick={() => navigate('/queue')}
                 className="text-xs text-brand-purple font-black hover:underline transition-all"
               >
                 Queue Manager
@@ -535,7 +537,7 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
 
             <div 
               className="p-6 rounded-lg bg-neo-surface border-3 border-neo-border group cursor-pointer hover:bg-brand-lime/10 transition-all"
-              onClick={() => onChangeTab?.('health')}
+              onClick={() => navigate('/health')}
               style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
             >
               <h5 className="text-brand-purple text-[10px] font-black mb-2 uppercase tracking-widest">System Health</h5>

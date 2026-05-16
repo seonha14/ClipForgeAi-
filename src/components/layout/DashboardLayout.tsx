@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React from 'react';
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import Dashboard from '../../pages/Dashboard';
 import UploadCenter from '../../pages/UploadCenter';
 import ContentCalendar from '../../pages/ContentCalendar';
@@ -20,46 +21,30 @@ import { Toaster } from 'react-hot-toast';
 import { Zap } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 
+const PAGE_TITLES: Record<string, string> = {
+  '/': 'Overview Dashboard',
+  '/upload': 'Upload Center',
+  '/calendar': 'Content Calendar',
+  '/trends': 'Trend Analyzer',
+  '/analytics': 'Channel Analytics',
+  '/accounts': 'Connected Accounts',
+  '/library': 'Content Library',
+  '/queue': 'Distribution Queue',
+  '/settings': 'Settings',
+  '/health': 'System Health',
+};
+
 export default function DashboardLayout() {
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const location = useLocation();
+  const navigate = useNavigate();
 
-  const renderContent = () => {
-    switch (activeTab) {
-      case 'dashboard': return <Dashboard />;
-      case 'upload': return <UploadCenter />;
-      case 'calendar': return <ContentCalendar />;
-      case 'trends': return <TrendAnalyzer />;
-      case 'analytics': return <Analytics />;
-      case 'accounts': return <ConnectedAccounts />;
-      case 'library': return <ContentLibrary />;
-      case 'queue': return <UploadQueue />;
-      case 'settings': return <Settings />;
-      case 'health': return <SystemHealth />;
-      default: return <Dashboard />;
-    }
-  };
-
-  const getPageTitle = () => {
-    switch (activeTab) {
-      case 'dashboard': return 'Overview Dashboard';
-      case 'upload': return 'Upload Center';
-      case 'calendar': return 'Content Calendar';
-      case 'analytics': return 'Channel Analytics';
-      case 'library': return 'Content Library';
-      case 'accounts': return 'Connected Accounts';
-      case 'queue': return 'Distribution Queue';
-      case 'settings': return 'Settings';
-      case 'health': return 'System Health';
-      case 'trends': return 'Trend Analyzer';
-      default: return 'Overview';
-    }
-  };
+  const getPageTitle = () => PAGE_TITLES[location.pathname] || 'Overview';
 
   const { isBackendOnline } = useStore();
 
   return (
     <div className="flex h-screen bg-neo-bg text-neo-text overflow-hidden font-sans">
-      <Sidebar activeTab={activeTab} onChangeTab={setActiveTab} />
+      <Sidebar />
       
       <main className="flex-1 flex flex-col relative overflow-hidden">
         {/* Decorative elements - neo brutalism style */}
@@ -91,7 +76,7 @@ export default function DashboardLayout() {
           
           <div className="flex items-center gap-3 lg:gap-6 shrink-0">
             <button 
-              onClick={() => setActiveTab('upload')}
+              onClick={() => navigate('/upload')}
               className="btn-primary flex items-center gap-2"
             >
               <Zap size={14} className="fill-neo-text" />
@@ -117,13 +102,25 @@ export default function DashboardLayout() {
         {/* Content Area */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden p-6 md:p-10 relative z-10">
           <motion.div
-            key={activeTab}
+            key={location.pathname}
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
             className="max-w-7xl mx-auto"
           >
-            {renderContent()}
+            <Routes>
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/upload" element={<UploadCenter />} />
+              <Route path="/calendar" element={<ContentCalendar />} />
+              <Route path="/trends" element={<TrendAnalyzer />} />
+              <Route path="/analytics" element={<Analytics />} />
+              <Route path="/accounts" element={<ConnectedAccounts />} />
+              <Route path="/library" element={<ContentLibrary />} />
+              <Route path="/queue" element={<UploadQueue />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/health" element={<SystemHealth />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
           </motion.div>
         </div>
       </main>
