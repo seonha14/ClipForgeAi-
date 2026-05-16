@@ -62,9 +62,9 @@ export default function ContentCalendar() {
 
   const getPlatformIcon = (platform: string) => {
     switch (platform) {
-      case 'youtube': return <Youtube size={14} className="text-rose-500" />;
-      case 'tiktok': return <Music size={14} className="text-cyan-400" />;
-      case 'instagram': return <Instagram size={14} className="text-purple-400" />;
+      case 'youtube': return <Youtube size={14} className="text-rose-600" />;
+      case 'tiktok': return <Music size={14} className="text-cyan-600" />;
+      case 'instagram': return <Instagram size={14} className="text-purple-600" />;
       default: return null;
     }
   };
@@ -86,47 +86,49 @@ export default function ContentCalendar() {
           title="Content Calendar" 
           description="View and manage your publishing window across all platforms."
         />
-        <div className="flex items-center gap-3 bg-white/5 p-1.5 rounded-2xl border border-white/10 shrink-0">
+        <div className="flex items-center gap-3 bg-neo-bg p-1.5 rounded-lg border-2 border-neo-border shrink-0" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
           <button 
             onClick={() => setViewMode('calendar')}
-            className={cn("p-2 rounded-xl transition-all", viewMode === 'calendar' ? "bg-brand-cyan text-slate-950 shadow-lg shadow-brand-cyan/20" : "text-slate-400 hover:text-white")}
+            className={cn("p-2 rounded-lg transition-all", viewMode === 'calendar' ? "bg-brand-yellow text-neo-text border-2 border-neo-border font-black" : "text-neo-text/50 hover:text-neo-text")}
+            style={viewMode === 'calendar' ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
           >
             <LayoutGrid size={20} />
           </button>
           <button 
              onClick={() => setViewMode('list')}
-             className={cn("p-2 rounded-xl transition-all", viewMode === 'list' ? "bg-brand-cyan text-slate-950 shadow-lg shadow-brand-cyan/20" : "text-slate-400 hover:text-white")}
+             className={cn("p-2 rounded-lg transition-all", viewMode === 'list' ? "bg-brand-yellow text-neo-text border-2 border-neo-border font-black" : "text-neo-text/50 hover:text-neo-text")}
+             style={viewMode === 'list' ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
           >
             <List size={20} />
           </button>
         </div>
       </div>
 
-      <GlassCard className="p-0 overflow-hidden border-white/5">
+      <div className="bg-neo-surface border-3 border-neo-border rounded-lg overflow-hidden" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
         {/* Toolbar */}
-        <div className="p-6 border-b border-white/10 flex flex-wrap items-center justify-between gap-6">
+        <div className="p-6 border-b-2 border-neo-border flex flex-wrap items-center justify-between gap-6">
           <div className="flex items-center gap-4">
-            <h3 className="text-xl font-bold font-display text-white">
+            <h3 className="text-xl font-black text-neo-text">
               {format(currentDate, 'MMMM yyyy')}
             </h3>
-            <div className="flex items-center gap-1 ml-4 bg-white/5 p-1 rounded-xl">
-               <button onClick={() => setCurrentDate(subMonths(currentDate, 1))} className="p-1.5 hover:bg-white/10 rounded-lg text-slate-400"><ChevronLeft size={18} /></button>
-               <button onClick={() => setCurrentDate(new Date())} className="px-3 py-1 text-xs font-bold text-slate-300 hover:text-white transition-colors">Today</button>
-               <button onClick={() => setCurrentDate(addMonths(currentDate, 1))} className="p-1.5 hover:bg-white/10 rounded-lg text-slate-400"><ChevronRight size={18} /></button>
+            <div className="flex items-center gap-1 ml-4 bg-neo-bg p-1 rounded-lg border-2 border-neo-border">
+               <button onClick={() => setCurrentDate(subMonths(currentDate, 1))} className="p-1.5 hover:bg-brand-lime/20 rounded-lg text-neo-text/60"><ChevronLeft size={18} /></button>
+               <button onClick={() => setCurrentDate(new Date())} className="px-3 py-1 text-xs font-bold text-neo-text/70 hover:text-neo-text transition-colors">Today</button>
+               <button onClick={() => setCurrentDate(addMonths(currentDate, 1))} className="p-1.5 hover:bg-brand-lime/20 rounded-lg text-neo-text/60"><ChevronRight size={18} /></button>
             </div>
           </div>
 
           <div className="flex items-center gap-4 ml-auto">
             <button 
                 onClick={() => useStore.getState().runScheduler()}
-                className="bg-white/5 hover:bg-white/10 text-slate-300 px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 border border-white/5 transition-all"
+                className="bg-neo-bg hover:bg-brand-lime/20 text-neo-text px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 border-2 border-neo-border transition-all"
             >
               <RefreshCw size={16} /> Run Scheduler Now
             </button>
             <div className="flex items-center gap-2">
-              <Filter size={16} className="text-slate-500" />
+              <Filter size={16} className="text-neo-text/50" />
               <select 
-                className="bg-transparent border-none text-sm font-bold text-slate-300 outline-none cursor-pointer"
+                className="bg-transparent border-none text-sm font-bold text-neo-text outline-none cursor-pointer"
                 value={selectedPlatform}
                 onChange={(e) => setSelectedPlatform(e.target.value)}
               >
@@ -136,16 +138,19 @@ export default function ContentCalendar() {
                 <option value="instagram">Instagram</option>
               </select>
             </div>
-            <button className="bg-brand-cyan text-slate-950 px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 hover:scale-[1.02] transition-all">
+            <button 
+              className="bg-brand-yellow text-neo-text px-4 py-2 rounded-lg text-sm font-black flex items-center gap-2 border-2 border-neo-border hover:translate-y-[-1px] transition-all"
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            >
               <Plus size={16} /> New Post
             </button>
           </div>
         </div>
 
         {viewMode === 'calendar' ? (
-          <div className="grid grid-cols-7 border-b border-white/10">
+          <div className="grid grid-cols-7 border-b-2 border-neo-border">
             {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
-              <div key={day} className="py-3 text-center text-[10px] font-black uppercase tracking-widest text-slate-500 border-r border-white/5 last:border-0 border-b border-white/10 bg-white/[0.02]">
+              <div key={day} className="py-3 text-center text-[10px] font-black uppercase tracking-widest text-neo-text/50 border-r-2 border-neo-border last:border-0 border-b-2 border-neo-border bg-neo-bg">
                 {day}
               </div>
             ))}
@@ -155,15 +160,15 @@ export default function ContentCalendar() {
                 <div 
                   key={day.toString()} 
                   className={cn(
-                    "min-h-[140px] p-2 border-r border-b border-white/5 group hover:bg-white/[0.01] transition-colors relative",
+                    "min-h-[140px] p-2 border-r-2 border-b-2 border-neo-border group hover:bg-brand-lime/10 transition-colors relative",
                     !isSameMonth(day, monthStart) && "opacity-20 pointer-events-none",
                     idx % 7 === 6 && "border-r-0"
                   )}
                 >
                   <div className="flex justify-between items-center mb-2">
                     <span className={cn(
-                      "text-xs font-bold w-6 h-6 flex items-center justify-center rounded-full transition-colors",
-                      isToday(day) ? "bg-brand-cyan text-slate-950" : "text-slate-500 group-hover:text-slate-300"
+                      "text-xs font-bold w-6 h-6 flex items-center justify-center rounded-lg transition-colors",
+                      isToday(day) ? "bg-brand-yellow text-neo-text border-2 border-neo-border font-black" : "text-neo-text/50 group-hover:text-neo-text"
                     )}>
                       {format(day, 'd')}
                     </span>
@@ -172,15 +177,15 @@ export default function ContentCalendar() {
                     {dayContent.map(content => (
                       <div 
                         key={content.id} 
-                        className="p-1 px-1.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-md text-[10px] truncate flex items-center gap-1.5 cursor-pointer transition-colors"
+                        className="p-1 px-1.5 bg-neo-bg hover:bg-brand-lime/20 border-2 border-neo-border rounded text-[10px] truncate flex items-center gap-1.5 cursor-pointer transition-colors"
                         title={`${content.title} (${content.status})`}
                       >
                          {getPlatformIcon(content.platforms[0])}
-                         <span className="font-semibold text-slate-300 truncate">{content.title}</span>
+                         <span className="font-semibold text-neo-text truncate">{content.title}</span>
                       </div>
                     ))}
                   </div>
-                  <button className="absolute bottom-2 right-2 p-1 bg-white/5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity hover:bg-brand-cyan/20 hover:text-brand-cyan">
+                  <button className="absolute bottom-2 right-2 p-1 bg-neo-bg border border-neo-border rounded-lg opacity-0 group-hover:opacity-100 transition-opacity hover:bg-brand-lime/20 hover:text-brand-cyan">
                     <Plus size={12} />
                   </button>
                 </div>
@@ -188,36 +193,36 @@ export default function ContentCalendar() {
             })}
           </div>
         ) : (
-          <div className="divide-y divide-white/5 p-2">
+          <div className="divide-y-2 divide-neo-border p-2">
             {filteredContents.length > 0 ? filteredContents.map((item) => (
-              <div key={item.id} className="p-4 hover:bg-white/[0.02] transition-colors flex items-center gap-6 rounded-2xl group">
-                <div className="w-16 h-20 rounded-xl overflow-hidden bg-slate-800 shrink-0 border border-white/5">
+              <div key={item.id} className="p-4 hover:bg-brand-lime/10 transition-colors flex items-center gap-6 rounded-lg group">
+                <div className="w-16 h-20 rounded-lg overflow-hidden bg-neo-bg shrink-0 border-2 border-neo-border">
                    <img src={item.thumbnailUrl} alt={item.title} className="w-full h-full object-cover" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h4 className="text-lg font-bold text-white truncate mb-1">{item.title}</h4>
+                  <h4 className="text-lg font-black text-neo-text truncate mb-1">{item.title}</h4>
                    <div className="flex items-center gap-4">
-                     <div className="flex items-center gap-1 text-xs text-slate-500">
+                     <div className="flex items-center gap-1 text-xs text-neo-text/50">
                        <Clock size={14} /> {item.scheduleTime}
                      </div>
                      <div className="flex items-center gap-1.5">
                        {item.platforms.map(p => (
-                         <div key={p} className="p-1 bg-white/5 rounded-md">{getPlatformIcon(p)}</div>
+                         <div key={p} className="p-1 bg-neo-bg border border-neo-border rounded">{getPlatformIcon(p)}</div>
                        ))}
                      </div>
                      <Badge variant={getStatusVariant(item.status)}>{item.status}</Badge>
                    </div>
                 </div>
                 <div className="text-right hidden md:block">
-                  <p className="text-sm font-bold text-white mb-1">{formatDate(item.scheduleDate)}</p>
-                  <p className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Scheduled Posting</p>
+                  <p className="text-sm font-black text-neo-text mb-1">{formatDate(item.scheduleDate)}</p>
+                  <p className="text-[10px] text-neo-text/50 uppercase tracking-widest font-bold">Scheduled Posting</p>
                 </div>
                 <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button className="p-2 hover:bg-white/10 rounded-xl text-slate-400 hover:text-brand-cyan transition-colors" title="Edit"><Edit2 size={18} /></button>
-                  <button className="p-2 hover:bg-white/10 rounded-xl text-slate-400 hover:text-brand-cyan transition-colors" title="Duplicate"><Copy size={18} /></button>
+                  <button className="p-2 hover:bg-brand-lime/20 rounded-lg text-neo-text/60 hover:text-brand-cyan transition-colors" title="Edit"><Edit2 size={18} /></button>
+                  <button className="p-2 hover:bg-brand-lime/20 rounded-lg text-neo-text/60 hover:text-brand-cyan transition-colors" title="Duplicate"><Copy size={18} /></button>
                   <button 
                     onClick={() => setItemToDelete(item.id)}
-                    className="p-2 hover:bg-rose-500/10 rounded-xl text-slate-600 hover:text-rose-500 transition-colors" 
+                    className="p-2 hover:bg-rose-200 rounded-lg text-neo-text/40 hover:text-rose-600 transition-colors" 
                     title="Delete"
                   >
                     <Trash2 size={18} />
@@ -226,16 +231,16 @@ export default function ContentCalendar() {
               </div>
             )) : (
               <div className="p-20 flex flex-col items-center justify-center text-center">
-                 <div className="p-6 bg-white/5 rounded-full mb-6">
-                   <CalendarIcon size={40} className="text-slate-700" />
+                 <div className="p-6 bg-neo-bg border-3 border-neo-border rounded-lg mb-6">
+                   <CalendarIcon size={40} className="text-neo-text/30" />
                  </div>
-                 <h3 className="text-xl font-bold text-white mb-2">No content scheduled</h3>
-                 <p className="text-slate-500">All quiet on the distribution front.</p>
+                 <h3 className="text-xl font-black text-neo-text mb-2">No content scheduled</h3>
+                 <p className="text-neo-text/50">All quiet on the distribution front.</p>
               </div>
             )}
           </div>
         )}
-      </GlassCard>
+      </div>
 
       <ConfirmModal 
         isOpen={!!itemToDelete}

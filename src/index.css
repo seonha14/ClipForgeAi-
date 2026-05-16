@@ -1,59 +1,152 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Outfit", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, monospace;
   
   --color-brand-cyan: #06b6d4;
   --color-brand-purple: #8b5cf6;
   --color-brand-pink: #f472b6;
-  --color-slate-950: #020408;
+  --color-brand-yellow: #facc15;
+  --color-brand-lime: #a3e635;
+  --color-brand-orange: #fb923c;
+  --color-neo-bg: #fffbeb;
+  --color-neo-surface: #ffffff;
+  --color-neo-border: #1a1a1a;
+  --color-neo-shadow: #1a1a1a;
+  --color-neo-text: #1a1a1a;
+  --color-slate-950: #1a1a1a;
 }
 
 @layer base {
   body {
-    @apply bg-[#020408] text-slate-200 antialiased;
+    @apply bg-neo-bg text-neo-text antialiased font-sans;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 }
 
 @layer components {
+  .neo-card {
+    @apply bg-neo-surface border-3 border-neo-border rounded-lg;
+    box-shadow: 4px 4px 0px 0px #1a1a1a;
+  }
+
+  .neo-card-hover {
+    @apply bg-neo-surface border-3 border-neo-border rounded-lg transition-all duration-150;
+    box-shadow: 4px 4px 0px 0px #1a1a1a;
+  }
+
+  .neo-card-hover:hover {
+    box-shadow: 6px 6px 0px 0px #1a1a1a;
+    transform: translate(-2px, -2px);
+  }
+
+  .neo-card-hover:active {
+    box-shadow: 2px 2px 0px 0px #1a1a1a;
+    transform: translate(2px, 2px);
+  }
+
+  /* Legacy class alias for components still using .glass */
   .glass {
-    @apply bg-slate-900/40 backdrop-blur-md border border-slate-800/60;
+    @apply bg-neo-surface border-3 border-neo-border rounded-lg;
+    box-shadow: 4px 4px 0px 0px #1a1a1a;
   }
   
   .glass-dark {
-    @apply bg-black/40 backdrop-blur-xl border border-white/5;
+    @apply bg-neo-surface border-3 border-neo-border rounded-lg;
+    box-shadow: 4px 4px 0px 0px #1a1a1a;
   }
   
   .glow-cyan {
-    box-shadow: 0 0 20px rgba(6, 182, 212, 0.2);
+    box-shadow: 4px 4px 0px 0px #06b6d4;
   }
   
   .glow-purple {
-    box-shadow: 0 0 20px rgba(139, 92, 246, 0.2);
+    box-shadow: 4px 4px 0px 0px #8b5cf6;
   }
   
   .gradient-text {
-    @apply bg-clip-text text-transparent bg-gradient-to-r from-brand-cyan to-brand-purple;
+    @apply text-neo-text font-black;
   }
 
   .btn-primary {
-    @apply bg-gradient-to-r from-cyan-500 to-purple-600 px-4 py-2 rounded-lg text-sm font-bold text-white shadow-lg shadow-cyan-500/20 hover:opacity-90 transition-all;
+    @apply bg-brand-yellow px-5 py-2.5 rounded-lg text-sm font-black text-neo-text border-3 border-neo-border transition-all duration-150;
+    box-shadow: 3px 3px 0px 0px #1a1a1a;
+  }
+
+  .btn-primary:hover {
+    box-shadow: 5px 5px 0px 0px #1a1a1a;
+    transform: translate(-1px, -1px);
+  }
+
+  .btn-primary:active {
+    box-shadow: 1px 1px 0px 0px #1a1a1a;
+    transform: translate(2px, 2px);
+  }
+
+  .btn-neo {
+    @apply px-5 py-2.5 rounded-lg text-sm font-black text-neo-text border-3 border-neo-border transition-all duration-150;
+    box-shadow: 3px 3px 0px 0px #1a1a1a;
+  }
+
+  .btn-neo:hover {
+    box-shadow: 5px 5px 0px 0px #1a1a1a;
+    transform: translate(-1px, -1px);
+  }
+
+  .btn-neo:active {
+    box-shadow: 1px 1px 0px 0px #1a1a1a;
+    transform: translate(2px, 2px);
   }
 
   .nav-item-active {
-    @apply bg-gradient-to-r from-cyan-500/10 to-transparent border-l-2 border-cyan-400 text-cyan-400 font-medium;
+    @apply bg-brand-yellow border-3 border-neo-border text-neo-text font-black rounded-lg;
+    box-shadow: 3px 3px 0px 0px #1a1a1a;
   }
 
   .nav-item-inactive {
-    @apply text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 transition-colors;
+    @apply text-neo-text/70 hover:text-neo-text hover:bg-brand-lime/30 transition-colors rounded-lg border-3 border-transparent;
+  }
+
+  .neo-input {
+    @apply bg-neo-surface border-3 border-neo-border rounded-lg px-4 py-2 text-sm text-neo-text font-medium focus:outline-none transition-all;
+    box-shadow: 3px 3px 0px 0px #1a1a1a;
+  }
+
+  .neo-input:focus {
+    box-shadow: 5px 5px 0px 0px #06b6d4;
+    border-color: #06b6d4;
+  }
+
+  .neo-badge {
+    @apply px-2.5 py-1 rounded-md text-xs font-black border-2 border-neo-border uppercase tracking-wider;
+    box-shadow: 2px 2px 0px 0px #1a1a1a;
   }
 }
 
-/* Custom transitions */
+/* Custom scrollbar for neo-brutalism */
+::-webkit-scrollbar {
+  width: 12px;
+}
+
+::-webkit-scrollbar-track {
+  background: #fffbeb;
+  border-left: 3px solid #1a1a1a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #facc15;
+  border: 2px solid #1a1a1a;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #fb923c;
+}
+
+/* Page transitions */
 .page-transition-enter {
   opacity: 0;
   transform: translateY(10px);
@@ -61,5 +154,12 @@
 .page-transition-enter-active {
   opacity: 1;
   transform: translateY(0);
-  transition: opacity 300ms, transform 300ms;
+  transition: opacity 200ms, transform 200ms;
+}
+
+/* Border width utility */
+@layer utilities {
+  .border-3 {
+    border-width: 3px;
+  }
 }

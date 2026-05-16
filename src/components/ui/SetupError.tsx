@@ -11,35 +11,37 @@ export default function SetupError() {
   const { enterDemoMode } = useStore();
 
   return (
-    <div className="min-h-screen bg-[#020617] flex items-center justify-center p-6 font-sans">
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-cyan-500/10 blur-[120px] rounded-full" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-purple-500/10 blur-[120px] rounded-full" />
-      </div>
-
+    <div className="min-h-screen bg-neo-bg flex items-center justify-center p-6 font-sans">
       <div className="max-w-md w-full relative">
-        <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500/20 to-purple-500/20 rounded-[2.5rem] blur opacity-75" />
-        
-        <div className="relative bg-slate-900/80 border border-white/10 backdrop-blur-xl rounded-[2.5rem] p-8 md:p-10 shadow-2xl text-center">
-          <div className="w-20 h-20 bg-cyan-500/10 rounded-3xl flex items-center justify-center mx-auto mb-8 border border-cyan-500/20">
-            <Database className="text-cyan-400 w-10 h-10" />
+        <div 
+          className="bg-neo-surface border-3 border-neo-border rounded-lg p-8 md:p-10 text-center"
+          style={{ boxShadow: '8px 8px 0px 0px #1a1a1a' }}
+        >
+          <div 
+            className="w-20 h-20 bg-brand-cyan/20 rounded-lg flex items-center justify-center mx-auto mb-8 border-3 border-neo-border"
+            style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+          >
+            <Database className="text-brand-cyan w-10 h-10" />
           </div>
 
-          <h1 className="text-2xl md:text-3xl font-black text-white mb-4 tracking-tight">
-            Configuration <span className="text-cyan-400">Required</span>
+          <h1 className="text-2xl md:text-3xl font-black text-neo-text mb-4 tracking-tight">
+            Configuration <span className="text-brand-cyan">Required</span>
           </h1>
           
-          <p className="text-slate-400 text-sm md:text-base mb-8 leading-relaxed">
+          <p className="text-neo-text/70 text-sm md:text-base mb-8 leading-relaxed font-medium">
             ClipForge requires a valid Supabase connection to store your content and manage schedules.
           </p>
 
           <div className="space-y-4 text-left">
-            <div className="bg-slate-950/50 rounded-2xl p-4 border border-white/5">
+            <div 
+              className="bg-rose-100 rounded-lg p-4 border-3 border-neo-border"
+              style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+            >
               <div className="flex items-start gap-3">
-                <AlertCircle className="text-rose-400 w-5 h-5 shrink-0 mt-0.5" />
+                <AlertCircle className="text-rose-600 w-5 h-5 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-xs font-bold text-white uppercase tracking-wider mb-1">Missing Variables</p>
-                  <p className="text-[11px] text-slate-500 leading-tight">
+                  <p className="text-xs font-black text-neo-text uppercase tracking-wider mb-1">Missing Variables</p>
+                  <p className="text-[11px] text-neo-text/70 leading-tight font-bold">
                     • VITE_SUPABASE_URL<br />
                     • VITE_SUPABASE_ANON_KEY
                   </p>
@@ -47,12 +49,15 @@ export default function SetupError() {
               </div>
             </div>
 
-            <div className="bg-cyan-500/5 rounded-2xl p-4 border border-cyan-500/10">
+            <div 
+              className="bg-cyan-100 rounded-lg p-4 border-3 border-neo-border"
+              style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+            >
               <div className="flex items-start gap-3">
-                <Settings className="text-cyan-400 w-5 h-5 shrink-0 mt-0.5" />
+                <Settings className="text-brand-cyan w-5 h-5 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-xs font-bold text-cyan-400 uppercase tracking-wider mb-1">How to fix</p>
-                  <p className="text-[11px] text-slate-400 leading-tight">
+                  <p className="text-xs font-black text-neo-text uppercase tracking-wider mb-1">How to fix</p>
+                  <p className="text-[11px] text-neo-text/70 leading-tight font-bold">
                     Go to the <b>Settings</b> menu in the AI Studio sidebar and add your Supabase credentials.
                   </p>
                 </div>
@@ -62,23 +67,25 @@ export default function SetupError() {
 
           <button 
             onClick={() => window.location.reload()}
-            className="w-full mt-10 py-4 bg-white text-slate-950 rounded-2xl font-black text-sm uppercase tracking-widest hover:bg-cyan-400 transition-all active:scale-95 shadow-[0_10px_20px_rgba(255,255,255,0.1)]"
+            className="w-full mt-10 py-4 bg-brand-yellow text-neo-text rounded-lg font-black text-sm uppercase tracking-widest border-3 border-neo-border transition-all"
+            style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
           >
             Check Again
           </button>
 
           <button 
             onClick={enterDemoMode}
-            className="w-full mt-4 py-4 bg-slate-800 text-white rounded-2xl font-black text-sm uppercase tracking-widest hover:bg-slate-700 transition-all border border-white/5 active:scale-95 flex items-center justify-center gap-3"
+            className="w-full mt-4 py-4 bg-brand-lime/40 text-neo-text rounded-lg font-black text-sm uppercase tracking-widest border-3 border-neo-border transition-all flex items-center justify-center gap-3"
+            style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
           >
-            <Play size={16} className="text-cyan-400" /> Enter Demo Mode
+            <Play size={16} className="text-neo-text" /> Enter Demo Mode
           </button>
 
           <a 
             href="https://supabase.com" 
             target="_blank" 
             rel="noreferrer"
-            className="inline-flex items-center gap-2 mt-6 text-[10px] font-bold text-slate-500 hover:text-white transition-colors uppercase tracking-widest"
+            className="inline-flex items-center gap-2 mt-6 text-[10px] font-black text-neo-text/50 hover:text-neo-text transition-colors uppercase tracking-widest"
           >
             Get Supabase Keys <ExternalLink size={10} />
           </a>

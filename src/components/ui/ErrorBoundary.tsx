@@ -32,30 +32,32 @@ export default class ErrorBoundary extends React.Component<ErrorBoundaryProps, E
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#020617] flex items-center justify-center p-6 font-sans">
-          <div className="absolute inset-0 overflow-hidden pointer-events-none">
-            <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-rose-500/10 blur-[120px] rounded-full" />
-            <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-purple-500/10 blur-[120px] rounded-full" />
-          </div>
-
+        <div className="min-h-screen bg-neo-bg flex items-center justify-center p-6 font-sans">
           <div className="max-w-md w-full relative">
-            <div className="absolute -inset-1 bg-gradient-to-r from-rose-500/20 to-purple-500/20 rounded-[2.5rem] blur opacity-75" />
-            
-            <div className="relative bg-slate-900/80 border border-white/10 backdrop-blur-xl rounded-[2.5rem] p-8 md:p-10 shadow-2xl text-center">
-              <div className="w-20 h-20 bg-rose-500/10 rounded-3xl flex items-center justify-center mx-auto mb-8 border border-rose-500/20">
-                <AlertTriangle className="text-rose-400 w-10 h-10" />
+            <div 
+              className="bg-neo-surface border-3 border-neo-border rounded-lg p-8 md:p-10 text-center"
+              style={{ boxShadow: '8px 8px 0px 0px #1a1a1a' }}
+            >
+              <div 
+                className="w-20 h-20 bg-rose-200 rounded-lg flex items-center justify-center mx-auto mb-8 border-3 border-neo-border"
+                style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+              >
+                <AlertTriangle className="text-rose-700 w-10 h-10" />
               </div>
 
-              <h1 className="text-2xl font-black text-white mb-4 tracking-tight">
-                Oops! <span className="text-rose-400">Crash Detected</span>
+              <h1 className="text-2xl font-black text-neo-text mb-4 tracking-tight">
+                Oops! <span className="text-rose-600">Crash Detected</span>
               </h1>
               
-              <p className="text-slate-400 text-sm mb-8 leading-relaxed">
+              <p className="text-neo-text/70 text-sm mb-8 leading-relaxed font-medium">
                 The application encountered an unexpected runtime error. This might be due to a script failure or corrupted state.
               </p>
 
-              <div className="bg-slate-950/50 rounded-2xl p-4 border border-white/5 text-left mb-8 max-h-32 overflow-auto">
-                <p className="text-[10px] font-mono text-rose-300 break-words opacity-70">
+              <div 
+                className="bg-rose-50 rounded-lg p-4 border-3 border-neo-border text-left mb-8 max-h-32 overflow-auto"
+                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+              >
+                <p className="text-[10px] font-mono text-rose-700 break-words font-bold">
                   {this.state.error?.toString()}
                 </p>
               </div>
@@ -63,13 +65,15 @@ export default class ErrorBoundary extends React.Component<ErrorBoundaryProps, E
               <div className="grid grid-cols-2 gap-4">
                 <button 
                   onClick={() => window.location.reload()}
-                  className="flex items-center justify-center gap-2 py-3 bg-white text-slate-950 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-rose-400 transition-all active:scale-95"
+                  className="flex items-center justify-center gap-2 py-3 bg-brand-yellow text-neo-text rounded-lg font-black text-xs uppercase tracking-widest border-3 border-neo-border transition-all"
+                  style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
                 >
                   <RefreshCw size={14} /> Reload
                 </button>
                 <button 
                   onClick={() => window.location.href = '/'}
-                  className="flex items-center justify-center gap-2 py-3 bg-slate-800 text-white rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-700 transition-all active:scale-95"
+                  className="flex items-center justify-center gap-2 py-3 bg-brand-lime/40 text-neo-text rounded-lg font-black text-xs uppercase tracking-widest border-3 border-neo-border transition-all"
+                  style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
                 >
                   <Home size={14} /> Home
                 </button>

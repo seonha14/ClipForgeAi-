@@ -68,15 +68,14 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
 
   const getStatusColor = (status: string) => {
     switch(status) {
-      case 'real': return 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20';
-      case 'stale': return 'bg-amber-500/10 text-amber-500 border-amber-500/20';
-      case 'mock': return 'bg-cyan-500/10 text-cyan-500 border-cyan-500/20';
-      case 'quota_limited': return 'bg-rose-500/10 text-rose-500 border-rose-500/20';
-      default: return 'bg-slate-500/10 text-slate-500 border-slate-500/20';
+      case 'real': return 'bg-emerald-200 text-emerald-800 border-neo-border';
+      case 'stale': return 'bg-amber-200 text-amber-800 border-neo-border';
+      case 'mock': return 'bg-cyan-200 text-cyan-800 border-neo-border';
+      case 'quota_limited': return 'bg-rose-200 text-rose-800 border-neo-border';
+      default: return 'bg-neo-bg text-neo-text/50 border-neo-border';
     }
   };
 
-  // Trigger initial fetch
   useEffect(() => {
     fetchUnifiedAnalytics();
     fetchQuotaStatus();
@@ -88,7 +87,6 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
     setIsRefreshing(false);
   };
   
-  // Countdown timer for next post from QUEUE
   useEffect(() => {
     const calculateTime = () => {
       const upcoming = [...scheduledQueue]
@@ -121,11 +119,8 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
     return () => clearInterval(interval);
   }, [scheduledQueue]);
 
-  // Process data for the chart from analytics
   const getChartData = () => {
-    // If we have unified analytics content, we can derive recent performance
     if (unifiedAnalytics && unifiedAnalytics.content.length > 0) {
-      // Group by day for the last 7 days
       const days = Array.from({ length: 7 }).map((_, i) => {
         const d = new Date();
         d.setDate(d.getDate() - (6 - i));
@@ -147,9 +142,8 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
     }
 
     return analytics.slice(-7).map((an, i) => {
-      let name = an.id; // Using ID as the day/date
+      let name = an.id;
       if (name.includes('-')) {
-        // It's a date string like 2024-05-15
         const date = new Date(name);
         name = date.toLocaleDateString([], { weekday: 'short' });
       }
@@ -166,52 +160,47 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
   const latestTrend = trends[0];
   const processingCount = contents.filter(c => c.status === 'processing').length;
 
-  const [debugOpen, setDebugOpen] = useState(false);
-  const [clickCount, setClickCount] = useState(0);
-
-  const handleDebugTrigger = () => {
-    setClickCount(prev => prev + 1);
-    if (clickCount >= 5) {
-      setDebugOpen(true);
-      setClickCount(0);
-    }
-  };
-
   return (
     <div className="space-y-10">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="space-y-4">
-          <div className="flex items-center gap-4">
-            <SectionHeader 
-              title="Overview Dashboard" 
-              description="Your content performance at a glance."
-            />
-          </div>
+          <SectionHeader 
+            title="Overview Dashboard" 
+            description="Your content performance at a glance."
+          />
           <div className="flex flex-wrap items-center gap-3">
              <QuotaMonitor />
              {unifiedAnalytics && (
                 <div className={cn(
-                  "flex items-center gap-2 px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border transition-all",
-                  isRefreshing ? "bg-cyan-500/10 text-cyan-400 border-cyan-500/20 animate-pulse" : 
-                  (Date.now() - new Date(unifiedAnalytics.lastRefresh).getTime() < 60000) ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" : 
-                  "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                )}>
+                  "flex items-center gap-2 px-2.5 py-1 rounded-md text-[9px] font-black uppercase tracking-wider border-2 border-neo-border",
+                  isRefreshing ? "bg-cyan-200 text-cyan-800" : 
+                  (Date.now() - new Date(unifiedAnalytics.lastRefresh).getTime() < 60000) ? "bg-emerald-200 text-emerald-800" : 
+                  "bg-amber-200 text-amber-800"
+                )}
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                >
                   {isRefreshing ? <RefreshCw size={10} className="animate-spin" /> : <Clock size={10} />}
-                  {(Date.now() - new Date(unifiedAnalytics.lastRefresh).getTime() < 60000) ? "Live Sync Active" : "Cache Active (Stable)"}
+                  {(Date.now() - new Date(unifiedAnalytics.lastRefresh).getTime() < 60000) ? "Live Sync Active" : "Cache Active"}
                 </div>
              )}
              {!isBackendOnline && (
-               <div className="px-2.5 py-1 bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded-lg text-[9px] font-black uppercase tracking-wider">
+               <div 
+                 className="px-2.5 py-1 bg-rose-200 text-rose-800 border-2 border-neo-border rounded-md text-[9px] font-black uppercase tracking-wider"
+                 style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+               >
                  Offline Mode
                </div>
              )}
           </div>
           {Object.values(unifiedAnalytics?.platforms || {}).some((s: any) => s?.dataStatus === 'quota_limited') && (
-            <div className="flex items-center gap-2 px-3 py-2 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-500 text-[10px] animate-in slide-in-from-top-1 w-fit">
+            <div 
+              className="flex items-center gap-2 px-3 py-2 bg-rose-200 border-2 border-neo-border rounded-lg text-rose-800 text-[10px] w-fit"
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            >
               <Zap size={12} className="fill-current" />
-              <span className="font-bold uppercase tracking-wider">YouTube quota limit reached</span>
+              <span className="font-black uppercase tracking-wider">YouTube quota limit reached</span>
               <span className="opacity-50">|</span>
-              <span className="opacity-80 font-medium whitespace-nowrap">Displaying cached analytics from snapshots</span>
+              <span className="font-bold">Displaying cached analytics</span>
             </div>
           )}
           <div className="flex flex-wrap gap-2">
@@ -220,11 +209,12 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
                 key={platform}
                 onClick={() => togglePlatformFilter(platform)}
                 className={cn(
-                  "px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all transition-duration-300",
+                  "px-3 py-1.5 rounded-lg border-2 border-neo-border text-[10px] font-black uppercase tracking-widest transition-all",
                   activePlatforms.includes(platform)
-                    ? "bg-white/10 border-white/20 text-white shadow-lg"
-                    : "bg-white/0 border-white/5 text-slate-500 hover:text-slate-300"
+                    ? "bg-brand-yellow text-neo-text"
+                    : "bg-neo-surface text-neo-text/50 hover:text-neo-text"
                 )}
+                style={activePlatforms.includes(platform) ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
               >
                 {platform}
               </button>
@@ -232,20 +222,16 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
           </div>
         </div>
         
-        {/* Scheduler Status Pill */}
         <div className="flex items-center gap-4">
           {lastRefresh && (
             <div className="flex flex-col items-end">
-              <p 
-                className="text-[10px] font-bold text-slate-500 uppercase tracking-widest hidden md:block cursor-pointer select-none"
-                onClick={handleDebugTrigger}
-              >
+              <p className="text-[10px] font-bold text-neo-text/50 uppercase tracking-widest hidden md:block">
                  Sync: {new Date(lastRefresh).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </p>
               <div className="flex gap-2 mt-1">
                  {(Object.entries(unifiedAnalytics?.platforms || {}) as [string, any][]).map(([p, snap]) => (
                    snap && (
-                     <div key={p} className={cn("px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-tighter border", getStatusColor(snap.dataStatus))}>
+                     <div key={p} className={cn("px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-tighter border-2", getStatusColor(snap.dataStatus))}>
                        {p}: {snap.dataStatus}
                      </div>
                    )
@@ -256,17 +242,24 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
           <button 
             onClick={handleManualRefresh} 
             disabled={isRefreshing}
-            className="p-3 bg-white/5 hover:bg-white/10 rounded-2xl border border-white/5 text-slate-400 hover:text-white transition-all active:scale-95 disabled:opacity-50"
+            className="p-3 bg-neo-surface hover:bg-brand-lime/30 rounded-lg border-2 border-neo-border text-neo-text transition-all disabled:opacity-50"
+            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
           >
             <RefreshCw size={18} className={cn((isRefreshing || storeLoading) && "animate-spin")} />
           </button>
-          <div className="px-5 py-3 bg-slate-900/80 border border-slate-800 rounded-2xl flex items-center gap-4 group">
-            <div className="p-2 bg-purple-500/10 rounded-lg text-purple-400">
+          <div 
+            className="px-5 py-3 bg-neo-surface border-3 border-neo-border rounded-lg flex items-center gap-4"
+            style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+          >
+            <div 
+              className="p-2 bg-brand-purple/20 rounded-lg border-2 border-neo-border text-brand-purple"
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            >
                <Clock size={18} className={cn(processingCount > 0 && "animate-spin")} />
             </div>
             <div>
-               <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Next Post In</p>
-               <p className="text-sm font-black text-white font-mono">{nextPostTimer}</p>
+               <p className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">Next Post In</p>
+               <p className="text-sm font-black text-neo-text font-mono">{nextPostTimer}</p>
             </div>
           </div>
         </div>
@@ -274,10 +267,13 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
 
       {/* Loading Overlay */}
       {storeLoading && !unifiedAnalytics && (
-        <div className="fixed inset-0 bg-[#020408]/50 backdrop-blur-sm z-[100] flex items-center justify-center">
-          <div className="flex flex-col items-center gap-4">
-             <div className="w-12 h-12 border-4 border-cyan-500/30 border-t-cyan-400 rounded-full animate-spin" />
-             <p className="text-cyan-400 font-bold text-sm animate-pulse tracking-widest uppercase">Syncing Dashboard...</p>
+        <div className="fixed inset-0 bg-neo-bg/80 z-[100] flex items-center justify-center">
+          <div 
+            className="flex flex-col items-center gap-4 bg-neo-surface p-8 rounded-lg border-3 border-neo-border"
+            style={{ boxShadow: '6px 6px 0px 0px #1a1a1a' }}
+          >
+             <div className="w-12 h-12 border-4 border-brand-cyan/30 border-t-brand-cyan rounded-full animate-spin" />
+             <p className="text-neo-text font-black text-sm tracking-widest uppercase">Syncing Dashboard...</p>
           </div>
         </div>
       )}
@@ -290,41 +286,44 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
         <StatCard label="Avg Engagement" value={`${(unifiedAnalytics?.overview.engagementRate ?? stats.engagementRate).toFixed(1)}%`} icon={Percent} trend={{ value: 1.2, isPositive: true }} />
       </div>
 
-      {/* Top Performing Content Highlights */}
+      {/* Top Performing Content */}
       {topContent.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {topContent.map((item, idx) => (
-            <GlassCard key={item.id} className="p-4 border-slate-800 hover:border-cyan-500/30 transition-all group overflow-hidden relative">
-              <div className="absolute top-0 right-0 p-3">
-                <div className="flex items-center gap-1.5 px-2 py-1 bg-black/40 backdrop-blur-md rounded-lg border border-white/5">
-                  <span className="text-[8px] font-black text-cyan-400 uppercase tracking-widest">Rank #{idx + 1}</span>
-                </div>
+            <GlassCard key={item.id} className="p-4 group overflow-hidden relative">
+              <div className="absolute top-3 right-3">
+                <span 
+                  className="text-[8px] font-black text-neo-text uppercase tracking-widest bg-brand-yellow px-2 py-1 rounded border-2 border-neo-border"
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                >
+                  Rank #{idx + 1}
+                </span>
               </div>
               <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-white/10">
+                <div className="w-16 h-16 rounded-lg overflow-hidden shrink-0 border-2 border-neo-border">
                    {item.thumbnailUrl ? (
-                     <img src={item.thumbnailUrl} alt="" className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
+                     <img src={item.thumbnailUrl} alt="" className="w-full h-full object-cover" />
                    ) : (
-                     <div className="w-full h-full bg-slate-800 flex items-center justify-center">
-                       <Play size={16} className="text-slate-600" />
+                     <div className="w-full h-full bg-neo-bg flex items-center justify-center">
+                       <Play size={16} className="text-neo-text/30" />
                      </div>
                    )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 mb-1">
                     {item.platform === 'youtube' && <Youtube size={12} className="text-rose-500" />}
-                    {item.platform === 'tiktok' && <Music size={12} className="text-cyan-400" />}
-                    {item.platform === 'instagram' && <Instagram size={12} className="text-purple-400" />}
-                    <h4 className="text-sm font-bold text-white truncate">{item.title}</h4>
+                    {item.platform === 'tiktok' && <Music size={12} className="text-cyan-600" />}
+                    {item.platform === 'instagram' && <Instagram size={12} className="text-purple-600" />}
+                    <h4 className="text-sm font-black text-neo-text truncate">{item.title}</h4>
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="flex items-center gap-1">
-                      <Eye size={10} className="text-slate-500" />
-                      <span className="text-xs font-bold text-slate-300">{formatNumber(item.views)}</span>
+                      <Eye size={10} className="text-neo-text/50" />
+                      <span className="text-xs font-bold text-neo-text">{formatNumber(item.views)}</span>
                     </div>
                     <div className="flex items-center gap-1">
-                      <Heart size={10} className="text-slate-500" />
-                      <span className="text-xs font-bold text-slate-300">{formatNumber(item.likes)}</span>
+                      <Heart size={10} className="text-neo-text/50" />
+                      <span className="text-xs font-bold text-neo-text">{formatNumber(item.likes)}</span>
                     </div>
                   </div>
                 </div>
@@ -340,8 +339,8 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
           <GlassCard className="h-[400px] flex flex-col p-8">
             <div className="flex items-center justify-between mb-10">
               <div>
-                <h3 className="text-xl font-bold text-white font-display">Performance Statistics</h3>
-                <p className="text-xs text-slate-500">Video accumulation over time</p>
+                <h3 className="text-xl font-black text-neo-text">Performance Statistics</h3>
+                <p className="text-xs text-neo-text/50 font-bold">Video accumulation over time</p>
               </div>
               <div className="flex gap-2">
                  <Badge variant="info">Views</Badge>
@@ -353,16 +352,16 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
                 <AreaChart data={currentChartData}>
                   <defs>
                     <linearGradient id="colorViews" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.3}/>
-                      <stop offset="95%" stopColor="#06b6d4" stopOpacity={0}/>
+                      <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4}/>
+                      <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.05}/>
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.05)" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 10}} dy={10} />
-                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 10}} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(26,26,26,0.1)" />
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#1a1a1a', fontSize: 10, fontWeight: 700}} dy={10} />
+                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#1a1a1a', fontSize: 10, fontWeight: 700}} />
                   <Tooltip 
-                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '12px' }}
-                    itemStyle={{ color: '#fff' }}
+                    contentStyle={{ backgroundColor: '#ffffff', border: '3px solid #1a1a1a', borderRadius: '8px', boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+                    itemStyle={{ color: '#1a1a1a', fontWeight: 700 }}
                   />
                   <Area type="monotone" dataKey="views" stroke="#06b6d4" strokeWidth={3} fillOpacity={1} fill="url(#colorViews)" />
                 </AreaChart>
@@ -372,57 +371,60 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
 
           <div className="space-y-6">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-black text-white uppercase tracking-widest">Active Queue</h3>
+              <h3 className="text-xs font-black text-neo-text uppercase tracking-widest">Active Queue</h3>
               <button 
                 onClick={() => onChangeTab?.('queue')}
-                className="text-xs text-cyan-400 font-bold hover:underline transition-all"
+                className="text-xs text-brand-purple font-black hover:underline transition-all"
               >
                 Queue Manager
               </button>
             </div>
             <div className="space-y-4">
               {scheduledQueue.filter(c => ['queued', 'uploading', 'failed'].includes(c.status)).length === 0 ? (
-                <div className="p-10 border border-dashed border-slate-800 rounded-3xl text-center scale-95 opacity-80">
-                  <Video className="mx-auto text-slate-700 mb-4" size={32} />
-                  <p className="text-slate-500 text-sm">No active items in queue.</p>
+                <div 
+                  className="p-10 border-3 border-dashed border-neo-border rounded-lg text-center"
+                >
+                  <Video className="mx-auto text-neo-text/30 mb-4" size={32} />
+                  <p className="text-neo-text/50 text-sm font-bold">No active items in queue.</p>
                 </div>
               ) : (
                 scheduledQueue.filter(c => ['queued', 'uploading', 'failed'].includes(c.status)).slice(0, 5).map((item) => (
                   <div 
                     key={item.id} 
                     className={cn(
-                      "flex items-center gap-4 p-4 rounded-2xl bg-slate-900/40 border border-slate-800/60 transition-all group",
-                      item.status === 'uploading' && "border-purple-500/30 bg-purple-500/5 shadow-[0_0_20px_rgba(168,85,247,0.1)]",
-                      item.status === 'failed' && "border-rose-500/30"
+                      "flex items-center gap-4 p-4 rounded-lg bg-neo-surface border-3 border-neo-border transition-all group",
+                      item.status === 'uploading' && "border-brand-purple bg-brand-purple/5",
+                      item.status === 'failed' && "border-rose-500 bg-rose-50"
                     )}
+                    style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
                   >
-                    <div className="w-14 h-14 rounded-lg bg-slate-800 border border-slate-700 flex-shrink-0 flex items-center justify-center overflow-hidden relative">
+                    <div className="w-14 h-14 rounded-lg bg-neo-bg border-2 border-neo-border flex-shrink-0 flex items-center justify-center overflow-hidden relative">
                       {item.thumbnailUrl ? (
-                         <img src={item.thumbnailUrl} alt="" className={cn("w-full h-full object-cover group-hover:scale-110 transition-transform duration-500", item.status === 'uploading' && "blur-[2px] opacity-50")} />
+                         <img src={item.thumbnailUrl} alt="" className={cn("w-full h-full object-cover", item.status === 'uploading' && "opacity-50")} />
                       ) : (
-                         <Play size={16} className="text-slate-600" />
+                         <Play size={16} className="text-neo-text/30" />
                       )}
                       {item.status === 'uploading' && (
                         <div className="absolute inset-0 flex items-center justify-center">
-                          <Loader2 className="w-6 h-6 text-white animate-spin" />
+                          <Loader2 className="w-6 h-6 text-brand-purple animate-spin" />
                         </div>
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <h4 className="text-sm font-semibold text-white truncate">{item.title}</h4>
-                        {item.status === 'failed' && <Badge variant="error" className="text-[8px] px-1.5 ">FAILED</Badge>}
-                        {item.status === 'uploading' && <Badge variant="info" className="text-[8px] px-1.5 animate-pulse">UPLOADING</Badge>}
+                        <h4 className="text-sm font-black text-neo-text truncate">{item.title}</h4>
+                        {item.status === 'failed' && <Badge variant="error">FAILED</Badge>}
+                        {item.status === 'uploading' && <Badge variant="info">UPLOADING</Badge>}
                       </div>
                       <div className="flex items-center gap-3 mt-1">
                         <div className="flex gap-1">
-                          <div className="p-1 bg-white/5 rounded">
+                          <div className="p-1 bg-neo-bg rounded border border-neo-border">
                             {item.platform === 'youtube' && <Youtube size={10} className="text-rose-500" />}
-                            {item.platform === 'tiktok' && <Music size={10} className="text-cyan-400" />}
-                            {item.platform === 'instagram' && <Instagram size={10} className="text-purple-400" />}
+                            {item.platform === 'tiktok' && <Music size={10} className="text-cyan-600" />}
+                            {item.platform === 'instagram' && <Instagram size={10} className="text-purple-600" />}
                           </div>
                         </div>
-                        <span className="text-[10px] text-slate-500 font-bold">Planned: {format(new Date(item.scheduledAt), 'MMM dd @ HH:mm')}</span>
+                        <span className="text-[10px] text-neo-text/50 font-bold">Planned: {format(new Date(item.scheduledAt), 'MMM dd @ HH:mm')}</span>
                       </div>
                     </div>
                     
@@ -430,7 +432,8 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
                       {item.status === 'failed' && (
                         <button 
                           onClick={() => publishNow(item.id)}
-                          className="p-2 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 rounded-lg transition-all"
+                          className="p-2 bg-cyan-200 hover:bg-cyan-300 text-cyan-800 rounded-lg border-2 border-neo-border transition-all"
+                          style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                         >
                           <RefreshCw size={14} />
                         </button>
@@ -438,8 +441,9 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
                       {item.status === 'queued' && (
                         <button 
                           onClick={() => cancelUpload(item.id)}
-                          className="p-2 bg-white/5 hover:bg-rose-500/10 hover:text-rose-400 text-slate-500 rounded-lg transition-all"
+                          className="p-2 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-lg border-2 border-neo-border transition-all"
                           title="Cancel upload"
+                          style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                         >
                           <Trash2 size={14} />
                         </button>
@@ -454,27 +458,26 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
 
         {/* Sidebar Info */}
         <div className="lg:col-span-4 space-y-8">
-          {/* Upload History / Logs */}
           <GlassCard className="p-6">
-            <h3 className="text-xs font-black text-white uppercase tracking-widest mb-6 flex items-center justify-between">
+            <h3 className="text-xs font-black text-neo-text uppercase tracking-widest mb-6 flex items-center justify-between">
               Activity Feed
-              <span className="text-[10px] text-slate-500 lowercase font-normal">Last 24h</span>
+              <span className="text-[10px] text-neo-text/40 lowercase font-normal">Last 24h</span>
             </h3>
             <div className="space-y-4">
               {uploadLogs.length === 0 ? (
-                <p className="text-center py-6 text-slate-500 text-xs italic">No activity yet</p>
+                <p className="text-center py-6 text-neo-text/40 text-xs italic font-bold">No activity yet</p>
               ) : (
                 uploadLogs.slice(0, 5).map((log) => (
                   <div key={log.id} className="flex gap-3">
                     <div className={cn(
-                      "w-1 h-8 rounded-full mt-1",
-                      log.status === 'posted' ? "bg-emerald-500" : "bg-rose-500"
+                      "w-1.5 h-8 rounded-full mt-1 border border-neo-border",
+                      log.status === 'posted' ? "bg-emerald-400" : "bg-rose-400"
                     )} />
                     <div className="flex-1">
-                      <p className="text-xs text-white font-medium leading-tight line-clamp-1">
+                      <p className="text-xs text-neo-text font-bold leading-tight line-clamp-1">
                         {log.status === 'posted' ? 'Success:' : 'Error:'} {contents.find(c => c.id === log.contentId)?.title || 'Video'}
                       </p>
-                      <p className="text-[10px] text-slate-500 mt-0.5">
+                      <p className="text-[10px] text-neo-text/50 mt-0.5 font-medium">
                         {log.message} • {new Date(log.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </p>
                     </div>
@@ -482,45 +485,57 @@ export default function Dashboard({ onChangeTab }: { onChangeTab?: (tab: string)
                 ))
               )}
             </div>
-            <button className="w-full mt-6 py-2 border border-slate-800 rounded-xl text-[10px] font-bold text-slate-400 hover:text-white hover:border-slate-700 transition-all">
+            <button 
+              className="w-full mt-6 py-2 border-2 border-neo-border rounded-lg text-[10px] font-black text-neo-text/60 hover:text-neo-text hover:bg-brand-lime/20 transition-all"
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            >
               Full Logs
             </button>
           </GlassCard>
 
           <div className="space-y-6">
             <div className="flex items-center gap-2">
-              <Zap className="w-4 h-4 text-cyan-400 animate-pulse" fill="currentColor" />
-              <h3 className="text-xs font-black text-white uppercase tracking-widest">AI Trend</h3>
+              <Zap className="w-4 h-4 text-brand-orange" fill="currentColor" />
+              <h3 className="text-xs font-black text-neo-text uppercase tracking-widest">AI Trend</h3>
             </div>
             
             {latestTrend ? (
-               <div className="p-6 rounded-3xl bg-gradient-to-br from-slate-900 to-slate-950 border border-slate-800 relative overflow-hidden group shadow-xl">
-                 <div className="absolute top-0 right-0 p-2">
-                   <div className="bg-cyan-500/20 text-cyan-400 text-[8px] font-black px-2 py-1 rounded border border-cyan-500/20">{latestTrend.trendScore}/10</div>
+               <div 
+                 className="p-6 rounded-lg bg-neo-surface border-3 border-neo-border relative overflow-hidden group"
+                 style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+               >
+                 <div className="absolute top-3 right-3">
+                   <span 
+                     className="bg-brand-orange text-neo-text text-[8px] font-black px-2 py-1 rounded border-2 border-neo-border"
+                     style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                   >
+                     {latestTrend.trendScore}/10
+                   </span>
                  </div>
-                 <h5 className="text-cyan-400 text-[10px] font-bold mb-2 uppercase tracking-widest">Niche: {latestTrend.keyword}</h5>
-                 <p className="text-sm font-medium text-slate-200 mb-4 leading-relaxed line-clamp-2">
+                 <h5 className="text-brand-purple text-[10px] font-black mb-2 uppercase tracking-widest">Niche: {latestTrend.keyword}</h5>
+                 <p className="text-sm font-bold text-neo-text mb-4 leading-relaxed line-clamp-2">
                    {latestTrend.title}
                  </p>
-                 <div className="flex items-center justify-between text-[10px] text-slate-500 border-t border-slate-800 pt-3 mt-4">
-                   <span className="font-bold">Viral Chance: {parseInt(latestTrend.trendScore as any) * 10}%</span>
-                   <button className="text-purple-400 font-black uppercase hover:text-white transition-colors">View Idea</button>
+                 <div className="flex items-center justify-between text-[10px] text-neo-text/50 border-t-2 border-neo-border pt-3 mt-4">
+                   <span className="font-black">Viral Chance: {parseInt(latestTrend.trendScore as any) * 10}%</span>
+                   <button className="text-brand-purple font-black uppercase hover:text-neo-text transition-colors">View Idea</button>
                  </div>
                </div>
             ) : null}
 
             <div 
-              className="p-6 rounded-3xl bg-slate-900/40 border border-slate-800 backdrop-blur-sm group cursor-pointer hover:border-cyan-500/30 transition-all"
+              className="p-6 rounded-lg bg-neo-surface border-3 border-neo-border group cursor-pointer hover:bg-brand-lime/10 transition-all"
               onClick={() => onChangeTab?.('health')}
+              style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
             >
-              <h5 className="text-purple-400 text-[10px] font-bold mb-2 uppercase tracking-widest">System Health</h5>
+              <h5 className="text-brand-purple text-[10px] font-black mb-2 uppercase tracking-widest">System Health</h5>
               <div className="flex items-center justify-between mt-4">
-                <span className="text-xs text-slate-400 font-medium">Scheduler</span>
-                <span className="text-[10px] text-emerald-400 font-black">ACTIVE</span>
+                <span className="text-xs text-neo-text/70 font-bold">Scheduler</span>
+                <span className="text-[10px] text-emerald-700 font-black">ACTIVE</span>
               </div>
               <div className="flex items-center justify-between mt-2">
-                <span className="text-xs text-slate-400 font-medium">Auto-Retry</span>
-                <span className="text-[10px] text-emerald-400 font-black">ON</span>
+                <span className="text-xs text-neo-text/70 font-bold">Auto-Retry</span>
+                <span className="text-[10px] text-emerald-700 font-black">ON</span>
               </div>
             </div>
           </div>

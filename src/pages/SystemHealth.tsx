@@ -23,16 +23,16 @@ type FeatureStatus = 'REAL' | 'MOCK' | 'PARTIAL' | 'BROKEN' | 'DISABLED';
 
 const FeatureStatusBadge = ({ status }: { status: FeatureStatus }) => {
   const styles = {
-    REAL: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
-    MOCK: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
-    PARTIAL: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-    BROKEN: "bg-rose-500/10 text-rose-400 border-rose-500/20",
-    DISABLED: "bg-slate-500/10 text-slate-400 border-slate-500/20"
+    REAL: "bg-emerald-200 text-emerald-800 border-emerald-400",
+    MOCK: "bg-cyan-200 text-cyan-800 border-cyan-400",
+    PARTIAL: "bg-amber-200 text-amber-800 border-amber-400",
+    BROKEN: "bg-rose-200 text-rose-800 border-rose-400",
+    DISABLED: "bg-gray-200 text-gray-700 border-gray-400"
   };
 
   return (
     <span className={cn(
-      "px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border",
+      "px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border-2",
       styles[status]
     )}>
       {status}
@@ -52,7 +52,7 @@ export default function SystemHealth() {
   if (!systemHealth) {
     return (
       <div className="flex items-center justify-center h-64">
-        <Activity className="animate-spin text-cyan-500" size={32} />
+        <Activity className="animate-spin text-brand-cyan" size={32} />
       </div>
     );
   }
@@ -83,138 +83,138 @@ export default function SystemHealth() {
 
       {/* Connection Status Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <GlassCard className="p-5 flex items-center gap-4">
-          <div className={cn("p-3 rounded-xl", dbStatus ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400")}>
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-5 flex items-center gap-4" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+          <div className={cn("p-3 rounded-lg border-2 border-neo-border", dbStatus ? "bg-emerald-200 text-emerald-700" : "bg-rose-200 text-rose-700")}>
             <Database size={24} />
           </div>
           <div>
-            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Supabase DB</p>
-            <h4 className="text-lg font-black text-white">{dbStatus ? "CONNECTED" : "DISCONNECTED"}</h4>
+            <p className="text-[10px] text-neo-text/50 font-bold uppercase tracking-widest">Supabase DB</p>
+            <h4 className="text-lg font-black text-neo-text">{dbStatus ? "CONNECTED" : "DISCONNECTED"}</h4>
           </div>
-        </GlassCard>
+        </div>
 
-        <GlassCard className="p-5 flex items-center gap-4">
-          <div className={cn("p-3 rounded-xl", ytStatus ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400")}>
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-5 flex items-center gap-4" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+          <div className={cn("p-3 rounded-lg border-2 border-neo-border", ytStatus ? "bg-emerald-200 text-emerald-700" : "bg-rose-200 text-rose-700")}>
             <Youtube size={24} />
           </div>
           <div>
-            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">YouTube API</p>
-            <h4 className="text-lg font-black text-white uppercase">{systemHealth.youtube.status.replace('_', ' ')}</h4>
+            <p className="text-[10px] text-neo-text/50 font-bold uppercase tracking-widest">YouTube API</p>
+            <h4 className="text-lg font-black text-neo-text uppercase">{systemHealth.youtube.status.replace('_', ' ')}</h4>
           </div>
-        </GlassCard>
+        </div>
 
-        <GlassCard className="p-5 flex items-center gap-4">
-          <div className="p-3 rounded-xl bg-cyan-500/20 text-cyan-400">
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-5 flex items-center gap-4" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+          <div className="p-3 rounded-lg border-2 border-neo-border bg-cyan-200 text-cyan-700">
             <Server size={24} />
           </div>
           <div>
-            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Backend Server</p>
-            <h4 className="text-lg font-black text-white uppercase">{systemHealth.status}</h4>
+            <p className="text-[10px] text-neo-text/50 font-bold uppercase tracking-widest">Backend Server</p>
+            <h4 className="text-lg font-black text-neo-text uppercase">{systemHealth.status}</h4>
           </div>
-        </GlassCard>
+        </div>
 
-        <GlassCard className="p-5 flex items-center gap-4">
-          <div className={cn("p-3 rounded-xl", systemHealth.scheduler.status === 'active' ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400")}>
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-5 flex items-center gap-4" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+          <div className={cn("p-3 rounded-lg border-2 border-neo-border", systemHealth.scheduler.status === 'active' ? "bg-emerald-200 text-emerald-700" : "bg-rose-200 text-rose-700")}>
             <Clock size={24} />
           </div>
           <div>
-            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Job Scheduler</p>
-            <h4 className="text-lg font-black text-white uppercase">{systemHealth.scheduler.status}</h4>
+            <p className="text-[10px] text-neo-text/50 font-bold uppercase tracking-widest">Job Scheduler</p>
+            <h4 className="text-lg font-black text-neo-text uppercase">{systemHealth.scheduler.status}</h4>
           </div>
-        </GlassCard>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Feature Audit List */}
         <div className="lg:col-span-2 space-y-4">
-          <h3 className="text-xl font-bold text-white flex items-center gap-2">
-            <ShieldCheck className="text-cyan-400" size={20} />
+          <h3 className="text-xl font-black text-neo-text flex items-center gap-2">
+            <ShieldCheck className="text-cyan-600" size={20} />
             Feature Audit Dashboard
           </h3>
-          <GlassCard className="overflow-hidden border-white/5">
-            <div className="divide-y divide-white/5">
+          <div className="bg-neo-surface border-3 border-neo-border rounded-lg overflow-hidden" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+            <div className="divide-y-2 divide-neo-border">
               {features.map((feature, idx) => (
-                <div key={idx} className="p-4 flex items-center justify-between group hover:bg-white/[0.02] transition-colors">
+                <div key={idx} className="p-4 flex items-center justify-between group hover:bg-brand-lime/10 transition-colors">
                   <div className="flex flex-col">
-                    <span className="text-sm font-bold text-white mb-0.5">{feature.name}</span>
-                    <span className="text-[10px] text-slate-500 font-medium">{feature.description}</span>
+                    <span className="text-sm font-bold text-neo-text mb-0.5">{feature.name}</span>
+                    <span className="text-[10px] text-neo-text/50 font-medium">{feature.description}</span>
                   </div>
                   <FeatureStatusBadge status={feature.status} />
                 </div>
               ))}
             </div>
-          </GlassCard>
+          </div>
         </div>
 
         {/* Technical Details Sidebar */}
         <div className="space-y-6">
-           <h3 className="text-xl font-bold text-white flex items-center gap-2">
-            <Settings className="text-slate-400" size={20} />
+           <h3 className="text-xl font-black text-neo-text flex items-center gap-2">
+            <Settings className="text-neo-text/60" size={20} />
             Environment Status
           </h3>
-          <GlassCard className="p-6 space-y-6">
+          <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 space-y-6" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
             <div>
-              <p className="text-[10px] text-slate-500 font-black uppercase tracking-widest mb-3">API Configuration</p>
+              <p className="text-[10px] text-neo-text/50 font-black uppercase tracking-widest mb-3">API Configuration</p>
               <div className="space-y-3">
                 {Object.entries(systemHealth.env).map(([key, val]) => (
                    <div key={key} className="flex items-center justify-between text-xs">
-                     <span className="text-slate-400 capitalize">{key} Configuration</span>
-                     {val ? <CheckCircle2 size={14} className="text-emerald-500" /> : <XCircle size={14} className="text-rose-500" />}
+                     <span className="text-neo-text/60 capitalize">{key} Configuration</span>
+                     {val ? <CheckCircle2 size={14} className="text-emerald-600" /> : <XCircle size={14} className="text-rose-600" />}
                    </div>
                 ))}
               </div>
             </div>
 
-            <div className="pt-6 border-t border-white/5">
-              <p className="text-[10px] text-slate-500 font-black uppercase tracking-widest mb-3">Quota Monitor</p>
+            <div className="pt-6 border-t-2 border-neo-border">
+              <p className="text-[10px] text-neo-text/50 font-black uppercase tracking-widest mb-3">Quota Monitor</p>
               <div className="space-y-2">
-                <div className="flex justify-between text-[11px] font-bold text-white">
+                <div className="flex justify-between text-[11px] font-bold text-neo-text">
                   <span>Usage Today</span>
                   <span>{systemHealth.youtube.quota?.used.toLocaleString()} / {systemHealth.youtube.quota?.limit.toLocaleString()}</span>
                 </div>
-                <div className="h-2 w-full bg-black/40 rounded-full overflow-hidden border border-white/5">
+                <div className="h-3 w-full bg-neo-bg rounded-full overflow-hidden border-2 border-neo-border">
                   <div 
                     className={cn(
                       "h-full rounded-full transition-all duration-1000",
-                      systemHealth.youtube.quota?.safeMode ? "bg-amber-500" : "bg-cyan-500"
+                      systemHealth.youtube.quota?.safeMode ? "bg-amber-400" : "bg-cyan-400"
                     )}
                     style={{ width: `${(systemHealth.youtube.quota?.used / systemHealth.youtube.quota?.limit) * 100}%` }}
                   />
                 </div>
-                <p className="text-[9px] text-slate-500 font-medium text-center">
+                <p className="text-[9px] text-neo-text/50 font-medium text-center">
                   Quota resets at midnight UTC
                 </p>
               </div>
             </div>
 
-            <div className="pt-6 border-t border-white/5">
-              <p className="text-[10px] text-slate-500 font-black uppercase tracking-widest mb-3">Database Statistics</p>
+            <div className="pt-6 border-t-2 border-neo-border">
+              <p className="text-[10px] text-neo-text/50 font-black uppercase tracking-widest mb-3">Database Statistics</p>
               <div className="grid grid-cols-2 gap-4">
-                 <div className="p-3 bg-black/40 rounded-xl border border-white/5">
-                   <p className="text-[9px] text-slate-500 font-bold uppercase mb-1">Snapshots</p>
-                   <p className="text-lg font-black text-white">ACTIVE</p>
+                 <div className="p-3 bg-neo-bg rounded-lg border-2 border-neo-border">
+                   <p className="text-[9px] text-neo-text/50 font-bold uppercase mb-1">Snapshots</p>
+                   <p className="text-lg font-black text-neo-text">ACTIVE</p>
                  </div>
-                 <div className="p-3 bg-black/40 rounded-xl border border-white/5">
-                   <p className="text-[9px] text-slate-500 font-bold uppercase mb-1">Mirror Status</p>
-                   <p className="text-lg font-black text-white">SYNCED</p>
+                 <div className="p-3 bg-neo-bg rounded-lg border-2 border-neo-border">
+                   <p className="text-[9px] text-neo-text/50 font-bold uppercase mb-1">Mirror Status</p>
+                   <p className="text-lg font-black text-neo-text">SYNCED</p>
                  </div>
               </div>
             </div>
-          </GlassCard>
+          </div>
 
-          <GlassCard className="p-5 bg-rose-500/5 border-rose-500/20">
+          <div className="p-5 bg-rose-100 border-3 border-rose-400 rounded-lg" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
             <div className="flex gap-4">
-              <div className="p-2 bg-rose-500/20 text-rose-400 rounded-lg h-fit">
+              <div className="p-2 bg-rose-200 text-rose-700 rounded-lg border-2 border-rose-400 h-fit">
                  <AlertTriangle size={20} />
               </div>
               <div>
-                <h4 className="text-xs font-bold text-white uppercase mb-1">Manual Intervention</h4>
-                <p className="text-[10px] text-slate-400 leading-relaxed">
+                <h4 className="text-xs font-black text-neo-text uppercase mb-1">Manual Intervention</h4>
+                <p className="text-[10px] text-neo-text/70 leading-relaxed">
                   If system status displays DISCONNECTED, please verify your environment secrets or backend container logs.
                 </p>
               </div>
             </div>
-          </GlassCard>
+          </div>
         </div>
       </div>
     </div>
