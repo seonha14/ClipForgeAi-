@@ -53,7 +53,7 @@ export default function Sidebar({ activeTab, onChangeTab }: SidebarProps) {
     <>
       {/* Mobile Toggle */}
       <button 
-        className="lg:hidden fixed top-4 left-4 z-50 p-2 bg-brand-yellow border-3 border-neo-border rounded-lg font-black"
+        className="lg:hidden fixed top-20 left-4 z-[70] p-3 bg-brand-yellow border-3 border-neo-border rounded-lg font-black"
         onClick={() => setIsOpen(!isOpen)}
         id="mobile-sidebar-toggle"
         style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
