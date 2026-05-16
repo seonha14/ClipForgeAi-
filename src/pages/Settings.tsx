@@ -43,15 +43,15 @@ export default function Settings() {
     if (!success && !error) return;
 
     if (success === 'tiktok_connected') {
-      toast.success('TikTok account connected successfully!');
+      toast.success('TikTok account connected successfully!', { id: 'tiktok-connected' });
     } else if (error === 'tiktok_auth_failed') {
-      toast.error('TikTok authorization failed. Please try again.');
+      toast.error('TikTok authorization failed. Please try again.', { id: 'tiktok-auth-failed' });
     } else if (error === 'tiktok_token_failed') {
-      toast.error('TikTok token exchange failed. Please try again.');
+      toast.error('TikTok token exchange failed. Please try again.', { id: 'tiktok-token-failed' });
     } else if (error === 'tiktok_profile_failed') {
-      toast.error('Failed to fetch TikTok profile. Please try again.');
+      toast.error('Failed to fetch TikTok profile. Please try again.', { id: 'tiktok-profile-failed' });
     } else if (error === 'tiktok_exception') {
-      toast.error('TikTok connection error. Please try again.');
+      toast.error('TikTok connection error. Please try again.', { id: 'tiktok-exception' });
     }
 
     setSearchParams({}, { replace: true });

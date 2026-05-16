@@ -15,7 +15,6 @@ import {
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
 import { ScheduledUpload } from '../types';
-import { format, formatDistanceToNow } from 'date-fns';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
 import { motion, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
