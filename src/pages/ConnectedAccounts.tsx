@@ -112,8 +112,8 @@ export default function ConnectedAccounts() {
                   <Icon size={32} />
                 </div>
                 {account ? (
-                  <Badge variant={account.status === 'active' || account.status === 'connected' ? 'success' : 'error'}>
-                    {account.status}
+                  <Badge variant={account?.status === 'active' || account?.status === 'connected' ? 'success' : 'error'}>
+                    {account?.status ?? 'unknown'}
                   </Badge>
                 ) : (
                   <Badge variant="default">Not Linked</Badge>
@@ -143,7 +143,7 @@ export default function ConnectedAccounts() {
                     <ShieldCheck size={16} className="text-emerald-600" />
                     <span className="text-[10px] font-bold text-neo-text/70 uppercase tracking-widest">API v3 Authorized</span>
                   </div>
-                  {account.status === 'expired' && (
+                  {account?.status === 'expired' && (
                     <div className="flex items-center gap-3 p-3 bg-rose-100 rounded-lg border-2 border-rose-400">
                       <AlertTriangle size={16} className="text-rose-600" />
                       <span className="text-[10px] font-bold text-rose-700 uppercase tracking-widest">Token Expired</span>
@@ -154,7 +154,7 @@ export default function ConnectedAccounts() {
                       onClick={() => handleConnect(platform)}
                       className="flex-1 py-3 bg-neo-bg hover:bg-brand-lime/20 rounded-lg text-xs font-bold text-neo-text border-2 border-neo-border flex items-center justify-center gap-2 transition-all active:translate-y-[1px]"
                     >
-                      <RefreshCw size={14} className={cn(isLinking && "animate-spin")} /> {account.status === 'expired' ? 'Re-auth' : 'Refresh'}
+                      <RefreshCw size={14} className={cn(isLinking && "animate-spin")} /> {account?.status === 'expired' ? 'Re-auth' : 'Refresh'}
                     </button>
                     <button 
                       onClick={() => handleDisconnect(account.id, platform)}

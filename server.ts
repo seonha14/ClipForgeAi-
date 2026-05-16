@@ -1354,18 +1354,41 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
             return res.redirect("/settings?error=tiktok_profile_failed");
         }
 
-        if (supabase) {
-            const upsertResult = await supabase.from("connected_accounts").upsert({
-                platform: "tiktok",
-                platform_account_id: user.open_id,
-                username: user.display_name,
-                access_token: tokenData.access_token,
-                refresh_token: tokenData.refresh_token,
-                token_expires_at: new Date(Date.now() + (tokenData.expires_in || 3600) * 1000).toISOString(),
-                is_active: true
-            }, { onConflict: "platform,platform_account_id" });
-            console.log("TikTok Supabase upsert result:", upsertResult);
+        if (!supabase) {
+            console.error("TikTok save skipped: supabase client not initialized");
+            return res.redirect("/settings?error=tiktok_save_failed");
         }
+
+        // Clean up bad TikTok rows from previous schema/test data
+        const cleanupNullToken = await supabase
+            .from("connected_accounts")
+            .delete()
+            .eq("platform", "tiktok")
+            .is("access_token", null);
+        console.log("TikTok cleanup (null access_token) result:", cleanupNullToken);
+
+        const cleanupPlaceholder = await supabase
+            .from("connected_accounts")
+            .delete()
+            .eq("platform", "tiktok")
+            .eq("account_name", "@creator_tiktok");
+        console.log("TikTok cleanup (@creator_tiktok) result:", cleanupPlaceholder);
+
+        const upsertResult = await supabase.from("connected_accounts").upsert({
+            platform: "tiktok",
+            account_name: user.display_name || "TikTok Account",
+            access_token: tokenData.access_token,
+            refresh_token: tokenData.refresh_token || null,
+            expires_at: new Date(Date.now() + tokenData.expires_in * 1000).toISOString(),
+            status: "active",
+            external_id: user.open_id
+        }, { onConflict: "external_id" });
+
+        if (upsertResult.error) {
+            console.error("TikTok Supabase save failed:", upsertResult.error);
+            return res.redirect("/settings?error=tiktok_save_failed");
+        }
+        console.log("TikTok Supabase upsert result:", upsertResult);
 
         res.redirect("/settings?success=tiktok_connected");
     } catch (e) {
