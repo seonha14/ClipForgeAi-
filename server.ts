@@ -1355,15 +1355,30 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
         }
 
         if (supabase) {
+            // Clean up bad TikTok rows from previous schema/test data
+            const cleanupNullToken = await supabase
+                .from("connected_accounts")
+                .delete()
+                .eq("platform", "tiktok")
+                .is("access_token", null);
+            console.log("TikTok cleanup (null access_token) result:", cleanupNullToken);
+
+            const cleanupPlaceholder = await supabase
+                .from("connected_accounts")
+                .delete()
+                .eq("platform", "tiktok")
+                .eq("account_name", "@creator_tiktok");
+            console.log("TikTok cleanup (@creator_tiktok) result:", cleanupPlaceholder);
+
             const upsertResult = await supabase.from("connected_accounts").upsert({
                 platform: "tiktok",
-                platform_account_id: user.open_id,
-                username: user.display_name,
+                account_name: user.display_name || "TikTok Account",
                 access_token: tokenData.access_token,
-                refresh_token: tokenData.refresh_token,
-                token_expires_at: new Date(Date.now() + (tokenData.expires_in || 3600) * 1000).toISOString(),
-                is_active: true
-            }, { onConflict: "platform,platform_account_id" });
+                refresh_token: tokenData.refresh_token || null,
+                expires_at: new Date(Date.now() + tokenData.expires_in * 1000).toISOString(),
+                status: "active",
+                external_id: user.open_id
+            }, { onConflict: "external_id" });
             console.log("TikTok Supabase upsert result:", upsertResult);
         }
 
