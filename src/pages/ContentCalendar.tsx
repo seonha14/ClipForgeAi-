@@ -4,6 +4,7 @@
  */
 
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { 
   Calendar as CalendarIcon, 
   ChevronLeft, 
@@ -44,6 +45,7 @@ import toast from 'react-hot-toast';
 
 export default function ContentCalendar() {
   const { contents, deleteContent } = useStore();
+  const navigate = useNavigate();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
   const [selectedPlatform, setSelectedPlatform] = useState<string>('all');
@@ -59,6 +61,17 @@ export default function ContentCalendar() {
     const matchesPlatform = selectedPlatform === 'all' || item.platforms.includes(selectedPlatform as any);
     return matchesPlatform;
   });
+
+  // Calendar's "New Post" entry points hand off to the existing Upload Center
+  // flow, which is the canonical create/schedule path. We don't introduce a
+  // parallel inline composer here — that would duplicate validation and the
+  // scheduled-upload pipeline. When the click originates from a specific day
+  // cell, we forward that ISO date so UploadCenter can prefill it; the
+  // hand-off is best-effort and UploadCenter is free to ignore it.
+  const handleNewPost = (prefillDate?: string) => {
+    navigate('/upload', prefillDate ? { state: { prefillDate } } : undefined);
+    toast.success('Opening Upload Center...', { id: 'calendar-new-post', duration: 1500 });
+  };
 
   const getPlatformIcon = (platform: string) => {
     switch (platform) {
@@ -139,6 +152,8 @@ export default function ContentCalendar() {
               </select>
             </div>
             <button 
+              type="button"
+              onClick={() => handleNewPost()}
               className="bg-brand-yellow text-neo-text px-4 py-2 rounded-lg text-sm font-black flex items-center gap-2 border-2 border-neo-border hover:translate-y-[-1px] transition-all"
               style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
             >
@@ -185,7 +200,12 @@ export default function ContentCalendar() {
                       </div>
                     ))}
                   </div>
-                  <button className="absolute bottom-2 right-2 p-1 bg-neo-bg border border-neo-border rounded-lg opacity-0 group-hover:opacity-100 transition-opacity hover:bg-brand-lime/20 hover:text-brand-cyan">
+                  <button
+                    type="button"
+                    onClick={() => handleNewPost(format(day, 'yyyy-MM-dd'))}
+                    aria-label={`Create new post for ${format(day, 'PPP')}`}
+                    className="absolute bottom-2 right-2 p-1 bg-neo-bg border border-neo-border rounded-lg opacity-0 group-hover:opacity-100 transition-opacity hover:bg-brand-lime/20 hover:text-brand-cyan"
+                  >
                     <Plus size={12} />
                   </button>
                 </div>

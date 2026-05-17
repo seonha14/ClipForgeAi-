@@ -85,30 +85,68 @@ export default function Settings() {
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
         {/* Settings Navigation */}
         <div className="space-y-2">
-           {[
-             { label: 'General', icon: SettingsIcon, active: true },
-             { label: 'Profile Settings', icon: User },
-             { label: 'Automation', icon: Code },
-             { label: 'Notifications', icon: Bell },
-             { label: 'Security', icon: Shield },
-             { label: 'Billing & Plan', icon: CreditCard },
-             { label: 'Database', icon: Database },
-             { label: 'API Keys', icon: Lock },
-           ].map((item) => (
-             <button 
-               key={item.label}
-               className={cn(
-                 "w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all border-2",
-                 item.active 
-                   ? 'bg-cyan-200 text-cyan-800 border-cyan-400 font-black' 
-                   : 'text-neo-text/60 hover:text-neo-text hover:bg-brand-lime/20 border-transparent hover:border-neo-border'
-               )}
-               style={item.active ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
-             >
-               <item.icon size={18} />
-               <span className="font-semibold text-sm">{item.label}</span>
-             </button>
-           ))}
+           {/*
+             * The Settings submenu is intentionally preserved as the SaaS
+             * navigation skeleton (auth, subs, billing will land here later).
+             * For the current build we only ship the General pane; everything
+             * else is gated behind a "coming soon" toast and tagged inline so
+             * the items feel intentional rather than broken.
+             */}
+           {(
+             [
+               { key: 'general',       label: 'General',          icon: SettingsIcon, available: true,  tag: null },
+               { key: 'profile',       label: 'Profile Settings', icon: User,         available: false, tag: 'Planned' },
+               { key: 'automation',    label: 'Automation',       icon: Code,         available: false, tag: 'Beta' },
+               { key: 'notifications', label: 'Notifications',    icon: Bell,         available: false, tag: 'Planned' },
+               { key: 'security',      label: 'Security',         icon: Shield,       available: false, tag: 'Future SaaS' },
+               { key: 'billing',       label: 'Billing & Plan',   icon: CreditCard,   available: false, tag: 'Future SaaS' },
+               { key: 'database',      label: 'Database',         icon: Database,     available: false, tag: 'Beta' },
+               { key: 'api',           label: 'API Keys',         icon: Lock,         available: false, tag: 'Future SaaS' },
+             ] as ReadonlyArray<{
+               key: string;
+               label: string;
+               icon: React.ElementType;
+               available: boolean;
+               tag: string | null;
+             }>
+           ).map((item) => {
+             const isActive = item.available && item.key === 'general';
+             return (
+               <button
+                 key={item.key}
+                 type="button"
+                 onClick={() => {
+                   if (item.available) return;
+                   toast(`${item.label} is coming soon`, {
+                     id: `settings-coming-soon-${item.key}`,
+                     icon: '🛠️',
+                     duration: 2200,
+                   });
+                 }}
+                 aria-disabled={!item.available}
+                 title={item.available ? item.label : `${item.label} — ${item.tag}`}
+                 className={cn(
+                   'w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all border-2 text-left',
+                   isActive
+                     ? 'bg-cyan-200 text-cyan-800 border-cyan-400 font-black'
+                     : item.available
+                       ? 'text-neo-text/70 hover:text-neo-text hover:bg-brand-lime/20 border-transparent hover:border-neo-border'
+                       : 'text-neo-text/40 hover:text-neo-text/70 hover:bg-neo-bg border-transparent hover:border-neo-border cursor-not-allowed'
+                 )}
+                 style={isActive ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
+               >
+                 <item.icon size={18} />
+                 <span className="font-semibold text-sm flex-1 truncate">{item.label}</span>
+                 {!item.available && (
+                   <span
+                     className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-[0.15em] border-2 border-neo-border bg-neo-bg text-neo-text/60 shrink-0"
+                   >
+                     {item.tag}
+                   </span>
+                 )}
+               </button>
+             );
+           })}
         </div>
 
         {/* Settings Form */}
