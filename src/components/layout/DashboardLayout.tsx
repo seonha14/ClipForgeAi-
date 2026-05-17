@@ -6,6 +6,8 @@
 import React from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
+import AppFooter from './AppFooter';
+import ErrorBoundary from '../ui/ErrorBoundary';
 import { motion } from 'motion/react';
 import Dashboard from '../../pages/Dashboard';
 import UploadCenter from '../../pages/UploadCenter';
@@ -118,11 +120,13 @@ export default function DashboardLayout() {
               <Route path="/library" element={<ContentLibrary />} />
               <Route path="/queue" element={<UploadQueue />} />
               <Route path="/settings" element={<Settings />} />
-              <Route path="/health" element={<SystemHealth />} />
+              <Route path="/health" element={<ErrorBoundary><SystemHealth /></ErrorBoundary>} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </motion.div>
         </div>
+
+        <AppFooter />
       </main>
 
       <Toaster 
