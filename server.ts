@@ -45,38 +45,48 @@ try {
  * Storage is misconfigured (missing service-role key, network issue, etc.) -
  * uploads will simply fail later with a clear 500 from the upload handler.
  *
- * If the bucket already exists, we ALSO attempt to bring its constraints
- * (public flag, file size limit, allowed MIME types) into line via
- * updateBucket - constraints set at create-time are not retroactively
- * enforced when the bucket pre-exists, and a private bucket would cause
- * `getPublicUrl()` (used downstream for TikTok PULL_FROM_URL and browser
- * playback) to return a non-working URL. We tolerate "function not
- * available" errors so older Supabase backends keep starting up cleanly.
+ * If the bucket already exists, we ALSO attempt to bring its size /
+ * MIME-type constraints into line via updateBucket. Reconciliation
+ * deliberately PRESERVES the existing `public` flag rather than forcing
+ * `public: true` - a deployer may have intentionally created the bucket as
+ * private (signed-URL access) for security and we must not silently revert
+ * that choice on every server boot. The `public: true` default applies only
+ * at create-time (when we are creating the bucket fresh).
+ *
+ * If the existing bucket is private, the reconciliation log calls that out
+ * loudly so deployers see immediately that getPublicUrl() will not work.
  */
 async function ensureVideoBucket() {
   if (!supabase) return;
-  const desiredOptions = {
-    public: true,
+  const createOptions = {
+    public: true, // default at create-time only; reconciliation preserves existing flag
     fileSizeLimit: '500MB',
     allowedMimeTypes: ['video/*'],
   };
   try {
-    const { error } = await supabase.storage.createBucket(VIDEO_BUCKET, desiredOptions);
+    const { error } = await supabase.storage.createBucket(VIDEO_BUCKET, createOptions);
     if (error) {
       const msg = (error.message || '').toLowerCase();
       if (msg.includes('already exists') || msg.includes('duplicate')) {
-        // Bucket pre-exists: log its current public-flag status (so deployers
-        // notice if it is private) and try to reconcile constraints via
-        // updateBucket. updateBucket may not exist on older storage-js
-        // backends; tolerate that path silently.
+        // Bucket pre-exists: read its current settings and reconcile only
+        // size/MIME constraints. updateBucket may not exist on older
+        // storage-js backends; tolerate that path silently.
+        let existingPublic: boolean | null = null;
         try {
           const { data: existing, error: getErr } = await supabase.storage.getBucket(VIDEO_BUCKET);
           if (!getErr && existing) {
-            const isPublic = existing.public === true;
+            existingPublic = existing.public === true;
             console.log(
-              `[STORAGE] Video bucket '${VIDEO_BUCKET}' already exists (public=${isPublic}). ` +
+              `[STORAGE] Video bucket '${VIDEO_BUCKET}' already exists (public=${existingPublic}). ` +
               `If public=false, getPublicUrl() will return a non-working URL for downstream consumers.`
             );
+            if (existingPublic === false) {
+              console.warn(
+                `[STORAGE] Preserving existing public=false setting on '${VIDEO_BUCKET}' - ` +
+                `getPublicUrl() will not work; deployer must front this bucket with signed URLs ` +
+                `or change the public flag manually.`
+              );
+            }
           } else {
             console.log(`[STORAGE] Video bucket '${VIDEO_BUCKET}' already exists.`);
           }
@@ -86,7 +96,15 @@ async function ensureVideoBucket() {
 
         try {
           if (typeof supabase.storage.updateBucket === 'function') {
-            const { error: updateErr } = await supabase.storage.updateBucket(VIDEO_BUCKET, desiredOptions);
+            // Reconcile size/MIME constraints only. The `public` flag is
+            // pinned to whatever the existing bucket already has so we do
+            // not clobber a deployer's intentional `public: false`.
+            const reconcileOptions = {
+              public: existingPublic === true, // preserve existing setting
+              fileSizeLimit: '500MB',
+              allowedMimeTypes: ['video/*'],
+            };
+            const { error: updateErr } = await supabase.storage.updateBucket(VIDEO_BUCKET, reconcileOptions);
             if (updateErr) {
               const updateMsg = (updateErr.message || '').toLowerCase();
               if (updateMsg.includes('not available') || updateMsg.includes('not implemented') || updateMsg.includes('not found')) {
@@ -95,7 +113,10 @@ async function ensureVideoBucket() {
                 console.warn(`[STORAGE] Could not update bucket '${VIDEO_BUCKET}' constraints:`, updateErr.message || updateErr);
               }
             } else {
-              console.log(`[STORAGE] Reconciled bucket '${VIDEO_BUCKET}' constraints (public, fileSizeLimit, allowedMimeTypes).`);
+              console.log(
+                `[STORAGE] Reconciled bucket '${VIDEO_BUCKET}' constraints ` +
+                `(public=${reconcileOptions.public} preserved, fileSizeLimit, allowedMimeTypes).`
+              );
             }
           }
         } catch (updateThrow: any) {
@@ -217,6 +238,30 @@ async function publishContent(uploadItem: any) {
     return;
   }
 
+  // Instagram is intentionally not implemented yet. Short-circuit BEFORE
+  // the CAS claim so the failure is terminal AND retry_count is not bumped
+  // by the CAS. This is safe even when both the publish-now dispatch and
+  // the scheduler tick fire concurrently:
+  //   (a) the simulated-URL pre-check above is already pre-CAS,
+  //   (b) Instagram is fully terminal regardless of who wins the race,
+  //   (c) two callers writing the same `status='failed'` is idempotent.
+  // We also pin `retry_count: uploadItem.retry_count || 0` explicitly to
+  // make it crystal-clear we are NOT incrementing the retry count (the
+  // value that gets written equals the value already on the row).
+  if (uploadItem.platform === 'instagram') {
+    const instagramMessage = "Instagram publishing is not yet implemented. The video was uploaded but cannot be auto-posted.";
+    await supabase.from("scheduled_uploads").update({
+      status: "failed",
+      last_error: instagramMessage,
+      retry_count: uploadItem.retry_count || 0,
+    }).eq("id", uploadItem.id);
+    if (uploadItem.content_id) {
+      await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
+    }
+    console.warn(`[PUBLISH] Instagram is deferred; marking ${uploadItem.id} failed without retry.`);
+    return;
+  }
+
   try {
     // 1. Update status to uploading. Use a conditional update on
     // status='queued' as a compare-and-set to win the race between the 60s
@@ -235,27 +280,19 @@ async function publishContent(uploadItem: any) {
       .select();
 
     if (claimErr) {
+      // DB transient on the CAS itself: no transition to 'uploading' ever
+      // happened, so we must NOT fall through to the generic retry branch
+      // (which would write status='queued', retry_count++ on a row that
+      // was never claimed and drift retry_count upward on every DB blip,
+      // eventually exhausting the budget without a single publish attempt).
+      // Treat this as a no-op; the next scheduler tick will re-attempt the
+      // CAS naturally - the row is still status='queued' from our point of
+      // view, and processScheduledUploads will pick it up again.
       console.error(`[PUBLISH] Failed to claim row ${uploadItem.id}:`, claimErr.message || claimErr);
-      throw claimErr;
+      return;
     }
     if (!claimed || claimed.length === 0) {
       console.log(`[PUBLISH] skipped: row no longer queued (${uploadItem.id})`);
-      return;
-    }
-
-    // Instagram is intentionally not implemented yet. Short-circuit BEFORE
-    // the dispatch so the failure is terminal (no retry-up-to-3 burn) and
-    // the row reaches status='failed' immediately with a clear message.
-    if (uploadItem.platform === 'instagram') {
-      const instagramMessage = "Instagram publishing is not yet implemented. The video was uploaded but cannot be auto-posted.";
-      await supabase.from("scheduled_uploads").update({
-        status: "failed",
-        last_error: instagramMessage,
-      }).eq("id", uploadItem.id);
-      if (uploadItem.content_id) {
-        await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
-      }
-      console.warn(`[PUBLISH] Instagram is deferred; marking ${uploadItem.id} failed without retry.`);
       return;
     }
 
@@ -265,6 +302,9 @@ async function publishContent(uploadItem: any) {
     } else if (uploadItem.platform === 'tiktok') {
       result = await publishToTikTok(uploadItem);
     } else if (uploadItem.platform === 'instagram') {
+      // Defensive: the pre-CAS short-circuit above already handles this,
+      // but keep this branch so publishContent's dispatch is exhaustive
+      // and publishToInstagram remains safe to call directly.
       result = await publishToInstagram(uploadItem);
     } else {
       throw new Error(`Unsupported platform: ${uploadItem.platform}`);
@@ -305,15 +345,26 @@ async function publishContent(uploadItem: any) {
       return;
     }
 
-    // TikTok poll-budget exhaustion is also terminal: re-initing the inbox
-    // upload on the next scheduler tick would create a duplicate copy in
-    // the user's TikTok creator inbox (we don't persist publish_id, so we
-    // can't resume polling). Mark failed so the user can re-trigger
-    // publish-now manually if they want a fresh attempt.
-    if (err?.code === "TIKTOK_PUBLISH_TIMEOUT") {
+    // TikTok post-init failures are TERMINAL: by the time TikTok issues a
+    // publish_id (i.e. init/ succeeded), the inbox copy is a server-side
+    // fact. Re-running publishToTikTok on the next scheduler tick would
+    // call init/ a second time and post a duplicate copy into the user's
+    // creator inbox. We don't persist publish_id (schema change kept out
+    // of scope), so we cannot resume polling either. Mark the row failed
+    // so the user can re-trigger publish-now manually if they want a fresh
+    // attempt with a fresh init/. Pre-init failures (init's own non-`ok`
+    // envelope and the missing-`publish_id` defensive throw) are deliberately
+    // NOT thrown as TikTokPublishError - those are plain Error and fall
+    // through to the generic retry-up-to-3 branch below, because nothing
+    // was accepted by TikTok server-side and a retry is safe.
+    if (
+      err instanceof TikTokPublishError ||
+      err?.code === "TIKTOK_PUBLISH_TIMEOUT" ||
+      err?.code === "TIKTOK_PUBLISH_FAILED"
+    ) {
       await supabase.from("scheduled_uploads").update({
         status: "failed",
-        last_error: err.message || "TikTok publish timed out",
+        last_error: err.message || "TikTok publish failed",
       }).eq("id", uploadItem.id);
 
       if (uploadItem.content_id) {
@@ -408,17 +459,34 @@ async function publishToYouTube(item: any) {
 // TIKTOK_REDIRECT_URI for the deployment note.
 
 /**
- * Sentinel thrown when the TikTok status-poll loop exhausts its budget
- * without reaching a terminal state. publishContent classifies this as
- * TERMINAL (no retry-counting) to avoid the next scheduler tick re-initing
- * the inbox upload from scratch and creating a duplicate inbox copy in the
- * user's TikTok creator inbox.
+ * Sentinel thrown when ANY post-init TikTok publish step fails. The init/
+ * call has already been accepted server-side by TikTok (a publish_id was
+ * issued), so the user's creator inbox already has - or is about to have -
+ * a copy of this video. publishContent classifies any throw of this type as
+ * TERMINAL (no retry-counting) to avoid the next scheduler tick re-running
+ * `publishToTikTok` from scratch, which would call `inbox/video/init/`
+ * again and create a duplicate inbox copy.
+ *
+ * The `code` is parameterised to distinguish the two terminal exits we care
+ * about for telemetry / last_error inspection:
+ *   - `TIKTOK_PUBLISH_TIMEOUT` : the poll loop exhausted its budget.
+ *   - `TIKTOK_PUBLISH_FAILED`  : a post-init status fetch returned a
+ *     non-`ok` envelope, or `data.status === 'FAILED'`.
+ *
+ * IMPORTANT distinction: pre-init failures (the init/ call's own non-`ok`
+ * envelope and the missing-`publish_id` defensive throw) are NOT thrown as
+ * TikTokPublishError - they are plain `Error`. At that point TikTok has not
+ * accepted anything, so retrying is safe and does not create a duplicate
+ * inbox copy. See the throw sites below for the explicit comments.
  */
-class TikTokTimeoutError extends Error {
-  public readonly code: string = "TIKTOK_PUBLISH_TIMEOUT";
-  constructor(message: string) {
+type TikTokPublishErrorCode = "TIKTOK_PUBLISH_FAILED" | "TIKTOK_PUBLISH_TIMEOUT";
+
+class TikTokPublishError extends Error {
+  public readonly code: TikTokPublishErrorCode;
+  constructor(message: string, code: TikTokPublishErrorCode) {
     super(message);
-    this.name = "TikTokTimeoutError";
+    this.name = "TikTokPublishError";
+    this.code = code;
   }
 }
 
@@ -495,23 +563,34 @@ async function publishToTikTok(item: any) {
 
   const initErrorCode = initJson?.error?.code;
   if (initErrorCode && initErrorCode !== "ok") {
+    // PRE-INIT failure: TikTok rejected the init/ call before issuing a
+    // publish_id. No inbox copy was accepted server-side, so this is safe
+    // to retry on the next scheduler tick. Throw a plain Error so the
+    // generic retry-up-to-3 branch in publishContent picks it up.
     const message = initJson?.error?.message || "unknown";
     throw new Error(`TikTok inbox init failed: ${initErrorCode} ${message}`);
   }
   const publishId: string | undefined = initJson?.data?.publish_id;
   if (!publishId) {
+    // PRE-INIT defensive throw: envelope reports `code: 'ok'` but no
+    // publish_id was returned. We have not been issued a publish_id, so
+    // TikTok has not committed to the upload - safe to retry as plain
+    // Error (no duplicate inbox copy possible because nothing was accepted).
     throw new Error(`TikTok inbox init failed: missing publish_id in response`);
   }
 
   // Step 2: poll status every 3s up to 60 attempts (~3 min).
   //
-  // Note on the retry semantics: if this polling loop exhausts without a
-  // terminal state, we throw `TikTokTimeoutError` instead of a plain Error.
-  // publishContent catches that as TERMINAL (no retry-counting) so the
-  // scheduler does NOT re-init the inbox upload from scratch on the next
-  // tick - which would otherwise create a duplicate copy in the user's
-  // TikTok creator inbox (we cannot resume polling without persisting
-  // publish_id, which is a schema change kept out of scope here).
+  // Note on the retry semantics: ANY post-init failure throws a
+  // `TikTokPublishError` (poll-budget exhaustion -> code
+  // TIKTOK_PUBLISH_TIMEOUT, mid-poll non-`ok` envelope or
+  // `data.status === 'FAILED'` -> code TIKTOK_PUBLISH_FAILED).
+  // publishContent catches all of those as TERMINAL (no retry-counting) so
+  // the scheduler does NOT re-init the inbox upload from scratch on the
+  // next tick - which would otherwise create a duplicate copy in the
+  // user's TikTok creator inbox (we cannot resume polling without
+  // persisting publish_id, which is a schema change kept out of scope
+  // here).
   //
   // TODO: For very large videos a 3-minute budget is still tight; a future
   // event-driven architecture (TikTok webhook, or persisting publish_id and
@@ -536,8 +615,17 @@ async function publishToTikTok(item: any) {
 
     const statusErrorCode = statusJson?.error?.code;
     if (statusErrorCode && statusErrorCode !== "ok") {
+      // POST-INIT failure: TikTok already accepted the init/ call (a
+      // publish_id is live and the inbox copy has been - or is about to be -
+      // created server-side). Throw TikTokPublishError so publishContent
+      // marks the row terminal-failed without retry-counting; otherwise the
+      // next scheduler tick would call init/ again and post a second copy
+      // into the user's creator inbox.
       const message = statusJson?.error?.message || "unknown";
-      throw new Error(`TikTok status fetch failed: ${statusErrorCode} ${message}`);
+      throw new TikTokPublishError(
+        `TikTok status fetch failed: ${statusErrorCode} ${message}`,
+        "TIKTOK_PUBLISH_FAILED",
+      );
     }
 
     const data = statusJson?.data || {};
@@ -551,11 +639,19 @@ async function publishToTikTok(item: any) {
       };
     }
     if (lastStatus === "FAILED") {
-      throw new Error(`TikTok publish failed: ${data.fail_reason || "unknown"}`);
+      // POST-INIT terminal failure reported by TikTok. The inbox copy is
+      // already a server-side fact; retrying init/ would duplicate it.
+      throw new TikTokPublishError(
+        `TikTok publish failed: ${data.fail_reason || "unknown"}`,
+        "TIKTOK_PUBLISH_FAILED",
+      );
     }
   }
 
-  throw new TikTokTimeoutError(`TikTok publish timed out after 180s in state ${lastStatus}`);
+  throw new TikTokPublishError(
+    `TikTok publish timed out after 180s in state ${lastStatus}`,
+    "TIKTOK_PUBLISH_TIMEOUT",
+  );
 }
 
 // Instagram publishing is intentionally deferred. The Graph API publish flow
