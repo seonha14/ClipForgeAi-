@@ -700,10 +700,12 @@ app.post("/api/scheduled-uploads/:id/publish-now", async (req, res) => {
 app.delete("/api/scheduled-uploads/:id", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    // Only allow deleting if not already publishing/published
+    // Block deletion only while actively uploading to avoid orphaned state.
+    // Published/failed/queued rows can be safely removed from the web app
+    // queue — this does NOT unpublish anything from YouTube/TikTok/IG.
     const { data: current } = await supabase.from("scheduled_uploads").select("status").eq("id", req.params.id).single();
-    if (current?.status === 'uploading' || current?.status === 'published') {
-      return res.status(400).json({ error: "Cannot delete content that is currently uploading or already published." });
+    if (current?.status === 'uploading') {
+      return res.status(400).json({ error: "Cannot remove while upload is in progress. Please wait until it completes or fails." });
     }
 
     const { error } = await supabase.from("scheduled_uploads").delete().eq("id", req.params.id);
