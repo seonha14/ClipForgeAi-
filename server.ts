@@ -518,24 +518,37 @@ async function publishToYouTube(item: any) {
 // detect that and surface a clear "please reconnect" message instead of
 // silently falling back to inbox-style behavior.
 //
-// Flow:
-//   1. creator_info/query  -> validates the scope and returns the
-//                             creator's allowed privacy_level_options +
-//                             posting limits.
-//   2. video/init          -> Direct Post init (NOT inbox/video/init).
-//                             We pass PULL_FROM_URL so TikTok pulls bytes
-//                             directly from our Supabase Storage URL.
-//   3. status/fetch (poll) -> we only return success when TikTok reports
-//                             the terminal PUBLISH_COMPLETE state. FAILED
-//                             throws. A timeout while still processing
-//                             also throws so publishContent() does NOT
-//                             flip status='published' prematurely; the
-//                             operator can re-run Publish Now to recheck
-//                             using the persisted publish_id.
+// Media transfer: FILE_UPLOAD (server-side binary push) — NOT PULL_FROM_URL.
+// PULL_FROM_URL requires the source domain to host a TikTok verification
+// signature file at its root. Our videos live on a SHARED Supabase Storage
+// domain (https://<project>.supabase.co/...), where we can't drop arbitrary
+// files at the apex, so url_ownership_unverified was unfixable in this
+// architecture. The server now downloads the bytes from Supabase Storage
+// and PUTs them directly to TikTok's signed upload URL, so no domain
+// verification is involved at all.
 //
-// The Supabase Storage hostname must be added as a Verified URL Prefix in
-// the TikTok dev console; if it isn't, TikTok returns
-// url_ownership_unverified, which we surface verbatim.
+// Flow:
+//   1. creator_info/query   -> validates scope, returns allowed
+//                              privacy_level_options + posting limits.
+//   2. fetch bytes          -> internal HTTPS GET from Supabase Storage
+//                              into a Buffer. The bucket is public per
+//                              PR #12, but this is a server-to-server
+//                              fetch; no end-user network or Storage RLS
+//                              is involved.
+//   3. video/init           -> Direct Post init with
+//                              source_info={source:'FILE_UPLOAD',
+//                              video_size, chunk_size, total_chunk_count}.
+//                              Response carries publish_id + upload_url.
+//   4. PUT upload_url       -> single PUT for files <= 64MB, chunked PUTs
+//                              with Content-Range: bytes start-end/total
+//                              for larger files. TikTok's documented
+//                              chunk_size bounds are 5MB..64MB.
+//   5. status/fetch (poll)  -> success only on PUBLISH_COMPLETE. FAILED
+//                              throws. Timeout while still processing
+//                              also throws, so publishContent() does NOT
+//                              mark the row 'published' prematurely; the
+//                              operator can re-run Publish Now to
+//                              reconcile against the persisted publish_id.
 
 interface TikTokAccountRow {
   id: string;
@@ -622,6 +635,162 @@ function buildTikTokCaption(item: any): string {
   return caption.length > 2150 ? caption.slice(0, 2150) : caption;
 }
 
+// TikTok's documented FILE_UPLOAD chunk_size bounds for the Content Posting
+// API. The minimum is 5MB and the maximum is 64MB; a single-chunk upload
+// (total_chunk_count = 1) requires chunk_size === video_size and is itself
+// capped at 64MB. The final chunk in a multi-chunk upload may be larger than
+// chunk_size (it absorbs the remainder), but is capped at 2 * chunk_size - 1.
+const TIKTOK_MIN_CHUNK_SIZE = 5 * 1024 * 1024;       // 5,242,880
+const TIKTOK_MAX_CHUNK_SIZE = 64 * 1024 * 1024;      // 67,108,864
+// Hard ceiling we enforce client-side. The UploadCenter UI already caps
+// uploads at 500MB, but we re-check here so a misbehaving client can't make
+// the server buffer something obscene.
+const TIKTOK_MAX_VIDEO_SIZE = 500 * 1024 * 1024;
+
+interface TikTokChunkPlan {
+  videoSize: number;
+  chunkSize: number;
+  totalChunkCount: number;
+}
+
+/**
+ * Pick chunk_size and total_chunk_count for FILE_UPLOAD. Mirrors TikTok's
+ * documented contract:
+ *   - videoSize <= 64MB        -> single chunk (chunk_size = video_size,
+ *                                 total_chunk_count = 1)
+ *   - videoSize  > 64MB        -> chunk_size = 64MB, total_chunk_count =
+ *                                 floor(video_size / chunk_size). The last
+ *                                 chunk we PUT will then be (chunk_size +
+ *                                 remainder), which is <= 2 * chunk_size - 1
+ *                                 as required.
+ */
+function planTikTokChunks(videoSize: number): TikTokChunkPlan {
+  if (videoSize <= TIKTOK_MAX_CHUNK_SIZE) {
+    return { videoSize, chunkSize: videoSize, totalChunkCount: 1 };
+  }
+  const chunkSize = TIKTOK_MAX_CHUNK_SIZE;
+  // floor() so the final chunk absorbs the remainder; never 0.
+  const totalChunkCount = Math.max(1, Math.floor(videoSize / chunkSize));
+  return { videoSize, chunkSize, totalChunkCount };
+}
+
+/**
+ * Download a video from Supabase Storage (or any HTTPS URL) into memory.
+ * Returns the full bytes plus the resolved Content-Type. We use this for
+ * the FILE_UPLOAD push to TikTok — the server is the only party that ever
+ * touches the bytes, so TikTok never resolves the source URL and no domain
+ * ownership is ever checked. Fails fast if the response isn't 2xx, isn't
+ * a video MIME, exceeds the configured ceiling, or the body is missing.
+ */
+async function downloadVideoBytes(
+  url: string,
+  itemId: string
+): Promise<{ bytes: Buffer; contentType: string }> {
+  console.log(`[PUBLISH] [TikTok] ${itemId} downloading source bytes from ${url}`);
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(
+      `Failed to fetch video bytes from storage: HTTP ${res.status} ${res.statusText || ''}`.trim()
+    );
+  }
+  const declaredLen = Number(res.headers.get('content-length') || '0');
+  if (declaredLen && declaredLen > TIKTOK_MAX_VIDEO_SIZE) {
+    throw new Error(
+      `Video too large for TikTok upload: ${declaredLen} bytes (limit ${TIKTOK_MAX_VIDEO_SIZE}).`
+    );
+  }
+  const arrayBuf = await res.arrayBuffer();
+  const bytes = Buffer.from(arrayBuf);
+  if (bytes.length === 0) {
+    throw new Error('Fetched video from storage but body was empty');
+  }
+  if (bytes.length > TIKTOK_MAX_VIDEO_SIZE) {
+    throw new Error(
+      `Video too large for TikTok upload: ${bytes.length} bytes (limit ${TIKTOK_MAX_VIDEO_SIZE}).`
+    );
+  }
+  // TikTok's FILE_UPLOAD requires Content-Type: video/mp4 on each PUT.
+  // Supabase Storage typically returns video/mp4 for our pipeline (PR #12),
+  // but if it doesn't we override since the queue only ever stores .mp4 from
+  // the upload route.
+  const declared = (res.headers.get('content-type') || '').toLowerCase();
+  const contentType = declared.startsWith('video/') ? declared : 'video/mp4';
+  console.log(
+    `[PUBLISH] [TikTok] ${itemId} fetched ${bytes.length} bytes (Content-Type: ${contentType})`
+  );
+  return { bytes, contentType };
+}
+
+/**
+ * PUT all chunks of the video buffer to TikTok's signed upload_url. Performs
+ * a single PUT for total_chunk_count === 1, otherwise iterates per-chunk
+ * with the required Content-Range header. Throws on any non-2xx response so
+ * the caller surfaces the failure into last_error rather than silently
+ * marking the queue row published.
+ */
+async function uploadBytesToTikTok(
+  uploadUrl: string,
+  bytes: Buffer,
+  contentType: string,
+  plan: TikTokChunkPlan,
+  itemId: string
+): Promise<void> {
+  const { videoSize, chunkSize, totalChunkCount } = plan;
+
+  // Single-chunk fast path: one PUT, no Content-Range bookkeeping needed.
+  if (totalChunkCount === 1) {
+    console.log(
+      `[PUBLISH] [TikTok] ${itemId} PUT 1/1 -> ${videoSize} bytes (single chunk)`
+    );
+    const putRes = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': contentType,
+        'Content-Length': String(videoSize),
+        'Content-Range': `bytes 0-${videoSize - 1}/${videoSize}`,
+      },
+      body: bytes,
+    });
+    if (!putRes.ok) {
+      const text = await putRes.text().catch(() => '');
+      throw new Error(
+        `TikTok chunk upload failed: HTTP ${putRes.status} ${putRes.statusText || ''} ${text}`.trim()
+      );
+    }
+    return;
+  }
+
+  // Multi-chunk path. Each chunk except the last is exactly chunkSize bytes;
+  // the final chunk absorbs the remainder so it can be larger than chunkSize
+  // (TikTok allows up to 2*chunkSize - 1 on the final chunk).
+  for (let i = 0; i < totalChunkCount; i++) {
+    const isLast = i === totalChunkCount - 1;
+    const start = i * chunkSize;
+    const end = isLast ? videoSize - 1 : start + chunkSize - 1;
+    const slice = bytes.subarray(start, end + 1);
+    console.log(
+      `[PUBLISH] [TikTok] ${itemId} PUT ${i + 1}/${totalChunkCount} -> ` +
+        `bytes ${start}-${end}/${videoSize} (${slice.length} bytes)`
+    );
+    const putRes = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': contentType,
+        'Content-Length': String(slice.length),
+        'Content-Range': `bytes ${start}-${end}/${videoSize}`,
+      },
+      body: slice,
+    });
+    if (!putRes.ok) {
+      const text = await putRes.text().catch(() => '');
+      throw new Error(
+        `TikTok chunk upload failed at chunk ${i + 1}/${totalChunkCount}: ` +
+          `HTTP ${putRes.status} ${putRes.statusText || ''} ${text}`.trim()
+      );
+    }
+  }
+}
+
 async function publishToTikTok(item: any) {
   if (!supabase) throw new Error('Supabase is not initialized');
   if (!item.account_id) throw new Error('No TikTok account_id on scheduled upload');
@@ -689,7 +858,27 @@ async function publishToTikTok(item: any) {
   console.log(`[PUBLISH] [TikTok] ${item.id} privacy_level=${privacyLevel}, allowed=${JSON.stringify(allowed)}`);
 
   // 4. video/init  -- this is the DIRECT POST endpoint. NOT /inbox/video/init.
+  //    Source mode is FILE_UPLOAD: we tell TikTok how many bytes/chunks we
+  //    will push, they hand us back an upload_url, and we PUT the binary
+  //    directly. No PULL_FROM_URL, so no source-domain ownership check is
+  //    triggered (the previous PULL_FROM_URL path failed at runtime with
+  //    url_ownership_unverified because Supabase Storage's shared apex
+  //    cannot host the TikTok verification signature file).
   const caption = buildTikTokCaption(item);
+
+  // 4a. Pull the bytes from Supabase Storage into memory before we init,
+  //     so we know the exact video_size to declare. Supabase Storage URLs
+  //     are public per PR #12; this is a server-to-server fetch.
+  const { bytes: videoBytes, contentType: videoContentType } = await downloadVideoBytes(
+    videoUrl,
+    item.id
+  );
+  const plan = planTikTokChunks(videoBytes.length);
+  console.log(
+    `[PUBLISH] [TikTok] ${item.id} chunk plan -> video_size=${plan.videoSize}, ` +
+      `chunk_size=${plan.chunkSize}, total_chunk_count=${plan.totalChunkCount}`
+  );
+
   const initBody = {
     post_info: {
       title: caption,
@@ -700,8 +889,10 @@ async function publishToTikTok(item: any) {
       video_cover_timestamp_ms: 1000,
     },
     source_info: {
-      source: 'PULL_FROM_URL',
-      video_url: videoUrl,
+      source: 'FILE_UPLOAD',
+      video_size: plan.videoSize,
+      chunk_size: plan.chunkSize,
+      total_chunk_count: plan.totalChunkCount,
     },
   };
   const initRes = await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/', {
@@ -721,18 +912,40 @@ async function publishToTikTok(item: any) {
       throw new Error(RECONNECT_MESSAGE);
     }
     // Common error codes operators will see and what they mean:
-    //   - url_ownership_unverified: source domain not added to TikTok dev console
     //   - spam_risk_*               : TikTok rate-limited this account
     //   - invalid_param / video_*   : video format or duration not accepted
+    //   - file_format_check_failed  : bytes weren't a TikTok-acceptable mp4
+    // Note: url_ownership_unverified is no longer reachable here — that
+    // error code only fires for source=PULL_FROM_URL, which we no longer use.
     const code = initErr?.code || `http_${initRes.status}`;
     const message = initErr?.message || 'Unknown TikTok init error';
     throw new Error(`TikTok publish failed: ${code} - ${message}`);
   }
 
   const publishId: string | undefined = initData?.data?.publish_id;
+  const uploadUrl: string | undefined = initData?.data?.upload_url;
   if (!publishId) {
     throw new Error('TikTok publish failed: no publish_id returned');
   }
+  if (!uploadUrl) {
+    throw new Error('TikTok publish failed: no upload_url returned for FILE_UPLOAD');
+  }
+
+  // 4b. PUT the bytes directly to TikTok. On any non-2xx, throw — we never
+  //     mark the row published if the bytes didn't reach TikTok.
+  try {
+    await uploadBytesToTikTok(uploadUrl, videoBytes, videoContentType, plan, item.id);
+  } catch (uploadErr: any) {
+    console.error(
+      `[PUBLISH] [TikTok] ${item.id} FILE_UPLOAD PUT failed (publish_id=${publishId}):`,
+      uploadErr?.message || uploadErr
+    );
+    throw uploadErr;
+  }
+  console.log(
+    `[PUBLISH] [TikTok] ${item.id} FILE_UPLOAD complete -> publish_id=${publishId}, ` +
+      `chunks=${plan.totalChunkCount}`
+  );
 
   // 5. Poll status. Only PUBLISH_COMPLETE counts as success — we do NOT
   //    treat SEND_TO_USER_INBOX as published (that's the legacy inbox
@@ -785,7 +998,7 @@ async function publishToTikTok(item: any) {
   return {
     publishId,
     status: 'PUBLISH_COMPLETE',
-    note: 'Published directly to TikTok',
+    note: 'Published directly to TikTok via FILE_UPLOAD',
     raw: lastStatusPayload?.data ?? null,
   };
 }
