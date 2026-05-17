@@ -839,23 +839,23 @@ async function publishToTikTok(item: any) {
     throw new Error(`TikTok publish failed: ${code} - ${message}`);
   }
 
-  // Pick the strongest public privacy level the creator is allowed to post.
-  // For unaudited / sandbox apps TikTok may only return SELF_ONLY — that's
-  // still a real Direct Post (visible to the creator on their profile),
-  // never an inbox draft.
+  // TikTok's Content Posting API rule for unaudited apps:
+  // `unaudited_client_can_only_post_to_private_accounts` is returned unless
+  // privacy_level === 'SELF_ONLY' (regardless of which options
+  // creator_info/query reports as available). We're still pre-audit, so we
+  // hardcode SELF_ONLY here — the post is a real Direct Post visible to the
+  // creator on their own profile, just not to the public.
+  // We still log creator_info's privacy_level_options for diagnostics, but
+  // we deliberately do NOT use them to pick the level. Once the app passes
+  // TikTok review, this can be relaxed back to negotiating against `allowed`.
   const allowed: string[] = Array.isArray(creatorData?.data?.privacy_level_options)
     ? creatorData.data.privacy_level_options
     : [];
-  const privacyLevel =
-    allowed.find((p) => p === 'PUBLIC_TO_EVERYONE') ||
-    allowed.find((p) => p === 'MUTUAL_FOLLOW_FRIENDS') ||
-    allowed.find((p) => p === 'FOLLOWER_OF_CREATOR') ||
-    allowed[0] ||
-    'SELF_ONLY';
-  if (!allowed.length) {
-    console.warn(`[PUBLISH] [TikTok] ${item.id} creator_info returned no privacy_level_options; defaulting to SELF_ONLY`);
-  }
-  console.log(`[PUBLISH] [TikTok] ${item.id} privacy_level=${privacyLevel}, allowed=${JSON.stringify(allowed)}`);
+  const privacyLevel = 'SELF_ONLY';
+  console.log(
+    `[PUBLISH] [TikTok] ${item.id} privacy_level=${privacyLevel} ` +
+      `(forced for unaudited app; creator_info reported allowed=${JSON.stringify(allowed)})`
+  );
 
   // 4. video/init  -- this is the DIRECT POST endpoint. NOT /inbox/video/init.
   //    Source mode is FILE_UPLOAD: we tell TikTok how many bytes/chunks we
@@ -883,9 +883,13 @@ async function publishToTikTok(item: any) {
     post_info: {
       title: caption,
       privacy_level: privacyLevel,
-      disable_duet: false,
+      // disable_duet / disable_stitch are forced true to satisfy TikTok's
+      // unaudited-client posting rules (these features aren't relevant for
+      // SELF_ONLY posts anyway). disable_comment is left false so the
+      // creator can still see comments on their own private post.
+      disable_duet: true,
       disable_comment: false,
-      disable_stitch: false,
+      disable_stitch: true,
       video_cover_timestamp_ms: 1000,
     },
     source_info: {
