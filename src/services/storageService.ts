@@ -4,9 +4,17 @@
  */
 
 /**
- * Storage Service Abstraction
- * Currently simulates a Cloudflare R2 (S3-compatible) upload flow.
- * In production, this would use S3 Presigned URLs or the AWS SDK.
+ * Storage Service
+ *
+ * Uploads the user-selected video file to the backend's
+ * /api/storage/upload route, which persists it in Supabase Storage and
+ * returns a real public URL. This URL is what flows into
+ * contents.video_url and scheduled_uploads.video_url, and is the URL the
+ * scheduled worker / Publish Now path hand to the platform APIs.
+ *
+ * Replaces the previous in-memory simulated bucket
+ * (https://assets.clipforge.ai/v/<id>.<ext>), which the PR #11 guard
+ * still rejects post-upload to keep mock URLs out of the publish path.
  */
 
 export interface UploadProgress {
@@ -18,64 +26,125 @@ export interface UploadProgress {
 export type ProgressCallback = (progress: UploadProgress) => void;
 
 class StorageService {
-  private bucketUrl = 'https://assets.clipforge.ai';
-
   /**
-   * Simulates uploading a file to an object storage bucket (e.g., Cloudflare R2)
-   * 
-   * @param file The file to upload
-   * @param onProgress Callback for upload progress updates
-   * @returns The public URL of the uploaded file
+   * Upload a real video file to Supabase Storage via the backend.
+   * Returns the public URL persisted in the storage bucket.
    */
   async uploadVideo(file: File, onProgress?: ProgressCallback): Promise<string> {
-    const totalSize = file.size;
-    let loaded = 0;
+    // We use XMLHttpRequest rather than fetch() because fetch() does not
+    // expose upload progress in browsers — and we still want the existing
+    // upload progress UI in UploadCenter to reflect real bytes shipped.
+    return new Promise<string>((resolve, reject) => {
+      const form = new FormData();
+      form.append('video', file);
 
-    // Simulate pre-signed URL generation delay
-    await new Promise(resolve => setTimeout(resolve, 500));
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/storage/upload');
 
-    return new Promise((resolve, reject) => {
-      const interval = setInterval(() => {
-        // Increase progress by 5-15% each step
-        const step = Math.floor(Math.random() * (totalSize * 0.15)) + (totalSize * 0.05);
-        loaded = Math.min(loaded + step, totalSize);
-        
-        if (onProgress) {
+      if (onProgress) {
+        xhr.upload.onprogress = (event) => {
+          if (!event.lengthComputable) return;
           onProgress({
-            loaded,
-            total: totalSize,
-            percentage: Math.round((loaded / totalSize) * 100)
+            loaded: event.loaded,
+            total: event.total,
+            percentage: Math.round((event.loaded / event.total) * 100),
           });
-        }
-
-        if (loaded >= totalSize) {
-          clearInterval(interval);
-          
-          // Generate a unique path for the video
-          const fileExtension = file.name.split('.').pop() || 'mp4';
-          const uniqueId = Math.random().toString(36).substring(2, 11);
-          const videoUrl = `${this.bucketUrl}/v/${uniqueId}.${fileExtension}`;
-          
-          resolve(videoUrl);
-        }
-      }, 300);
-
-      // Simulate a random failure (1% chance)
-      if (Math.random() < 0.01) {
-        clearInterval(interval);
-        reject(new Error('Storage connection lost during upload.'));
+        };
       }
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            const body = JSON.parse(xhr.responseText || '{}');
+            if (!body?.url || typeof body.url !== 'string') {
+              reject(new Error('Upload completed but server returned no URL'));
+              return;
+            }
+            resolve(body.url);
+          } catch {
+            reject(new Error('Upload completed but server response was not JSON'));
+          }
+        } else {
+          let msg = `Upload failed with status ${xhr.status}`;
+          try {
+            const body = JSON.parse(xhr.responseText || '{}');
+            if (body?.error) msg = body.error;
+          } catch { /* ignore */ }
+          reject(new Error(msg));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.onabort = () => reject(new Error('Upload aborted'));
+
+      xhr.send(form);
     });
   }
 
   /**
-   * Simulated thumbnail generation from a video file
+   * Generate a thumbnail by capturing the first frame of the selected
+   * video on the client. Returns a data: URL on success, or a stable
+   * placeholder if frame capture fails (e.g. unsupported codec).
+   *
+   * No new dependencies — uses the platform <video> + <canvas> APIs.
    */
   async generateThumbnail(videoFile: File): Promise<string> {
-    // In a real app, you might use a canvas to capture a frame or a server-side worker
-    // For now, we return a nice placeholder that looks related
-    await new Promise(resolve => setTimeout(resolve, 800));
-    return `https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=800&q=80`;
+    const fallback =
+      'https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=800&q=80';
+
+    if (typeof document === 'undefined') return fallback;
+
+    const objectUrl = URL.createObjectURL(videoFile);
+    try {
+      return await new Promise<string>((resolve) => {
+        const video = document.createElement('video');
+        video.preload = 'metadata';
+        video.muted = true;
+        video.playsInline = true;
+        video.src = objectUrl;
+
+        const cleanup = () => {
+          video.removeAttribute('src');
+          video.load();
+        };
+
+        video.onloadeddata = () => {
+          // Seek slightly past 0 to avoid all-black opening frames.
+          try {
+            video.currentTime = Math.min(0.5, (video.duration || 1) / 4);
+          } catch {
+            // Some browsers fire seeked synchronously off currentTime=0.
+          }
+        };
+
+        video.onseeked = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 360;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              cleanup();
+              resolve(fallback);
+              return;
+            }
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+            cleanup();
+            resolve(dataUrl || fallback);
+          } catch {
+            cleanup();
+            resolve(fallback);
+          }
+        };
+
+        video.onerror = () => {
+          cleanup();
+          resolve(fallback);
+        };
+      });
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
   }
 }
 

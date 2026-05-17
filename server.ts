@@ -585,6 +585,85 @@ app.post("/api/scheduled-uploads", async (req, res) => {
   }
 });
 
+// --- Real Video Upload to Supabase Storage ---
+//
+// Replaces the previous client-only simulated upload. The frontend posts the
+// raw video file here; we stream it into the Supabase Storage 'videos'
+// bucket using the service-role admin client (bypasses RLS), then return the
+// resulting public URL. UploadCenter -> store -> scheduled_uploads.video_url
+// then carries that real URL through the existing publish pipeline, and the
+// PR #11 simulated-URL guard correctly lets it through because it no longer
+// matches assets.clipforge.ai/v/*.
+const VIDEO_BUCKET = "videos";
+let videoBucketReady = false;
+
+async function ensureVideoBucket() {
+  if (videoBucketReady || !supabase) return;
+  try {
+    const { data: existing } = await supabase.storage.getBucket(VIDEO_BUCKET);
+    if (existing) {
+      videoBucketReady = true;
+      return;
+    }
+    const { error } = await supabase.storage.createBucket(VIDEO_BUCKET, {
+      public: true,
+      fileSizeLimit: 524288000, // 500MB, matches client cap
+    });
+    // 'already exists' is fine here — happens when two requests race.
+    if (error && !/already exists|duplicate/i.test(error.message || "")) {
+      throw error;
+    }
+    videoBucketReady = true;
+  } catch (e: any) {
+    console.error("[STORAGE] Failed to ensure video bucket:", e?.message || e);
+    throw e;
+  }
+}
+
+const videoUpload = multer({
+  dest: "uploads/",
+  limits: { fileSize: 500 * 1024 * 1024 },
+});
+
+app.post("/api/storage/upload", videoUpload.single("video"), async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  const file = req.file;
+  if (!file) return res.status(400).json({ error: "No video file provided" });
+
+  const cleanup = () => {
+    try { fs.unlinkSync(file.path); } catch { /* best effort */ }
+  };
+
+  try {
+    await ensureVideoBucket();
+
+    const ext = (file.originalname.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
+    const uniqueId = `${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
+    const objectPath = `v/${uniqueId}.${ext}`;
+
+    const buffer = fs.readFileSync(file.path);
+    const { error: uploadError } = await supabase.storage
+      .from(VIDEO_BUCKET)
+      .upload(objectPath, buffer, {
+        contentType: file.mimetype || "video/mp4",
+        upsert: false,
+      });
+    if (uploadError) throw uploadError;
+
+    const { data: pub } = supabase.storage.from(VIDEO_BUCKET).getPublicUrl(objectPath);
+    cleanup();
+
+    if (!pub?.publicUrl) {
+      return res.status(500).json({ error: "Upload succeeded but public URL was not returned" });
+    }
+    res.json({ url: pub.publicUrl, path: objectPath });
+  } catch (e: any) {
+    cleanup();
+    console.error("[STORAGE] Upload error:", e?.message || e);
+    res.status(500).json({ error: e?.message || "Upload failed" });
+  }
+});
+
 app.patch("/api/scheduled-uploads/:id", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   if (
