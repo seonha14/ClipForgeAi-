@@ -123,6 +123,9 @@ export default function UploadCenter() {
       // public Storage URL, refuse to schedule anything if a simulated/placeholder
       // URL slipped through. This keeps downstream publishers (YouTube/TikTok)
       // from receiving an unusable video_url.
+      // NOTE: SIMULATED_VIDEO_ERROR is the canonical error string shared with the
+      // server (server.ts uses the same constant from src/lib/uploadValidation),
+      // so client and server publish-rejection messages stay byte-for-byte identical.
       if (videoFile && isSimulatedVideoUrl(finalVideoUrl)) {
         toast.error(SIMULATED_VIDEO_ERROR, { id: 'storage-upload' });
         setIsUploading(false);

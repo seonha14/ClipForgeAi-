@@ -379,7 +379,32 @@ export const useStore = create<AppState>((set, get) => ({
         throw new Error(`Fetch failed: ${res.status} ${res.statusText}`);
       }
       const data = await res.json();
-      set({ scheduledQueue: data });
+      // Normalize Supabase snake_case rows into the camelCase ScheduledUpload
+      // shape that UploadQueue.tsx (and the rest of the UI) reads. Each field
+      // falls back to any pre-existing camelCase value so a future server
+      // change that already returns camelCase will not break this mapping.
+      const mapScheduledUpload = (row: any) => ({
+        ...row,
+        id: row.id,
+        userId: row.user_id ?? row.userId,
+        platform: row.platform,
+        accountId: row.account_id ?? row.accountId,
+        contentId: row.content_id ?? row.contentId,
+        title: row.title,
+        description: row.description,
+        hashtags: row.hashtags,
+        videoUrl: row.video_url ?? row.videoUrl,
+        thumbnailUrl: row.thumbnail_url ?? row.thumbnailUrl,
+        scheduledAt: row.scheduled_at ?? row.scheduledAt,
+        timezone: row.timezone,
+        status: row.status,
+        publishResult: row.publish_result ?? row.publishResult,
+        retryCount: row.retry_count ?? row.retryCount,
+        lastError: row.last_error ?? row.lastError,
+        createdAt: row.created_at ?? row.createdAt,
+      });
+      const mapped: ScheduledUpload[] = Array.isArray(data) ? data.map(mapScheduledUpload) : [];
+      set({ scheduledQueue: mapped });
     } catch (e) {
       console.error("Queue fetch error:", e);
     }
@@ -435,10 +460,14 @@ export const useStore = create<AppState>((set, get) => ({
 
     try {
       const res = await fetch(`/api/scheduled-uploads/${id}/publish-now`, { method: 'POST' });
-      if (!res.ok) throw new Error("Manual publish failed");
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error((body && body.error) || 'Manual publish failed');
+      }
       toast.success("Publishing triggered manually");
-      get().fetchQueue();
+      await get().fetchQueue();
     } catch (e: any) {
+      await get().fetchQueue();
       toast.error(e.message);
     }
   },
