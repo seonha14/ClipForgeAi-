@@ -83,6 +83,27 @@ interface AppState {
   setLoading: (isLoading: boolean) => void;
 }
 
+// Map a raw scheduled_uploads row from the backend (snake_case Supabase
+// columns) onto the camelCase ScheduledUpload shape the UI consumes. Without
+// this mapping, fields like last_error, scheduled_at, retry_count and
+// thumbnail_url silently disappear after a queue refresh, so the failed
+// state's error message would not render in the Queue UI.
+const mapScheduledUploadRow = (row: any): ScheduledUpload => {
+  if (!row) return row;
+  return {
+    ...row,
+    userId: row.userId ?? row.user_id,
+    accountId: row.accountId ?? row.account_id,
+    videoUrl: row.videoUrl ?? row.video_url,
+    thumbnailUrl: row.thumbnailUrl ?? row.thumbnail_url,
+    scheduledAt: row.scheduledAt ?? row.scheduled_at,
+    publishResult: row.publishResult ?? row.publish_result,
+    retryCount: row.retryCount ?? row.retry_count,
+    lastError: row.lastError ?? row.last_error,
+    createdAt: row.createdAt ?? row.created_at,
+  } as ScheduledUpload;
+};
+
 const calculateStats = (contents: Content[], analytics: ContentAnalytics[], trends: TrendIdea[], overrides?: Partial<DashboardStats>): DashboardStats => {
   const totalViews = analytics.reduce((acc, curr) => acc + curr.views, 0);
   const totalLikes = analytics.reduce((acc, curr) => acc + curr.likes, 0);
@@ -379,7 +400,7 @@ export const useStore = create<AppState>((set, get) => ({
         throw new Error(`Fetch failed: ${res.status} ${res.statusText}`);
       }
       const data = await res.json();
-      set({ scheduledQueue: data });
+      set({ scheduledQueue: Array.isArray(data) ? data.map(mapScheduledUploadRow) : [] });
     } catch (e) {
       console.error("Queue fetch error:", e);
     }
@@ -417,7 +438,7 @@ export const useStore = create<AppState>((set, get) => ({
       });
       if (!res.ok) throw new Error("Scheduling failed");
       const data = await res.json();
-      set(state => ({ scheduledQueue: [data, ...state.scheduledQueue] }));
+      set(state => ({ scheduledQueue: [mapScheduledUploadRow(data), ...state.scheduledQueue] }));
       toast.success("Successfully queued for publish");
     } catch (e: any) {
       toast.error(e.message);

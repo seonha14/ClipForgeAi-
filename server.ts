@@ -117,10 +117,53 @@ async function processScheduledUploads() {
   }
 }
 
+/**
+ * Detects simulated/mock video URLs produced by the in-app storage service
+ * (see src/services/storageService.ts). These URLs look like:
+ *   https://assets.clipforge.ai/v/<id>.<ext>
+ *
+ * They are placeholders only — there is no real file behind them, so we must
+ * never hand them to a platform publish API or mark such an upload as
+ * 'published'. Both the Publish Now flow and the scheduled auto-publish
+ * worker funnel through publishContent(), so guarding here covers both.
+ */
+function isSimulatedVideoUrl(url: unknown): boolean {
+  if (typeof url !== "string" || !url) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname === "assets.clipforge.ai" &&
+      parsed.pathname.startsWith("/v/")
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function publishContent(uploadItem: any) {
   if (!supabase) return;
 
   console.log(`[PUBLISH] Starting publish for: ${uploadItem.title} (${uploadItem.platform})`);
+
+  // Guard: refuse to publish simulated/mock video URLs. Mark the queue row as
+  // failed with a clear message and skip every platform API call. This runs
+  // before status is flipped to 'uploading' so the row never visually
+  // transitions through an in-progress state for a fundamentally bad input.
+  if (isSimulatedVideoUrl(uploadItem.video_url)) {
+    console.warn(
+      `[PUBLISH] Refusing to publish ${uploadItem.id}: simulated video URL detected (${uploadItem.video_url}).`
+    );
+    await supabase.from("scheduled_uploads").update({
+      status: "failed",
+      last_error: "Please upload a real video file first.",
+    }).eq("id", uploadItem.id);
+
+    if (uploadItem.content_id) {
+      await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
+    }
+    return;
+  }
 
   try {
     // 1. Update status to uploading
