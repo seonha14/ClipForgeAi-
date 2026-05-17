@@ -98,12 +98,17 @@ async function ensureVideoBucket() {
           if (typeof supabase.storage.updateBucket === 'function') {
             // Reconcile size/MIME constraints only. The `public` flag is
             // pinned to whatever the existing bucket already has so we do
-            // not clobber a deployer's intentional `public: false`.
-            const reconcileOptions = {
-              public: existingPublic === true, // preserve existing setting
+            // not clobber a deployer's intentional `public: false`. If the
+            // probe failed (existingPublic === null) we omit `public`
+            // entirely so updateBucket leaves the existing flag untouched
+            // rather than silently demoting a public bucket to private.
+            const reconcileOptions: { public?: boolean; fileSizeLimit: string; allowedMimeTypes: string[] } = {
               fileSizeLimit: '500MB',
               allowedMimeTypes: ['video/*'],
             };
+            if (existingPublic !== null) {
+              reconcileOptions.public = existingPublic;
+            }
             const { error: updateErr } = await supabase.storage.updateBucket(VIDEO_BUCKET, reconcileOptions);
             if (updateErr) {
               const updateMsg = (updateErr.message || '').toLowerCase();
@@ -112,10 +117,15 @@ async function ensureVideoBucket() {
               } else {
                 console.warn(`[STORAGE] Could not update bucket '${VIDEO_BUCKET}' constraints:`, updateErr.message || updateErr);
               }
-            } else {
+            } else if (existingPublic !== null) {
               console.log(
                 `[STORAGE] Reconciled bucket '${VIDEO_BUCKET}' constraints ` +
-                `(public=${reconcileOptions.public} preserved, fileSizeLimit, allowedMimeTypes).`
+                `(public=${existingPublic} preserved, fileSizeLimit, allowedMimeTypes).`
+              );
+            } else {
+              console.log(
+                `[STORAGE] Reconciled bucket '${VIDEO_BUCKET}' size/MIME constraints ` +
+                `(public flag skipped: probe did not return a usable value).`
               );
             }
           }
