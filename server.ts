@@ -508,12 +508,286 @@ async function publishToYouTube(item: any) {
   return result;
 }
 
-// Stubs for TikTok and Instagram
+// --- Real TikTok publish via the Content Posting API (Direct Post) ----------
+//
+// We use TikTok's Direct Post flow — the video is published straight to the
+// connected creator's profile, NOT routed through the Inbox/drafts. This
+// requires the 'video.publish' OAuth scope (see /api/auth/tiktok where we
+// request it). Tokens issued before that scope was added will fail at the
+// /v2/post/publish/creator_info/query/ step with an auth/scope error; we
+// detect that and surface a clear "please reconnect" message instead of
+// silently falling back to inbox-style behavior.
+//
+// Flow:
+//   1. creator_info/query  -> validates the scope and returns the
+//                             creator's allowed privacy_level_options +
+//                             posting limits.
+//   2. video/init          -> Direct Post init (NOT inbox/video/init).
+//                             We pass PULL_FROM_URL so TikTok pulls bytes
+//                             directly from our Supabase Storage URL.
+//   3. status/fetch (poll) -> we only return success when TikTok reports
+//                             the terminal PUBLISH_COMPLETE state. FAILED
+//                             throws. A timeout while still processing
+//                             also throws so publishContent() does NOT
+//                             flip status='published' prematurely; the
+//                             operator can re-run Publish Now to recheck
+//                             using the persisted publish_id.
+//
+// The Supabase Storage hostname must be added as a Verified URL Prefix in
+// the TikTok dev console; if it isn't, TikTok returns
+// url_ownership_unverified, which we surface verbatim.
+
+interface TikTokAccountRow {
+  id: string;
+  access_token: string;
+  refresh_token: string | null;
+  expires_at: string | null;
+  external_id?: string | null;
+}
+
+async function getValidTikTokAccessToken(account: TikTokAccountRow): Promise<string> {
+  // Refresh ~60s before the recorded expiry to absorb clock skew. If we have no
+  // expires_at we trust whatever's on the row.
+  const expiresAtMs = account.expires_at ? new Date(account.expires_at).getTime() : 0;
+  const needsRefresh = expiresAtMs > 0 && expiresAtMs - Date.now() < 60_000;
+  if (!needsRefresh || !account.refresh_token) return account.access_token;
+
+  if (!TIKTOK_CLIENT_KEY || !TIKTOK_CLIENT_SECRET) {
+    // Without server credentials we can't refresh; fall back to the stored
+    // token and let the API surface the auth error if it's expired.
+    return account.access_token;
+  }
+
+  console.log(`[PUBLISH] [TikTok] ${account.id} access token near expiry, refreshing...`);
+  const refreshRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_key: TIKTOK_CLIENT_KEY,
+      client_secret: TIKTOK_CLIENT_SECRET,
+      grant_type: 'refresh_token',
+      refresh_token: account.refresh_token,
+    }),
+  });
+  const refreshData: any = await refreshRes.json().catch(() => ({}));
+  if (!refreshRes.ok || !refreshData?.access_token) {
+    console.warn('[PUBLISH] [TikTok] refresh failed, falling back to stored token:', refreshData?.error || refreshRes.status);
+    return account.access_token;
+  }
+
+  // Persist the refreshed credentials so subsequent publishes don't refresh
+  // again. Keep refresh_token intact if TikTok didn't return a new one.
+  if (supabase) {
+    await supabase.from('connected_accounts').update({
+      access_token: refreshData.access_token,
+      refresh_token: refreshData.refresh_token || account.refresh_token,
+      expires_at: refreshData.expires_in
+        ? new Date(Date.now() + refreshData.expires_in * 1000).toISOString()
+        : account.expires_at,
+    }).eq('id', account.id);
+  }
+  return refreshData.access_token as string;
+}
+
+// TikTok 'scope_not_authorized' / 'access_token_invalid' surface the exact
+// problem the operator needs to fix: the connected account's token does not
+// include the 'video.publish' scope (because it was issued before this PR, or
+// the user revoked it). We translate those into a single actionable message.
+const RECONNECT_MESSAGE =
+  "Please reconnect TikTok account to grant the 'video.publish' scope (Direct Post is required).";
+
+function tiktokScopeFailure(err: any): boolean {
+  const code = (err?.code || '').toString().toLowerCase();
+  if (!code) return false;
+  return (
+    code === 'scope_not_authorized' ||
+    code === 'access_token_invalid' ||
+    code === 'unauthorized_user' ||
+    code.includes('permission')
+  );
+}
+
+// Build a plain-text caption from the queued item. TikTok caps captions at
+// ~2200 chars including hashtags; we trim defensively.
+function buildTikTokCaption(item: any): string {
+  const title = (item.title || '').toString().trim();
+  const description = (item.description || '').toString().trim();
+  const tags: string[] = Array.isArray(item.hashtags) ? item.hashtags : [];
+  const tagLine = tags
+    .map((t) => `#${String(t).trim().replace(/^#+/, '')}`)
+    .filter(Boolean)
+    .join(' ');
+  const parts = [title, description, tagLine].filter(Boolean);
+  const caption = parts.join('\n\n').trim();
+  return caption.length > 2150 ? caption.slice(0, 2150) : caption;
+}
+
 async function publishToTikTok(item: any) {
-  console.log("TikTok publish logic would go here using TikTok for Business API");
-  // Simulate delay
-  await new Promise(r => setTimeout(r, 2000));
-  return { success: true, note: "TikTok publishing simulated" };
+  if (!supabase) throw new Error('Supabase is not initialized');
+  if (!item.account_id) throw new Error('No TikTok account_id on scheduled upload');
+
+  // 1. Validate the source URL. PR #11's guard in publishContent() already
+  //    rejects assets.clipforge.ai/v/* mock URLs; we re-check shape here so
+  //    we never hand TikTok an http: or local-path string.
+  const videoUrl: unknown = item.video_url;
+  if (typeof videoUrl !== 'string' || !videoUrl.startsWith('https://')) {
+    throw new Error('TikTok publish requires a public https:// video URL');
+  }
+
+  // 2. Load the connected TikTok account and refresh the token if needed.
+  const { data: account, error: accErr } = await supabase
+    .from('connected_accounts')
+    .select('id, platform, access_token, refresh_token, expires_at, external_id')
+    .eq('id', item.account_id)
+    .single();
+  if (accErr || !account) throw new Error('TikTok account not found');
+  if (account.platform !== 'tiktok') {
+    throw new Error(`Expected TikTok account, found platform=${account.platform}`);
+  }
+  const accessToken = await getValidTikTokAccessToken(account as TikTokAccountRow);
+  console.log(`[PUBLISH] [TikTok] ${item.id} starting Direct Post for ${videoUrl}`);
+
+  // 3. creator_info/query - validates that the token has the 'video.publish'
+  //    scope and tells us which privacy_level values the creator is allowed
+  //    to use. If this fails with a scope-related error we ask the operator
+  //    to reconnect; OAuth has already been updated to request video.publish.
+  const creatorRes = await fetch('https://open.tiktokapis.com/v2/post/publish/creator_info/query/', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+    },
+  });
+  const creatorData: any = await creatorRes.json().catch(() => ({}));
+  console.log(`[PUBLISH] [TikTok] ${item.id} creator_info response:`, JSON.stringify(creatorData));
+  const creatorErr = creatorData?.error;
+  if (!creatorRes.ok || (creatorErr?.code && creatorErr.code !== 'ok')) {
+    if (tiktokScopeFailure(creatorErr)) {
+      throw new Error(RECONNECT_MESSAGE);
+    }
+    const code = creatorErr?.code || `http_${creatorRes.status}`;
+    const message = creatorErr?.message || 'Unknown creator_info error';
+    throw new Error(`TikTok publish failed: ${code} - ${message}`);
+  }
+
+  // Pick the strongest public privacy level the creator is allowed to post.
+  // For unaudited / sandbox apps TikTok may only return SELF_ONLY — that's
+  // still a real Direct Post (visible to the creator on their profile),
+  // never an inbox draft.
+  const allowed: string[] = Array.isArray(creatorData?.data?.privacy_level_options)
+    ? creatorData.data.privacy_level_options
+    : [];
+  const privacyLevel =
+    allowed.find((p) => p === 'PUBLIC_TO_EVERYONE') ||
+    allowed.find((p) => p === 'MUTUAL_FOLLOW_FRIENDS') ||
+    allowed.find((p) => p === 'FOLLOWER_OF_CREATOR') ||
+    allowed[0] ||
+    'SELF_ONLY';
+  if (!allowed.length) {
+    console.warn(`[PUBLISH] [TikTok] ${item.id} creator_info returned no privacy_level_options; defaulting to SELF_ONLY`);
+  }
+  console.log(`[PUBLISH] [TikTok] ${item.id} privacy_level=${privacyLevel}, allowed=${JSON.stringify(allowed)}`);
+
+  // 4. video/init  -- this is the DIRECT POST endpoint. NOT /inbox/video/init.
+  const caption = buildTikTokCaption(item);
+  const initBody = {
+    post_info: {
+      title: caption,
+      privacy_level: privacyLevel,
+      disable_duet: false,
+      disable_comment: false,
+      disable_stitch: false,
+      video_cover_timestamp_ms: 1000,
+    },
+    source_info: {
+      source: 'PULL_FROM_URL',
+      video_url: videoUrl,
+    },
+  };
+  const initRes = await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+    },
+    body: JSON.stringify(initBody),
+  });
+  const initData: any = await initRes.json().catch(() => ({}));
+  console.log(`[PUBLISH] [TikTok] ${item.id} init response:`, JSON.stringify(initData));
+
+  const initErr = initData?.error;
+  if (!initRes.ok || (initErr?.code && initErr.code !== 'ok')) {
+    if (tiktokScopeFailure(initErr)) {
+      throw new Error(RECONNECT_MESSAGE);
+    }
+    // Common error codes operators will see and what they mean:
+    //   - url_ownership_unverified: source domain not added to TikTok dev console
+    //   - spam_risk_*               : TikTok rate-limited this account
+    //   - invalid_param / video_*   : video format or duration not accepted
+    const code = initErr?.code || `http_${initRes.status}`;
+    const message = initErr?.message || 'Unknown TikTok init error';
+    throw new Error(`TikTok publish failed: ${code} - ${message}`);
+  }
+
+  const publishId: string | undefined = initData?.data?.publish_id;
+  if (!publishId) {
+    throw new Error('TikTok publish failed: no publish_id returned');
+  }
+
+  // 5. Poll status. Only PUBLISH_COMPLETE counts as success — we do NOT
+  //    treat SEND_TO_USER_INBOX as published (that's the legacy inbox
+  //    flow and would mean the post is sitting in drafts). If we time
+  //    out while still processing, we throw so the dispatcher keeps
+  //    status != published and stores publishId in last_error so the
+  //    operator can re-run Publish Now to reconcile.
+  let status: string | undefined;
+  let failReason: string | undefined;
+  let lastStatusPayload: any = null;
+  const POLL_DEADLINE = Date.now() + 90_000;
+  const POLL_INTERVAL = 3000;
+  while (Date.now() < POLL_DEADLINE) {
+    await new Promise((r) => setTimeout(r, POLL_INTERVAL));
+    const statusRes = await fetch('https://open.tiktokapis.com/v2/post/publish/status/fetch/', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: JSON.stringify({ publish_id: publishId }),
+    });
+    const statusData: any = await statusRes.json().catch(() => ({}));
+    lastStatusPayload = statusData;
+    status = statusData?.data?.status;
+    failReason = statusData?.data?.fail_reason;
+    console.log(
+      `[PUBLISH] [TikTok] ${item.id} status poll: status=${status || 'unknown'}, fail_reason=${failReason || 'none'}`
+    );
+    if (status === 'PUBLISH_COMPLETE') break;
+    if (status === 'FAILED') {
+      throw new Error(`TikTok publish failed: ${failReason || 'unknown reason'}`);
+    }
+  }
+
+  if (status !== 'PUBLISH_COMPLETE') {
+    // We never mark "published" until TikTok confirms it. Preserve the
+    // publish_id in the thrown message so the operator can re-run Publish
+    // Now and reconcile against the same TikTok publish session.
+    console.warn(
+      `[PUBLISH] [TikTok] ${item.id} timed out while status=${status || 'unknown'} (publish_id=${publishId})`
+    );
+    throw new Error(
+      `TikTok still processing after 90s (status=${status || 'PROCESSING'}, publish_id=${publishId}). Re-run Publish Now to recheck.`
+    );
+  }
+
+  console.log(`[PUBLISH] [TikTok] ${item.id} final -> publish_id=${publishId}, status=PUBLISH_COMPLETE`);
+
+  return {
+    publishId,
+    status: 'PUBLISH_COMPLETE',
+    note: 'Published directly to TikTok',
+    raw: lastStatusPayload?.data ?? null,
+  };
 }
 
 async function publishToInstagram(item: any) {
@@ -1692,7 +1966,12 @@ app.get("/api/auth/tiktok", (req, res) => {
     const csrfState = Math.random().toString(36).substring(2);
     let url = "https://www.tiktok.com/v2/auth/authorize/";
     url += `?client_key=${TIKTOK_CLIENT_KEY}`;
-    url += "&scope=user.info.basic,video.list,video.upload";
+    // 'video.publish' is required for the Direct Post flow used by
+    // publishToTikTok() — it lets the post land directly on the creator's
+    // profile instead of in the TikTok Inbox / drafts. Existing tokens that
+    // were issued before this change won't have it; the publish path detects
+    // that and asks the operator to reconnect.
+    url += "&scope=user.info.basic,video.list,video.publish";
     url += "&response_type=code";
     url += `&redirect_uri=${encodeURIComponent(TIKTOK_REDIRECT_URI || "")}`;
     url += `&state=${csrfState}`;
