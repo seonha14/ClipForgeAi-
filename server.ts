@@ -13,6 +13,7 @@ import multer from "multer";
 import dotenv from "dotenv";
 import fs from "fs";
 import fetch from "node-fetch";
+import { isSimulatedVideoUrl, SIMULATED_VIDEO_ERROR } from "./src/lib/uploadValidation";
 
 dotenv.config();
 
@@ -156,6 +157,22 @@ async function publishContent(uploadItem: any) {
 
   console.log(`[PUBLISH] Starting publish for: ${uploadItem.title} (${uploadItem.platform})`);
 
+  // Hard pre-check: simulated/placeholder URLs are terminal failures with no
+  // retry. Setting status='failed' here also guarantees the next scheduler
+  // tick will not re-pick this row (processScheduledUploads only fetches
+  // status='queued').
+  if (isSimulatedVideoUrl(uploadItem.video_url)) {
+    await supabase.from("scheduled_uploads").update({
+      status: "failed",
+      last_error: SIMULATED_VIDEO_ERROR,
+    }).eq("id", uploadItem.id);
+    if (uploadItem.content_id) {
+      await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
+    }
+    console.warn("[PUBLISH] Refusing to publish simulated/mock video URL for", uploadItem.id);
+    return;
+  }
+
   try {
     // 1. Update status to uploading
     await supabase.from("scheduled_uploads").update({ 
@@ -189,7 +206,22 @@ async function publishContent(uploadItem: any) {
     console.log(`[PUBLISH] Successfully published: ${uploadItem.title}`);
   } catch (err: any) {
     console.error(`[PUBLISH] Failed to publish ${uploadItem.id}:`, err.message);
-    
+
+    // Bad-input errors (simulated URL reaching the inner platform guard) are
+    // terminal: no retry-counting, straight to 'failed'. Platform-API
+    // transient errors keep the existing retry-up-to-3 semantics.
+    if (err.message === SIMULATED_VIDEO_ERROR) {
+      await supabase.from("scheduled_uploads").update({
+        status: "failed",
+        last_error: err.message,
+      }).eq("id", uploadItem.id);
+
+      if (uploadItem.content_id) {
+        await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
+      }
+      return;
+    }
+
     const maxRetries = 3;
     const currentRetries = uploadItem.retry_count || 0;
     const isPermanentFailure = currentRetries >= maxRetries;
@@ -211,6 +243,11 @@ async function publishToYouTube(item: any) {
   
   let mediaBody: any;
   if (item.video_url.startsWith('http')) {
+     // Defensive: publishContent already pre-checks simulated URLs, but keep
+     // this inner guard so publishToYouTube is safe to call on its own.
+     if (isSimulatedVideoUrl(item.video_url)) {
+        throw new Error(SIMULATED_VIDEO_ERROR);
+     }
      try {
         const response = await fetch(item.video_url);
         if (!response.ok) throw new Error(`Failed to fetch video from URL: ${item.video_url}`);
@@ -218,13 +255,7 @@ async function publishToYouTube(item: any) {
         // In node-fetch v2, response.body is a Node Readable stream.
         mediaBody = response.body;
      } catch (e) {
-        console.error("[PUBLISH] Fetching remote video failed, trying local fallback logic...");
-        // Fallback for simulation purposes if URL is fake/simulated
-        if (item.video_url.includes('clipforge.ai')) {
-           console.warn("[PUBLISH] Simulated video URL detected. In a real environment, this would fail. Continuing with placeholder if possible.");
-           // We can't really "upload" a fake file to YouTube.
-           throw new Error("Cannot publish simulated video URL. Please upload a real video file first.");
-        }
+        console.error("[PUBLISH] Fetching remote video failed:", e);
         throw e;
      }
   } else {
@@ -255,19 +286,145 @@ async function publishToYouTube(item: any) {
   };
 }
 
-// Stubs for TikTok and Instagram
+// --- Real TikTok publish via Content Posting Inbox (PULL_FROM_URL) ---
+//
+// The OAuth scope we request is `user.info.basic,video.list,video.upload`,
+// which only grants access to the Content Posting Inbox endpoints (not the
+// direct-publish endpoints that require `video.publish` business approval).
+// The legitimate flow is: init -> poll status. The terminal success state
+// under the video.upload scope is `SEND_TO_USER_INBOX` (the video lands in
+// the user's TikTok creator inbox awaiting their in-app publish);
+// `PUBLISH_COMPLETE` is also accepted in case TikTok upgrades the response.
 async function publishToTikTok(item: any) {
-  console.log("TikTok publish logic would go here using TikTok for Business API");
-  // Simulate delay
-  await new Promise(r => setTimeout(r, 2000));
-  return { success: true, note: "TikTok publishing simulated" };
+  if (!supabase) throw new Error("Supabase is not initialized");
+
+  const { data: account, error: accountError } = await supabase
+    .from("connected_accounts")
+    .select("*")
+    .eq("id", item.account_id)
+    .single();
+
+  if (accountError || !account || !account.access_token) {
+    throw new Error("TikTok account not found");
+  }
+
+  let accessToken: string = account.access_token;
+
+  // Refresh the access token if it has expired and we have a refresh_token.
+  if (
+    account.expires_at &&
+    new Date(account.expires_at).getTime() < Date.now() &&
+    account.refresh_token
+  ) {
+    const refreshRes = await fetch("https://open.tiktokapis.com/v2/oauth/token/", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_key: TIKTOK_CLIENT_KEY || "",
+        client_secret: TIKTOK_CLIENT_SECRET || "",
+        grant_type: "refresh_token",
+        refresh_token: account.refresh_token,
+      }),
+    });
+    const refreshJson: any = await refreshRes.json().catch(() => ({}));
+
+    if (!refreshRes.ok || !refreshJson?.access_token) {
+      const message = refreshJson?.error_description || refreshJson?.error || refreshJson?.message || `HTTP ${refreshRes.status}`;
+      throw new Error(`TikTok token refresh failed: ${message}`);
+    }
+
+    accessToken = refreshJson.access_token;
+    const newRefresh = refreshJson.refresh_token || account.refresh_token;
+    const expiresInSec = Number(refreshJson.expires_in) || 0;
+    const newExpiresAt = expiresInSec > 0
+      ? new Date(Date.now() + expiresInSec * 1000).toISOString()
+      : account.expires_at;
+
+    // Mirror the existing connected_accounts column shape (platform,
+    // account_name, access_token, refresh_token, expires_at, status,
+    // external_id) - only update the token/expiry fields here.
+    await supabase.from("connected_accounts").update({
+      access_token: accessToken,
+      refresh_token: newRefresh,
+      expires_at: newExpiresAt,
+    }).eq("id", account.id);
+  }
+
+  // Step 1: init the inbox upload via PULL_FROM_URL.
+  const initRes = await fetch("https://open.tiktokapis.com/v2/post/publish/inbox/video/init/", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      source_info: {
+        source: "PULL_FROM_URL",
+        video_url: item.video_url,
+      },
+    }),
+  });
+  const initJson: any = await initRes.json().catch(() => ({}));
+
+  const initErrorCode = initJson?.error?.code;
+  if (initErrorCode && initErrorCode !== "ok") {
+    const message = initJson?.error?.message || "unknown";
+    throw new Error(`TikTok inbox init failed: ${initErrorCode} ${message}`);
+  }
+  const publishId: string | undefined = initJson?.data?.publish_id;
+  if (!publishId) {
+    throw new Error(`TikTok inbox init failed: missing publish_id in response`);
+  }
+
+  // Step 2: poll status every 3s up to 20 attempts (~60s total).
+  const maxAttempts = 20;
+  const pollIntervalMs = 3000;
+  let lastStatus = "UNKNOWN";
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+
+    const statusRes = await fetch("https://open.tiktokapis.com/v2/post/publish/status/fetch/", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ publish_id: publishId }),
+    });
+    const statusJson: any = await statusRes.json().catch(() => ({}));
+
+    const statusErrorCode = statusJson?.error?.code;
+    if (statusErrorCode && statusErrorCode !== "ok") {
+      const message = statusJson?.error?.message || "unknown";
+      throw new Error(`TikTok status fetch failed: ${statusErrorCode} ${message}`);
+    }
+
+    const data = statusJson?.data || {};
+    lastStatus = data.status || lastStatus;
+
+    if (lastStatus === "PUBLISH_COMPLETE" || lastStatus === "SEND_TO_USER_INBOX") {
+      return {
+        publishId,
+        status: lastStatus,
+        note: "Video sent to TikTok creator inbox",
+      };
+    }
+    if (lastStatus === "FAILED") {
+      throw new Error(`TikTok publish failed: ${data.fail_reason || "unknown"}`);
+    }
+  }
+
+  throw new Error(`TikTok publish timed out after 60s in state ${lastStatus}`);
 }
 
-async function publishToInstagram(item: any) {
-  console.log("Instagram Reels publish logic would go here using Graph API");
-  // Simulate delay
-  await new Promise(r => setTimeout(r, 2000));
-  return { success: true, note: "Instagram Reels publishing simulated" };
+// Instagram publishing is intentionally deferred. The Graph API publish flow
+// requires a Business/Creator account, the Instagram Graph API container/
+// publish two-step, and a long-lived page access token - none of which are
+// wired up yet. Throwing here keeps the queue surface honest: rows go to
+// status='failed' instead of falsely flipping to 'published'.
+async function publishToInstagram(_item: any) {
+  throw new Error("Instagram publishing is not yet implemented. The video was uploaded but cannot be auto-posted.");
 }
 
 // --- Scheduler Interval ---
@@ -599,6 +756,23 @@ app.post("/api/scheduled-uploads/:id/publish-now", async (req, res) => {
   try {
     const { data: upload, error } = await supabase.from("scheduled_uploads").select("*").eq("id", req.params.id).single();
     if (error || !upload) return res.status(404).json({ error: "Upload not found" });
+
+    // Synchronous simulated-URL pre-check: persist failure and respond 400 so
+    // the UI gets the error toast immediately instead of a fake-success that
+    // would resolve seconds later. Mirrors the publishContent pre-check.
+    if (isSimulatedVideoUrl(upload.video_url)) {
+      await supabase.from("scheduled_uploads").update({
+        status: "failed",
+        last_error: SIMULATED_VIDEO_ERROR,
+      }).eq("id", upload.id);
+      if (upload.content_id) {
+        await supabase.from("contents").update({ status: "failed" }).eq("id", upload.content_id);
+      }
+      return res.status(400).json({
+        error: SIMULATED_VIDEO_ERROR,
+        code: "SIMULATED_VIDEO_URL",
+      });
+    }
 
     // Trigger publish immediately in background
     publishContent(upload).catch(console.error);
