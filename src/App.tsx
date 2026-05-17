@@ -4,13 +4,28 @@
  */
 
 import { useEffect, useState } from 'react';
+import { Routes, Route } from 'react-router-dom';
 import DashboardLayout from './components/layout/DashboardLayout';
 import { useStore } from './store/useStore';
 import { supabaseConfigured } from './lib/supabase';
 import SetupError from './components/ui/SetupError';
 import { Loader2, AlertCircle, RefreshCw } from 'lucide-react';
+import Terms from './pages/Terms';
+import Privacy from './pages/Privacy';
 
 export default function App() {
+  return (
+    <Routes>
+      {/* Public legal pages — no auth/init required */}
+      <Route path="/terms" element={<Terms />} />
+      <Route path="/privacy" element={<Privacy />} />
+      {/* All other routes go through the main dashboard app shell */}
+      <Route path="/*" element={<AppShell />} />
+    </Routes>
+  );
+}
+
+function AppShell() {
   const { fetchInitialData, checkScheduledJobs, isInitialized, isDemoMode } = useStore();
   const [initError, setInitError] = useState<string | null>(null);
   const [isServerUp, setIsServerUp] = useState<boolean | null>(null);
