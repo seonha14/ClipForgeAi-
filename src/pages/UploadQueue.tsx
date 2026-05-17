@@ -19,7 +19,7 @@ import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/
 import { motion, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
 
-function CountdownTimer({ targetDate }: { targetDate: string }) {
+function CountdownTimer({ targetDate, status }: { targetDate: string; status?: string }) {
   const [timeLeft, setTimeLeft] = useState('');
 
   useEffect(() => {
@@ -34,7 +34,7 @@ function CountdownTimer({ targetDate }: { targetDate: string }) {
       const diff = target.getTime() - now.getTime();
 
       if (diff <= 0) {
-        setTimeLeft('Due now');
+        setTimeLeft('Publishing now...');
         return;
       }
 
@@ -50,25 +50,26 @@ function CountdownTimer({ targetDate }: { targetDate: string }) {
     return () => clearInterval(interval);
   }, [targetDate]);
 
+  // If the item is actively uploading, override with a clear message
+  if (status === 'uploading') {
+    return (
+      <span className="font-mono text-brand-cyan flex items-center gap-1.5">
+        <Loader2 size={12} className="animate-spin" />
+        Publishing now...
+      </span>
+    );
+  }
+
   return <span className="font-mono text-brand-cyan">{timeLeft}</span>;
 }
 
 // Resolve a public live URL from the persisted publish_result, or null when
 // the post exists on-platform but has no public/share URL we can link to
 // (e.g. TikTok app-unaudited Direct Post which lands as SELF_ONLY/private).
-//
-// YouTube: publishContent() always writes { videoId, videoUrl } and uploads
-// are public, so videoUrl is the source of truth.
-// TikTok:  publishContent() writes { publishId, status, raw } where `raw` is
-// the last status/fetch payload from TikTok. The share URL only appears when
-// the post is publicaly_available; for unaudited apps the post is private
-// and `raw` will not contain share_url, so we return null and the UI shows
-// a non-clickable "Published privately" label instead of a broken link.
 function getPublicLiveUrl(item: ScheduledUpload): string | null {
   const result: any = item.publishResult;
   if (!result || typeof result !== 'object') return null;
 
-  // Direct fields used by current and historical publish results.
   const direct =
     result.videoUrl ||
     result.video_url ||
@@ -78,7 +79,6 @@ function getPublicLiveUrl(item: ScheduledUpload): string | null {
     result.public_url;
   if (typeof direct === 'string' && /^https?:\/\//i.test(direct)) return direct;
 
-  // TikTok: dig into the persisted raw status payload for a share_url.
   const raw = result.raw;
   if (raw && typeof raw === 'object') {
     const rawShare = raw.share_url || raw.shareUrl;
@@ -88,9 +88,7 @@ function getPublicLiveUrl(item: ScheduledUpload): string | null {
   return null;
 }
 
-// Lightweight placeholder used while the queue is still loading and we
-// don't yet have any rows to render. Mirrors the real card's footprint so
-// the page doesn't visually jump when data arrives.
+// Lightweight skeleton placeholder while loading
 function QueueCardSkeleton() {
   return (
     <div
@@ -115,13 +113,47 @@ function QueueCardSkeleton() {
   );
 }
 
+// Inline status badge shown on mobile below the title
+function MobileStatusBadge({ item }: { item: ScheduledUpload }) {
+  if (item.status === 'uploading') {
+    return (
+      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-brand-cyan/10 border border-brand-cyan/30 rounded-md w-fit">
+        <Loader2 size={12} className="text-brand-cyan animate-spin" />
+        <span className="text-[11px] font-bold text-brand-cyan">Publishing now...</span>
+      </div>
+    );
+  }
+  if (item.status === 'queued' && isValidScheduledAt(item.scheduledAt)) {
+    return (
+      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-neo-bg border border-neo-border rounded-md w-fit">
+        <Clock size={12} className="text-neo-text/50" />
+        <CountdownTimer targetDate={item.scheduledAt} status={item.status} />
+      </div>
+    );
+  }
+  if (item.status === 'published') {
+    return (
+      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-md w-fit">
+        <CheckCircle2 size={12} className="text-emerald-600" />
+        <span className="text-[11px] font-bold text-emerald-700">Published</span>
+      </div>
+    );
+  }
+  if (item.status === 'failed') {
+    return (
+      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-rose-50 border border-rose-200 rounded-md w-fit">
+        <AlertCircle size={12} className="text-rose-600" />
+        <span className="text-[11px] font-bold text-rose-700">Failed</span>
+      </div>
+    );
+  }
+  return null;
+}
+
 export default function UploadQueue() {
   const { scheduledQueue, fetchQueue, publishNow, cancelUpload, isQueueLoading } = useStore();
   const [filter, setFilter] = useState<'all' | 'queued' | 'published' | 'failed'>('all');
 
-  // Fetch on mount so navigating to the page always shows fresh data.
-  // Subsequent updates come from the refresh button and from publishNow's
-  // post-publish polling.
   useEffect(() => {
     fetchQueue();
   }, [fetchQueue]);
@@ -217,8 +249,14 @@ export default function UploadQueue() {
                 exit={{ opacity: 0, scale: 0.95 }}
                 layout
               >
-                <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-4 md:p-6 group overflow-hidden" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-                  <div className="flex flex-col md:flex-row gap-6">
+                <div
+                  className={`bg-neo-surface border-3 border-neo-border rounded-lg p-4 md:p-6 group overflow-hidden transition-all ${
+                    item.status === 'uploading' ? 'ring-2 ring-brand-cyan/40 ring-offset-2 ring-offset-neo-bg' : ''
+                  }`}
+                  style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+                >
+                  <div className="flex flex-col md:flex-row gap-4 md:gap-6">
+                    {/* Thumbnail */}
                     <div className="w-full md:w-48 h-32 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border">
                       {item.thumbnailUrl ? (
                         <img src={item.thumbnailUrl} alt={item.title} className="w-full h-full object-cover" />
@@ -232,19 +270,38 @@ export default function UploadQueue() {
                           {item.platform}
                         </span>
                       </div>
+                      {/* Uploading overlay on thumbnail */}
+                      {item.status === 'uploading' && (
+                        <div className="absolute inset-0 bg-neo-text/40 flex items-center justify-center">
+                          <Loader2 size={28} className="text-white animate-spin" />
+                        </div>
+                      )}
                     </div>
 
+                    {/* Content */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-4">
-                        <div>
+                        <div className="min-w-0">
                           <h3 className="text-lg font-black text-neo-text truncate mb-1">{item.title}</h3>
-                          <p className="text-sm text-neo-text/60 line-clamp-2 mb-4">{item.description}</p>
+                          <p className="text-sm text-neo-text/60 line-clamp-2 mb-3">{item.description}</p>
+                          {/* Mobile status badge */}
+                          <MobileStatusBadge item={item} />
                         </div>
                         <div className="flex items-center gap-2">
+                          {/* Desktop countdown + status */}
+                          {item.status === 'uploading' && (
+                            <div className="hidden md:flex flex-col items-end mr-4">
+                              <span className="text-[10px] font-black uppercase text-neo-text/50 tracking-wider">Status</span>
+                              <span className="font-mono text-brand-cyan flex items-center gap-1.5">
+                                <Loader2 size={12} className="animate-spin" />
+                                Publishing now...
+                              </span>
+                            </div>
+                          )}
                           {item.status === 'queued' && isValidScheduledAt(item.scheduledAt) && (
                             <div className="hidden md:flex flex-col items-end mr-4">
                               <span className="text-[10px] font-black uppercase text-neo-text/50 tracking-wider">Publishing In</span>
-                              <CountdownTimer targetDate={item.scheduledAt} />
+                              <CountdownTimer targetDate={item.scheduledAt} status={item.status} />
                             </div>
                           )}
                           <div className="p-2 bg-neo-bg rounded-lg border-2 border-neo-border">
@@ -261,7 +318,7 @@ export default function UploadQueue() {
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-y-3 gap-x-6 text-xs text-neo-text/50">
+                      <div className="flex flex-wrap items-center gap-y-3 gap-x-6 text-xs text-neo-text/50 mt-3">
                         <div className="flex items-center gap-2">
                           <Calendar size={14} />
                           <span>{formatScheduledAt(item.scheduledAt, 'MMM dd, yyyy • HH:mm')}</span>
@@ -281,6 +338,7 @@ export default function UploadQueue() {
                       </div>
                     </div>
 
+                    {/* Actions */}
                     <div className="flex md:flex-col items-center justify-center gap-2 border-t-2 md:border-t-0 md:border-l-2 border-neo-border pt-4 md:pt-0 md:pl-6">
                       {item.status === 'queued' && (
                         <button 
@@ -291,6 +349,12 @@ export default function UploadQueue() {
                           <Play size={16} fill="currentColor" />
                           <span>Publish Now</span>
                         </button>
+                      )}
+                      {item.status === 'uploading' && (
+                        <div className="flex-1 md:flex-none p-2.5 bg-brand-cyan/10 text-brand-cyan rounded-lg border-2 border-brand-cyan/30 flex items-center justify-center gap-2 w-full cursor-default">
+                          <Loader2 size={16} className="animate-spin" />
+                          <span className="font-bold text-sm">Processing...</span>
+                        </div>
                       )}
                       {item.status === 'published' && (() => {
                         const liveUrl = getPublicLiveUrl(item);
@@ -307,10 +371,6 @@ export default function UploadQueue() {
                             </a>
                           );
                         }
-                        // No public URL — most commonly a TikTok Direct Post
-                        // from an unaudited app, where the post lands as
-                        // SELF_ONLY/private. Show a non-clickable label
-                        // instead of a broken/misleading link.
                         return (
                           <div
                             className="flex-1 md:flex-none p-2.5 bg-neo-bg text-neo-text/60 rounded-lg border-2 border-neo-border border-dashed flex items-center justify-center gap-2 w-full cursor-default select-none"
