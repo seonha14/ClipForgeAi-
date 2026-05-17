@@ -13,7 +13,7 @@ import multer from "multer";
 import dotenv from "dotenv";
 import fs from "fs";
 import fetch from "node-fetch";
-import { isSimulatedVideoUrl, SIMULATED_VIDEO_ERROR } from "./src/lib/uploadValidation";
+import { isSimulatedVideoUrl, SIMULATED_VIDEO_ERROR, SIMULATED_VIDEO_URL_CODE, SimulatedVideoUrlError } from "./src/lib/uploadValidation";
 
 dotenv.config();
 
@@ -44,19 +44,63 @@ try {
  * "already exists" error that we swallow. Never throws or crashes startup if
  * Storage is misconfigured (missing service-role key, network issue, etc.) -
  * uploads will simply fail later with a clear 500 from the upload handler.
+ *
+ * If the bucket already exists, we ALSO attempt to bring its constraints
+ * (public flag, file size limit, allowed MIME types) into line via
+ * updateBucket - constraints set at create-time are not retroactively
+ * enforced when the bucket pre-exists, and a private bucket would cause
+ * `getPublicUrl()` (used downstream for TikTok PULL_FROM_URL and browser
+ * playback) to return a non-working URL. We tolerate "function not
+ * available" errors so older Supabase backends keep starting up cleanly.
  */
 async function ensureVideoBucket() {
   if (!supabase) return;
+  const desiredOptions = {
+    public: true,
+    fileSizeLimit: '500MB',
+    allowedMimeTypes: ['video/*'],
+  };
   try {
-    const { error } = await supabase.storage.createBucket(VIDEO_BUCKET, {
-      public: true,
-      fileSizeLimit: '500MB',
-      allowedMimeTypes: ['video/*'],
-    });
+    const { error } = await supabase.storage.createBucket(VIDEO_BUCKET, desiredOptions);
     if (error) {
       const msg = (error.message || '').toLowerCase();
       if (msg.includes('already exists') || msg.includes('duplicate')) {
-        console.log(`[STORAGE] Video bucket '${VIDEO_BUCKET}' already exists.`);
+        // Bucket pre-exists: log its current public-flag status (so deployers
+        // notice if it is private) and try to reconcile constraints via
+        // updateBucket. updateBucket may not exist on older storage-js
+        // backends; tolerate that path silently.
+        try {
+          const { data: existing, error: getErr } = await supabase.storage.getBucket(VIDEO_BUCKET);
+          if (!getErr && existing) {
+            const isPublic = existing.public === true;
+            console.log(
+              `[STORAGE] Video bucket '${VIDEO_BUCKET}' already exists (public=${isPublic}). ` +
+              `If public=false, getPublicUrl() will return a non-working URL for downstream consumers.`
+            );
+          } else {
+            console.log(`[STORAGE] Video bucket '${VIDEO_BUCKET}' already exists.`);
+          }
+        } catch (probeErr: any) {
+          console.log(`[STORAGE] Video bucket '${VIDEO_BUCKET}' already exists (probe failed:`, probeErr?.message || probeErr, ').');
+        }
+
+        try {
+          if (typeof supabase.storage.updateBucket === 'function') {
+            const { error: updateErr } = await supabase.storage.updateBucket(VIDEO_BUCKET, desiredOptions);
+            if (updateErr) {
+              const updateMsg = (updateErr.message || '').toLowerCase();
+              if (updateMsg.includes('not available') || updateMsg.includes('not implemented') || updateMsg.includes('not found')) {
+                console.warn(`[STORAGE] updateBucket not available for '${VIDEO_BUCKET}': ${updateErr.message}`);
+              } else {
+                console.warn(`[STORAGE] Could not update bucket '${VIDEO_BUCKET}' constraints:`, updateErr.message || updateErr);
+              }
+            } else {
+              console.log(`[STORAGE] Reconciled bucket '${VIDEO_BUCKET}' constraints (public, fileSizeLimit, allowedMimeTypes).`);
+            }
+          }
+        } catch (updateThrow: any) {
+          console.warn(`[STORAGE] updateBucket threw for '${VIDEO_BUCKET}':`, updateThrow?.message || updateThrow);
+        }
       } else {
         console.warn(`[STORAGE] Could not auto-create bucket '${VIDEO_BUCKET}':`, error.message || error);
       }
@@ -174,11 +218,46 @@ async function publishContent(uploadItem: any) {
   }
 
   try {
-    // 1. Update status to uploading
-    await supabase.from("scheduled_uploads").update({ 
-      status: "uploading",
-      retry_count: (uploadItem.retry_count || 0) + 1
-    }).eq("id", uploadItem.id);
+    // 1. Update status to uploading. Use a conditional update on
+    // status='queued' as a compare-and-set to win the race between the 60s
+    // scheduler tick and the publish-now background dispatch (both can pick
+    // up the same row before either has flipped its status). If the .select()
+    // returns 0 rows, another worker already claimed this row and we bail
+    // without touching the platform API.
+    const { data: claimed, error: claimErr } = await supabase
+      .from("scheduled_uploads")
+      .update({
+        status: "uploading",
+        retry_count: (uploadItem.retry_count || 0) + 1,
+      })
+      .eq("id", uploadItem.id)
+      .eq("status", "queued")
+      .select();
+
+    if (claimErr) {
+      console.error(`[PUBLISH] Failed to claim row ${uploadItem.id}:`, claimErr.message || claimErr);
+      throw claimErr;
+    }
+    if (!claimed || claimed.length === 0) {
+      console.log(`[PUBLISH] skipped: row no longer queued (${uploadItem.id})`);
+      return;
+    }
+
+    // Instagram is intentionally not implemented yet. Short-circuit BEFORE
+    // the dispatch so the failure is terminal (no retry-up-to-3 burn) and
+    // the row reaches status='failed' immediately with a clear message.
+    if (uploadItem.platform === 'instagram') {
+      const instagramMessage = "Instagram publishing is not yet implemented. The video was uploaded but cannot be auto-posted.";
+      await supabase.from("scheduled_uploads").update({
+        status: "failed",
+        last_error: instagramMessage,
+      }).eq("id", uploadItem.id);
+      if (uploadItem.content_id) {
+        await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
+      }
+      console.warn(`[PUBLISH] Instagram is deferred; marking ${uploadItem.id} failed without retry.`);
+      return;
+    }
 
     let result;
     if (uploadItem.platform === 'youtube') {
@@ -210,10 +289,31 @@ async function publishContent(uploadItem: any) {
     // Bad-input errors (simulated URL reaching the inner platform guard) are
     // terminal: no retry-counting, straight to 'failed'. Platform-API
     // transient errors keep the existing retry-up-to-3 semantics.
-    if (err.message === SIMULATED_VIDEO_ERROR) {
+    // We classify by the stable `code` sentinel rather than `err.message`
+    // equality so any future caller that wraps the message (e.g.
+    // `new Error('Pre-flight: ' + e.message)`) cannot silently downgrade
+    // this terminal classification to "transient - retry up to 3".
+    if (err?.code === SIMULATED_VIDEO_URL_CODE || err instanceof SimulatedVideoUrlError) {
       await supabase.from("scheduled_uploads").update({
         status: "failed",
-        last_error: err.message,
+        last_error: err.message || SIMULATED_VIDEO_ERROR,
+      }).eq("id", uploadItem.id);
+
+      if (uploadItem.content_id) {
+        await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
+      }
+      return;
+    }
+
+    // TikTok poll-budget exhaustion is also terminal: re-initing the inbox
+    // upload on the next scheduler tick would create a duplicate copy in
+    // the user's TikTok creator inbox (we don't persist publish_id, so we
+    // can't resume polling). Mark failed so the user can re-trigger
+    // publish-now manually if they want a fresh attempt.
+    if (err?.code === "TIKTOK_PUBLISH_TIMEOUT") {
+      await supabase.from("scheduled_uploads").update({
+        status: "failed",
+        last_error: err.message || "TikTok publish timed out",
       }).eq("id", uploadItem.id);
 
       if (uploadItem.content_id) {
@@ -245,8 +345,10 @@ async function publishToYouTube(item: any) {
   if (item.video_url.startsWith('http')) {
      // Defensive: publishContent already pre-checks simulated URLs, but keep
      // this inner guard so publishToYouTube is safe to call on its own.
+     // Throw the typed sentinel so publishContent's catch can classify the
+     // failure via `err.code` rather than fragile message-equality.
      if (isSimulatedVideoUrl(item.video_url)) {
-        throw new Error(SIMULATED_VIDEO_ERROR);
+        throw new SimulatedVideoUrlError();
      }
      try {
         const response = await fetch(item.video_url);
@@ -295,6 +397,31 @@ async function publishToYouTube(item: any) {
 // under the video.upload scope is `SEND_TO_USER_INBOX` (the video lands in
 // the user's TikTok creator inbox awaiting their in-app publish);
 // `PUBLISH_COMPLETE` is also accepted in case TikTok upgrades the response.
+//
+// IMPORTANT DEPLOYMENT PREREQUISITE: TikTok's PULL_FROM_URL flow rejects any
+// `video_url` whose host is not pre-verified in the TikTok Developer Portal
+// under "URL Properties" (https://developers.tiktok.com/doc/web-url-property
+// -verification/). Deployers MUST register the hostname of their Supabase
+// Storage public URL (typically `<project-ref>.supabase.co`, or the custom
+// domain fronting Storage) before the first publish, otherwise the init call
+// returns an opaque "url_ownership_unverified" error. See `.env.example` near
+// TIKTOK_REDIRECT_URI for the deployment note.
+
+/**
+ * Sentinel thrown when the TikTok status-poll loop exhausts its budget
+ * without reaching a terminal state. publishContent classifies this as
+ * TERMINAL (no retry-counting) to avoid the next scheduler tick re-initing
+ * the inbox upload from scratch and creating a duplicate inbox copy in the
+ * user's TikTok creator inbox.
+ */
+class TikTokTimeoutError extends Error {
+  public readonly code: string = "TIKTOK_PUBLISH_TIMEOUT";
+  constructor(message: string) {
+    super(message);
+    this.name = "TikTokTimeoutError";
+  }
+}
+
 async function publishToTikTok(item: any) {
   if (!supabase) throw new Error("Supabase is not initialized");
 
@@ -376,8 +503,21 @@ async function publishToTikTok(item: any) {
     throw new Error(`TikTok inbox init failed: missing publish_id in response`);
   }
 
-  // Step 2: poll status every 3s up to 20 attempts (~60s total).
-  const maxAttempts = 20;
+  // Step 2: poll status every 3s up to 60 attempts (~3 min).
+  //
+  // Note on the retry semantics: if this polling loop exhausts without a
+  // terminal state, we throw `TikTokTimeoutError` instead of a plain Error.
+  // publishContent catches that as TERMINAL (no retry-counting) so the
+  // scheduler does NOT re-init the inbox upload from scratch on the next
+  // tick - which would otherwise create a duplicate copy in the user's
+  // TikTok creator inbox (we cannot resume polling without persisting
+  // publish_id, which is a schema change kept out of scope here).
+  //
+  // TODO: For very large videos a 3-minute budget is still tight; a future
+  // event-driven architecture (TikTok webhook, or persisting publish_id and
+  // having the scheduler resume polling) would lift this ceiling without
+  // duplicating uploads. Out of scope for this change.
+  const maxAttempts = 60;
   const pollIntervalMs = 3000;
   let lastStatus = "UNKNOWN";
 
@@ -415,7 +555,7 @@ async function publishToTikTok(item: any) {
     }
   }
 
-  throw new Error(`TikTok publish timed out after 60s in state ${lastStatus}`);
+  throw new TikTokTimeoutError(`TikTok publish timed out after 180s in state ${lastStatus}`);
 }
 
 // Instagram publishing is intentionally deferred. The Graph API publish flow
@@ -1355,8 +1495,42 @@ app.get("/api/youtube/analytics/videos/:id", async (req, res) => {
     }
 });
 
-// Generic Video Upload to Supabase Storage
-app.post("/api/uploads/video", upload.single("video"), async (req, res) => {
+// Generic Video Upload to Supabase Storage.
+//
+// AUTH NOTE: This endpoint is currently unauthenticated, mirroring the rest
+// of the /api/* baseline in this server. Adding session-based auth is a
+// cross-cutting architectural change deliberately kept out of scope here -
+// it would need to land alongside the same change for /api/scheduled-uploads,
+// /api/youtube/upload, etc. When that work happens, gate this route behind
+// the same middleware (and re-evaluate the `public:true` flag on the bucket).
+//
+// SIZE LIMIT: Uses a route-local multer instance with a 500 MB ceiling so a
+// multi-GB POST cannot fill `/uploads` before the bucket-side check kicks
+// in. The module-level `upload` (used by /api/youtube/upload) is left
+// unchanged to avoid affecting the legacy YouTube path.
+const videoUpload = multer({
+  dest: 'uploads/',
+  limits: { fileSize: 500 * 1024 * 1024 }, // 500 MB
+});
+
+app.post("/api/uploads/video", (req, res, next) => {
+  videoUpload.single("video")(req, res, (err: any) => {
+    if (err) {
+      // Multer surfaces oversize uploads as 'LIMIT_FILE_SIZE'. Translate to
+      // a clear 413 so the UI can show a precise toast instead of a generic
+      // 500.
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({
+          error: "Video file exceeds the 500 MB upload limit.",
+          code: "FILE_TOO_LARGE",
+        });
+      }
+      console.error("[UPLOAD] Multer error:", err);
+      return res.status(400).json({ error: err.message || "Invalid upload" });
+    }
+    next();
+  });
+}, async (req, res) => {
   if (!supabase) {
     if (req.file) {
       try { fs.unlinkSync(req.file.path); } catch (cleanupErr) { console.warn("[UPLOAD] Failed to clean up temp file after 503:", cleanupErr); }
@@ -1379,18 +1553,31 @@ app.post("/api/uploads/video", upload.single("video"), async (req, res) => {
     const randomId = Math.random().toString(36).slice(2, 10);
     const destPath = `uploads/${Date.now()}-${randomId}-${sanitizedName}`;
 
-    const buffer = fs.readFileSync(tempPath);
+    // Stream the temp file directly to Supabase Storage instead of reading
+    // the whole video into a Buffer. @supabase/storage-js accepts a
+    // NodeJS.ReadableStream as a FileBody, so this avoids a peak RAM cost
+    // equal to the full file size for every legitimate upload.
+    const fileStream = fs.createReadStream(tempPath);
     const contentType = req.file.mimetype || 'video/mp4';
 
     const { error: uploadError } = await supabase.storage
       .from(VIDEO_BUCKET)
-      .upload(destPath, buffer, { contentType, upsert: false });
+      .upload(destPath, fileStream, { contentType, upsert: false });
 
     if (uploadError) {
       console.error("[UPLOAD] Supabase Storage upload failed:", uploadError);
       return res.status(500).json({ error: uploadError.message || "Failed to upload to storage" });
     }
 
+    // NOTE: getPublicUrl() returns a public-shaped URL string regardless of
+    // whether the bucket is actually public. This code assumes the
+    // ensureVideoBucket() bootstrap on startup has either created the bucket
+    // as public or reconciled an existing bucket via updateBucket. If a
+    // deployer pre-created the bucket as private, this URL will 401 when
+    // TikTok PULL_FROM_URL or browser playback try to fetch it. A runtime
+    // probe (HEAD on the URL) was considered but kept out of scope here -
+    // the startup log in ensureVideoBucket surfaces the public-flag status
+    // for diagnostics.
     const { data: publicData } = supabase.storage.from(VIDEO_BUCKET).getPublicUrl(destPath);
     const videoUrl = publicData?.publicUrl;
     if (!videoUrl) {

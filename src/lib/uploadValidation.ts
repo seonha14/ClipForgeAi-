@@ -22,6 +22,30 @@
 export const SIMULATED_VIDEO_ERROR = "Please upload a real video file first.";
 
 /**
+ * Stable machine-readable sentinel for a simulated/placeholder video URL
+ * rejection. Prefer matching on `(err as any).code === SIMULATED_VIDEO_URL_CODE`
+ * (or the typed `SimulatedVideoUrlError` class below) over comparing
+ * `err.message` to `SIMULATED_VIDEO_ERROR`. Wrapping the error message anywhere
+ * in the call chain (e.g. `new Error('Pre-flight: ' + e.message)`) would
+ * silently break the message-equality classifier and downgrade a "terminal,
+ * no retry" failure into a "transient, retry up to 3" failure.
+ */
+export const SIMULATED_VIDEO_URL_CODE = "SIMULATED_VIDEO_URL";
+
+/**
+ * Typed Error subclass for simulated/placeholder video URL rejections. Carries
+ * the stable `code = SIMULATED_VIDEO_URL_CODE` sentinel so callers can classify
+ * the failure without string-matching the human-readable message.
+ */
+export class SimulatedVideoUrlError extends Error {
+  public readonly code: string = SIMULATED_VIDEO_URL_CODE;
+  constructor(message: string = SIMULATED_VIDEO_ERROR) {
+    super(message);
+    this.name = "SimulatedVideoUrlError";
+  }
+}
+
+/**
  * Returns true when the supplied URL is empty/falsy or is a known
  * simulated/placeholder value that must NOT be persisted as a real
  * `video_url`. Specifically, a URL is considered "simulated" if any of:
