@@ -9,7 +9,8 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
-  Calendar
+  Calendar,
+  Lock
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
@@ -52,9 +53,78 @@ function CountdownTimer({ targetDate }: { targetDate: string }) {
   return <span className="font-mono text-brand-cyan">{timeLeft}</span>;
 }
 
+// Resolve a public live URL from the persisted publish_result, or null when
+// the post exists on-platform but has no public/share URL we can link to
+// (e.g. TikTok app-unaudited Direct Post which lands as SELF_ONLY/private).
+//
+// YouTube: publishContent() always writes { videoId, videoUrl } and uploads
+// are public, so videoUrl is the source of truth.
+// TikTok:  publishContent() writes { publishId, status, raw } where `raw` is
+// the last status/fetch payload from TikTok. The share URL only appears when
+// the post is publicaly_available; for unaudited apps the post is private
+// and `raw` will not contain share_url, so we return null and the UI shows
+// a non-clickable "Published privately" label instead of a broken link.
+function getPublicLiveUrl(item: ScheduledUpload): string | null {
+  const result: any = item.publishResult;
+  if (!result || typeof result !== 'object') return null;
+
+  // Direct fields used by current and historical publish results.
+  const direct =
+    result.videoUrl ||
+    result.video_url ||
+    result.shareUrl ||
+    result.share_url ||
+    result.publicUrl ||
+    result.public_url;
+  if (typeof direct === 'string' && /^https?:\/\//i.test(direct)) return direct;
+
+  // TikTok: dig into the persisted raw status payload for a share_url.
+  const raw = result.raw;
+  if (raw && typeof raw === 'object') {
+    const rawShare = raw.share_url || raw.shareUrl;
+    if (typeof rawShare === 'string' && /^https?:\/\//i.test(rawShare)) return rawShare;
+  }
+
+  return null;
+}
+
+// Lightweight placeholder used while the queue is still loading and we
+// don't yet have any rows to render. Mirrors the real card's footprint so
+// the page doesn't visually jump when data arrives.
+function QueueCardSkeleton() {
+  return (
+    <div
+      className="bg-neo-surface border-3 border-neo-border rounded-lg p-4 md:p-6 overflow-hidden animate-pulse"
+      style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+      aria-hidden="true"
+    >
+      <div className="flex flex-col md:flex-row gap-6">
+        <div className="w-full md:w-48 h-32 rounded-lg bg-neo-bg border-2 border-neo-border flex-shrink-0" />
+        <div className="flex-1 min-w-0 space-y-3">
+          <div className="h-5 w-2/3 bg-neo-bg rounded" />
+          <div className="h-4 w-full bg-neo-bg rounded" />
+          <div className="h-4 w-1/2 bg-neo-bg rounded" />
+          <div className="h-3 w-1/3 bg-neo-bg rounded mt-4" />
+        </div>
+        <div className="hidden md:flex flex-col gap-2 border-l-2 border-neo-border pl-6 w-32">
+          <div className="h-9 w-full bg-neo-bg rounded" />
+          <div className="h-9 w-full bg-neo-bg rounded" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function UploadQueue() {
-  const { scheduledQueue, fetchQueue, publishNow, cancelUpload, isLoading } = useStore();
+  const { scheduledQueue, fetchQueue, publishNow, cancelUpload, isQueueLoading } = useStore();
   const [filter, setFilter] = useState<'all' | 'queued' | 'published' | 'failed'>('all');
+
+  // Fetch on mount so navigating to the page always shows fresh data.
+  // Subsequent updates come from the refresh button and from publishNow's
+  // post-publish polling.
+  useEffect(() => {
+    fetchQueue();
+  }, [fetchQueue]);
 
   const filteredQueue = scheduledQueue.filter(item => {
     if (filter === 'all') return true;
@@ -77,11 +147,12 @@ export default function UploadQueue() {
         <div className="flex items-center gap-2">
           <button 
             onClick={() => fetchQueue()}
-            className="p-2.5 bg-neo-bg hover:bg-brand-lime/20 border-2 border-neo-border rounded-lg text-neo-text/60 hover:text-neo-text transition-all"
+            disabled={isQueueLoading}
+            className="p-2.5 bg-neo-bg hover:bg-brand-lime/20 border-2 border-neo-border rounded-lg text-neo-text/60 hover:text-neo-text transition-all disabled:opacity-60 disabled:cursor-not-allowed"
             title="Refresh queue"
             style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
           >
-            <RefreshCw size={18} className={isLoading ? "animate-spin" : ""} />
+            <RefreshCw size={18} className={isQueueLoading ? "animate-spin" : ""} />
           </button>
         </div>
       </div>
@@ -221,17 +292,36 @@ export default function UploadQueue() {
                           <span>Publish Now</span>
                         </button>
                       )}
-                      {item.status === 'published' && item.publishResult?.videoUrl && (
-                        <a 
-                          href={item.publishResult.videoUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="flex-1 md:flex-none p-2.5 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border flex items-center justify-center gap-2 transition-all w-full"
-                        >
-                          <ExternalLink size={16} />
-                          <span>View Live</span>
-                        </a>
-                      )}
+                      {item.status === 'published' && (() => {
+                        const liveUrl = getPublicLiveUrl(item);
+                        if (liveUrl) {
+                          return (
+                            <a
+                              href={liveUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="flex-1 md:flex-none p-2.5 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border flex items-center justify-center gap-2 transition-all w-full"
+                            >
+                              <ExternalLink size={16} />
+                              <span>View Live</span>
+                            </a>
+                          );
+                        }
+                        // No public URL — most commonly a TikTok Direct Post
+                        // from an unaudited app, where the post lands as
+                        // SELF_ONLY/private. Show a non-clickable label
+                        // instead of a broken/misleading link.
+                        return (
+                          <div
+                            className="flex-1 md:flex-none p-2.5 bg-neo-bg text-neo-text/60 rounded-lg border-2 border-neo-border border-dashed flex items-center justify-center gap-2 w-full cursor-default select-none"
+                            title="This post is not publicly viewable"
+                            aria-label="Published privately"
+                          >
+                            <Lock size={16} />
+                            <span>Published privately</span>
+                          </div>
+                        );
+                      })()}
                       {item.status === 'failed' && (
                         <button 
                           onClick={() => publishNow(item.id)}
@@ -262,6 +352,12 @@ export default function UploadQueue() {
               </motion.div>
             ))}
           </AnimatePresence>
+        ) : isQueueLoading ? (
+          <div className="space-y-4" aria-busy="true" aria-live="polite">
+            <QueueCardSkeleton />
+            <QueueCardSkeleton />
+            <QueueCardSkeleton />
+          </div>
         ) : (
           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-20 flex flex-col items-center justify-center text-center" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
             <div className="w-16 h-16 bg-neo-bg border-3 border-neo-border rounded-lg flex items-center justify-center text-neo-text/30 mb-6">

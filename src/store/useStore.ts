@@ -32,6 +32,11 @@ interface AppState {
   videoPerformance: any[];
   scheduledQueue: ScheduledUpload[];
   isLoading: boolean;
+  // Dedicated flag for the Distribution Queue fetch so the queue refresh
+  // spinner / skeleton is not coupled to the global isLoading (which is
+  // toggled by analytics refresh, initial data load, etc.). See PR for
+  // queue UX improvements.
+  isQueueLoading: boolean;
   isInitialized: boolean;
   isDemoMode: boolean;
   isBackendOnline: boolean | null;
@@ -132,6 +137,7 @@ export const useStore = create<AppState>((set, get) => ({
   videoPerformance: [],
   scheduledQueue: [],
   isLoading: false,
+  isQueueLoading: false,
   isInitialized: false,
   isDemoMode: false,
   isBackendOnline: null,
@@ -388,6 +394,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   fetchQueue: async () => {
     if (get().isDemoMode || !get().isBackendOnline) return;
+    set({ isQueueLoading: true });
     try {
       const res = await fetch('/api/scheduled-uploads');
       if (!res.ok) {
@@ -403,6 +410,8 @@ export const useStore = create<AppState>((set, get) => ({
       set({ scheduledQueue: Array.isArray(data) ? data.map(mapScheduledUploadRow) : [] });
     } catch (e) {
       console.error("Queue fetch error:", e);
+    } finally {
+      set({ isQueueLoading: false });
     }
   },
 
@@ -458,9 +467,28 @@ export const useStore = create<AppState>((set, get) => ({
       const res = await fetch(`/api/scheduled-uploads/${id}/publish-now`, { method: 'POST' });
       if (!res.ok) throw new Error("Manual publish failed");
       toast.success("Publishing triggered manually");
-      get().fetchQueue();
+
+      // Backend runs publishContent() in the background, so the row will
+      // briefly be 'uploading' and then settle into 'published' or 'failed'.
+      // Refresh once immediately so the UI flips to 'uploading' right away,
+      // then poll a handful of times so we pick up the terminal state
+      // without forcing the operator to hit Refresh manually. Stop polling
+      // as soon as we see a non-uploading status for this row.
+      await get().fetchQueue();
+
+      const pollDelaysMs = [2000, 4000, 7000, 12000, 20000];
+      for (const delay of pollDelaysMs) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        await get().fetchQueue();
+        const current = get().scheduledQueue.find((q) => q.id === id);
+        if (!current) break;
+        if (current.status !== 'uploading' && current.status !== 'queued') break;
+      }
     } catch (e: any) {
       toast.error(e.message);
+      // Even on a failed trigger, try to refresh so any server-side state
+      // change (e.g. last_error written by the publish guard) is visible.
+      get().fetchQueue();
     }
   },
 
