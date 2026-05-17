@@ -141,6 +141,172 @@ function isSimulatedVideoUrl(url: unknown): boolean {
   }
 }
 
+// --- YouTube Shorts eligibility probe ----------------------------------------
+//
+// We do a best-effort probe of the uploaded MP4 to extract width, height and
+// duration so we can: (a) log them, and (b) decide whether the file is likely
+// to be classified as a YouTube Short. This keeps the publish path additive —
+// if the probe fails for any reason we just log "unknown" and let YouTube make
+// the final call.
+//
+// The probe uses ranged HTTP GETs against the existing video URL (no buffering
+// the whole file) and a tiny zero-dependency MP4 box walker. It looks for the
+// 'moov' atom in the first 8MB of the file (where it lives for streaming-
+// optimized MP4s, including everything our /api/storage/upload pipeline
+// produces). If 'moov' is at the end of the file instead, we fall back to a
+// 4MB tail probe.
+
+interface VideoProbe {
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+}
+
+async function probeVideoFromUrl(url: string): Promise<VideoProbe | null> {
+  try {
+    const HEAD_BYTES = 8 * 1024 * 1024;
+    const headRes = await fetch(url, { headers: { Range: `bytes=0-${HEAD_BYTES - 1}` } });
+    if (!headRes.ok && headRes.status !== 206) return null;
+    const headBuf = Buffer.from(await headRes.arrayBuffer());
+    let probe = parseMp4(headBuf);
+    if (probe && (probe.width || probe.durationSeconds)) return probe;
+
+    const totalLen = parseInt(
+      headRes.headers.get('content-range')?.split('/')?.[1] || '0',
+      10
+    );
+    if (totalLen > HEAD_BYTES) {
+      const TAIL_BYTES = 4 * 1024 * 1024;
+      const start = Math.max(0, totalLen - TAIL_BYTES);
+      const tailRes = await fetch(url, { headers: { Range: `bytes=${start}-${totalLen - 1}` } });
+      if (tailRes.ok || tailRes.status === 206) {
+        const tailBuf = Buffer.from(await tailRes.arrayBuffer());
+        probe = parseMp4(tailBuf);
+        if (probe) return probe;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseMp4(buf: Buffer): VideoProbe | null {
+  let pos = 0;
+  while (pos + 8 <= buf.length) {
+    let size = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    let payloadStart = pos + 8;
+    if (size === 1) {
+      if (pos + 16 > buf.length) break;
+      const hi = buf.readUInt32BE(pos + 8);
+      const lo = buf.readUInt32BE(pos + 12);
+      size = hi * 0x100000000 + lo;
+      payloadStart = pos + 16;
+    } else if (size === 0) {
+      size = buf.length - pos;
+    }
+    if (size < 8) break;
+    if (type === 'moov') {
+      const moovEnd = Math.min(pos + size, buf.length);
+      return parseMoov(buf.subarray(payloadStart, moovEnd));
+    }
+    if (size > buf.length - pos) break;
+    pos += size;
+  }
+  return null;
+}
+
+function parseMoov(buf: Buffer): VideoProbe {
+  const out: VideoProbe = {};
+  let pos = 0;
+  while (pos + 8 <= buf.length) {
+    const size = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    if (size < 8 || pos + size > buf.length) break;
+    if (type === 'mvhd') {
+      try {
+        const version = buf[pos + 8];
+        if (version === 1) {
+          // versionFlags(4) + creation(8) + modification(8) -> timescale at +20
+          const timescale = buf.readUInt32BE(pos + 8 + 20);
+          const durHi = buf.readUInt32BE(pos + 8 + 24);
+          const durLo = buf.readUInt32BE(pos + 8 + 28);
+          const dur = durHi * 0x100000000 + durLo;
+          if (timescale > 0) out.durationSeconds = dur / timescale;
+        } else {
+          // versionFlags(4) + creation(4) + modification(4) -> timescale at +12
+          const timescale = buf.readUInt32BE(pos + 8 + 12);
+          const dur = buf.readUInt32BE(pos + 8 + 16);
+          if (timescale > 0) out.durationSeconds = dur / timescale;
+        }
+      } catch { /* ignore parse error */ }
+    } else if (type === 'trak') {
+      try {
+        const dims = findTkhdDims(buf.subarray(pos + 8, pos + size));
+        // Take the first track that has non-zero dims (audio tracks have 0,0).
+        if (dims && !out.width && !out.height) {
+          out.width = dims.width;
+          out.height = dims.height;
+        }
+      } catch { /* ignore parse error */ }
+    }
+    pos += size;
+  }
+  return out;
+}
+
+function findTkhdDims(buf: Buffer): { width: number; height: number } | null {
+  let pos = 0;
+  while (pos + 8 <= buf.length) {
+    const size = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    if (size < 8 || pos + size > buf.length) break;
+    if (type === 'tkhd') {
+      const version = buf[pos + 8];
+      // header(8) + versionFlags(4) + ... + matrix(36) + width(4) + height(4)
+      const widthHeightOffset = version === 1
+        ? pos + 8 + 4 + 8 + 8 + 4 + 4 + 8 + 8 + 2 + 2 + 2 + 2 + 36
+        : pos + 8 + 4 + 4 + 4 + 4 + 4 + 4 + 8 + 2 + 2 + 2 + 2 + 36;
+      if (widthHeightOffset + 8 > buf.length) return null;
+      // width/height are 16.16 fixed-point.
+      const w = buf.readUInt32BE(widthHeightOffset) / 65536;
+      const h = buf.readUInt32BE(widthHeightOffset + 4) / 65536;
+      if (w > 0 && h > 0) return { width: Math.round(w), height: Math.round(h) };
+    }
+    pos += size;
+  }
+  return null;
+}
+
+/**
+ * Returns true if the probe indicates the video is likely Shorts-eligible,
+ * false if it definitely isn't, and null when we couldn't probe it.
+ *
+ * Eligibility rules used here mirror the public YouTube Shorts requirements:
+ *   - Duration <= 180 seconds (3 minutes)
+ *   - Vertical or square aspect ratio (height >= width)
+ *
+ * Final classification still happens server-side at YouTube; this is just our
+ * pre-flight signal so we can warn the operator when something will obviously
+ * fall back to long-form behavior.
+ */
+function isShortsEligible(probe: VideoProbe | null): boolean | null {
+  if (!probe) return null;
+  if (probe.durationSeconds !== undefined && probe.durationSeconds > 180) return false;
+  if (probe.width !== undefined && probe.height !== undefined && probe.height < probe.width) {
+    return false;
+  }
+  if (
+    probe.width === undefined &&
+    probe.height === undefined &&
+    probe.durationSeconds === undefined
+  ) {
+    return null;
+  }
+  return true;
+}
+
 async function publishContent(uploadItem: any) {
   if (!supabase) return;
 
@@ -217,51 +383,129 @@ async function publishContent(uploadItem: any) {
 
 async function publishToYouTube(item: any) {
   const youtube = await getAuthenticatedYoutube(item.account_id);
-  
+
+  // 1. Probe the video for dimensions + duration so we can log them and check
+  //    Shorts eligibility before we hand the file to YouTube. If we can't probe
+  //    (non-MP4 host, timeout, etc.) we just continue and let YouTube classify.
+  let probe: VideoProbe | null = null;
+  if (typeof item.video_url === 'string' && item.video_url.startsWith('http')) {
+    probe = await probeVideoFromUrl(item.video_url);
+  }
+  const eligibility = isShortsEligible(probe);
+  console.log(
+    `[PUBLISH] [YouTube] ${item.id} probe -> ` +
+      `width=${probe?.width ?? 'unknown'}, height=${probe?.height ?? 'unknown'}, ` +
+      `duration=${probe?.durationSeconds !== undefined ? probe.durationSeconds.toFixed(2) + 's' : 'unknown'}, ` +
+      `shortsEligible=${eligibility === null ? 'unknown' : eligibility}`
+  );
+
+  // 2. Build a Shorts-friendly snippet. Putting #Shorts in BOTH title and
+  //    description is the strongest signal we can give without forcing a
+  //    standard-video-only field. We also keep categoryId 22 (People & Blogs)
+  //    which is the long-standing Shorts-compatible default; nothing else in
+  //    requestBody.snippet should imply long-form behavior.
+  const SHORTS_TAG = '#Shorts';
+  const baseTitle = (item.title || 'Untitled').toString();
+  const titleHasTag = /#shorts\b/i.test(baseTitle);
+  // YouTube enforces a 100-char title limit; leave room for ' #Shorts'.
+  const titleBudget = titleHasTag ? 100 : 100 - (SHORTS_TAG.length + 1);
+  const trimmedTitle = baseTitle.slice(0, titleBudget).trimEnd();
+  const finalTitle = titleHasTag ? trimmedTitle : `${trimmedTitle} ${SHORTS_TAG}`;
+
+  const baseDescription = (item.description || '').toString();
+  const descHasTag = /#shorts\b/i.test(baseDescription);
+  const hashtagLine = item.hashtags?.length
+    ? item.hashtags.map((h: string) => `#${h}`).join(' ')
+    : '';
+  const finalDescription = [
+    baseDescription,
+    descHasTag ? '' : SHORTS_TAG,
+    hashtagLine,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+    .trim();
+
+  // 3. Resolve the media body. For HTTP-hosted files we stream the response
+  //    body straight into the YouTube SDK; for local file paths we open a
+  //    read stream. This branch matches the previous behavior.
   let mediaBody: any;
   if (item.video_url.startsWith('http')) {
-     try {
-        const response = await fetch(item.video_url);
-        if (!response.ok) throw new Error(`Failed to fetch video from URL: ${item.video_url}`);
-        mediaBody = response; // node-fetch response is a readable stream in many contexts or use response.body
-        // In node-fetch v2, response.body is a Node Readable stream.
-        mediaBody = response.body;
-     } catch (e) {
-        console.error("[PUBLISH] Fetching remote video failed, trying local fallback logic...");
-        // Fallback for simulation purposes if URL is fake/simulated
-        if (item.video_url.includes('clipforge.ai')) {
-           console.warn("[PUBLISH] Simulated video URL detected. In a real environment, this would fail. Continuing with placeholder if possible.");
-           // We can't really "upload" a fake file to YouTube.
-           throw new Error("Cannot publish simulated video URL. Please upload a real video file first.");
-        }
-        throw e;
-     }
+    try {
+      const response = await fetch(item.video_url);
+      if (!response.ok) throw new Error(`Failed to fetch video from URL: ${item.video_url}`);
+      // node-fetch v2's response.body is a Node Readable stream.
+      mediaBody = response.body;
+    } catch (e) {
+      console.error('[PUBLISH] Fetching remote video failed, trying local fallback logic...');
+      // Defense-in-depth: PR #11's publishContent guard rejects simulated URLs
+      // before we ever get here, but if anything bypasses it we still refuse
+      // to push a fake URL to YouTube.
+      if (item.video_url.includes('clipforge.ai')) {
+        console.warn('[PUBLISH] Simulated video URL detected. Refusing to upload.');
+        throw new Error(
+          'Cannot publish simulated video URL. Please upload a real video file first.'
+        );
+      }
+      throw e;
+    }
   } else {
-     mediaBody = fs.createReadStream(item.video_url);
+    mediaBody = fs.createReadStream(item.video_url);
   }
-  
+
+  // 4. Hand off to YouTube. We deliberately do NOT set fields like
+  //    notifySubscribers, embeddable, license, etc. — leaving them at YouTube's
+  //    defaults keeps the upload eligible for Shorts classification. The final
+  //    short-vs-long-form decision is made by YouTube based on the bytes.
   const response = await youtube.videos.insert({
-    part: ["snippet", "status"],
+    part: ['snippet', 'status'],
     requestBody: {
       snippet: {
-        title: item.title,
-        description: `${item.description}\n\n#shorts ${item.hashtags?.map((h: string) => `#${h}`).join(' ') || ''}`,
-        categoryId: "22"
+        title: finalTitle,
+        description: finalDescription,
+        categoryId: '22',
       },
       status: {
-        privacyStatus: "public",
-        selfDeclaredMadeForKids: false
-      }
+        privacyStatus: 'public',
+        selfDeclaredMadeForKids: false,
+      },
     },
-    media: {
-      body: mediaBody
-    }
+    media: { body: mediaBody },
   });
 
-  return {
-    videoId: response.data.id,
-    videoUrl: `https://youtube.com/shorts/${response.data.id}`
+  const videoId = response.data.id;
+  console.log(
+    `[PUBLISH] [YouTube] ${item.id} upload OK -> videoId=${videoId}, ` +
+      `uploadStatus=${response.data.status?.uploadStatus ?? 'unknown'}, ` +
+      `privacyStatus=${response.data.status?.privacyStatus ?? 'unknown'}`
+  );
+
+  // 5. Build the result we persist into scheduled_uploads.publish_result.
+  //    When the probe said the file isn't Shorts-shaped we attach a warning
+  //    here rather than to last_error, because last_error is what the queue
+  //    UI surfaces as a failure and publishContent() resets it to null on
+  //    success.
+  const result: Record<string, any> = {
+    videoId,
+    videoUrl: `https://youtube.com/shorts/${videoId}`,
+    probe: probe
+      ? {
+          width: probe.width,
+          height: probe.height,
+          durationSeconds:
+            probe.durationSeconds !== undefined
+              ? Number(probe.durationSeconds.toFixed(2))
+              : undefined,
+        }
+      : null,
+    shortsEligible: eligibility,
   };
+  if (eligibility === false) {
+    const warning = 'Video may not qualify as a YouTube Short.';
+    result.warnings = [warning];
+    console.warn(`[PUBLISH] [YouTube] ${item.id} -> ${warning}`);
+  }
+  return result;
 }
 
 // Stubs for TikTok and Instagram
