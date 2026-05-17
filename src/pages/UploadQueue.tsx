@@ -9,7 +9,6 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
-  MoreVertical,
   Calendar
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
@@ -213,23 +212,14 @@ export default function UploadQueue() {
 
                     <div className="flex md:flex-col items-center justify-center gap-2 border-t-2 md:border-t-0 md:border-l-2 border-neo-border pt-4 md:pt-0 md:pl-6">
                       {item.status === 'queued' && (
-                        <>
-                          <button 
-                            onClick={() => publishNow(item.id)}
-                            className="flex-1 md:flex-none p-2.5 bg-brand-yellow text-neo-text rounded-lg font-black flex items-center justify-center gap-2 border-2 border-neo-border hover:translate-y-[-1px] active:translate-y-[1px] transition-all w-full"
-                            style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-                          >
-                            <Play size={16} fill="currentColor" />
-                            <span>Publish Now</span>
-                          </button>
-                          <button 
-                            onClick={() => cancelUpload(item.id)}
-                            className="p-2.5 bg-neo-bg hover:bg-rose-200 text-neo-text/50 hover:text-rose-600 rounded-lg border-2 border-neo-border transition-all"
-                            title="Cancel upload"
-                          >
-                            <Trash2 size={18} />
-                          </button>
-                        </>
+                        <button 
+                          onClick={() => publishNow(item.id)}
+                          className="flex-1 md:flex-none p-2.5 bg-brand-yellow text-neo-text rounded-lg font-black flex items-center justify-center gap-2 border-2 border-neo-border hover:translate-y-[-1px] active:translate-y-[1px] transition-all w-full"
+                          style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                        >
+                          <Play size={16} fill="currentColor" />
+                          <span>Publish Now</span>
+                        </button>
                       )}
                       {item.status === 'published' && item.publishResult?.videoUrl && (
                         <a 
@@ -252,9 +242,20 @@ export default function UploadQueue() {
                           <span>Retry Manually</span>
                         </button>
                       )}
-                      <button className="p-2.5 text-neo-text/40 hover:text-neo-text transition-colors">
-                        <MoreVertical size={18} />
-                      </button>
+                      {item.status !== 'uploading' && (
+                        <button 
+                          onClick={() => {
+                            const confirmed = window.confirm(
+                              `Remove "${item.title || 'this item'}" from queue?\n\nThis only removes it from ClipForge — it will NOT unpublish anything from YouTube, TikTok, or other platforms.`
+                            );
+                            if (confirmed) cancelUpload(item.id);
+                          }}
+                          className="p-2.5 bg-neo-bg hover:bg-rose-200 text-neo-text/50 hover:text-rose-600 rounded-lg border-2 border-neo-border transition-all"
+                          title="Remove from queue"
+                        >
+                          <Trash2 size={18} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
