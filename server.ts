@@ -508,12 +508,186 @@ async function publishToYouTube(item: any) {
   return result;
 }
 
-// Stubs for TikTok and Instagram
+// --- Real TikTok publish via the Content Posting API (inbox flow) -----------
+//
+// TikTok exposes two upload modes:
+//   - 'video.upload' scope -> /v2/post/publish/inbox/video/init/   (Send-to-TikTok)
+//   - 'video.publish' scope -> /v2/post/publish/video/init/        (Direct Post)
+//
+// Our existing TikTok OAuth grants 'video.upload' (see /api/auth/tiktok), so
+// the inbox flow is the correct fit. The video lands as a draft in the user's
+// TikTok Inbox; the user finishes posting from the TikTok app. We deliberately
+// do NOT change OAuth scopes here.
+//
+// Both modes accept PULL_FROM_URL, which lets TikTok pull the bytes directly
+// from our public Supabase Storage URL — no need to stream the file ourselves.
+// The source domain must be added as a Verified URL Prefix in the TikTok dev
+// console; if it isn't, TikTok returns url_ownership_unverified, which we
+// surface verbatim so the operator can fix it instead of seeing a generic
+// failure.
+
+interface TikTokAccountRow {
+  id: string;
+  access_token: string;
+  refresh_token: string | null;
+  expires_at: string | null;
+  external_id?: string | null;
+}
+
+async function getValidTikTokAccessToken(account: TikTokAccountRow): Promise<string> {
+  // Refresh ~60s before the recorded expiry to absorb clock skew. If we have no
+  // expires_at we trust whatever's on the row.
+  const expiresAtMs = account.expires_at ? new Date(account.expires_at).getTime() : 0;
+  const needsRefresh = expiresAtMs > 0 && expiresAtMs - Date.now() < 60_000;
+  if (!needsRefresh || !account.refresh_token) return account.access_token;
+
+  if (!TIKTOK_CLIENT_KEY || !TIKTOK_CLIENT_SECRET) {
+    // Without server credentials we can't refresh; fall back to the stored
+    // token and let the API surface the auth error if it's expired.
+    return account.access_token;
+  }
+
+  console.log(`[PUBLISH] [TikTok] ${account.id} access token near expiry, refreshing...`);
+  const refreshRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_key: TIKTOK_CLIENT_KEY,
+      client_secret: TIKTOK_CLIENT_SECRET,
+      grant_type: 'refresh_token',
+      refresh_token: account.refresh_token,
+    }),
+  });
+  const refreshData: any = await refreshRes.json().catch(() => ({}));
+  if (!refreshRes.ok || !refreshData?.access_token) {
+    console.warn('[PUBLISH] [TikTok] refresh failed, falling back to stored token:', refreshData?.error || refreshRes.status);
+    return account.access_token;
+  }
+
+  // Persist the refreshed credentials so subsequent publishes don't refresh
+  // again. Keep refresh_token intact if TikTok didn't return a new one.
+  if (supabase) {
+    await supabase.from('connected_accounts').update({
+      access_token: refreshData.access_token,
+      refresh_token: refreshData.refresh_token || account.refresh_token,
+      expires_at: refreshData.expires_in
+        ? new Date(Date.now() + refreshData.expires_in * 1000).toISOString()
+        : account.expires_at,
+    }).eq('id', account.id);
+  }
+  return refreshData.access_token as string;
+}
+
 async function publishToTikTok(item: any) {
-  console.log("TikTok publish logic would go here using TikTok for Business API");
-  // Simulate delay
-  await new Promise(r => setTimeout(r, 2000));
-  return { success: true, note: "TikTok publishing simulated" };
+  if (!supabase) throw new Error('Supabase is not initialized');
+  if (!item.account_id) throw new Error('No TikTok account_id on scheduled upload');
+
+  // 1. Validate the source URL. PR #11's guard in publishContent() already
+  //    rejects assets.clipforge.ai/v/* mock URLs, but we re-check shape here
+  //    so we never hand TikTok an http: or local-path string.
+  const videoUrl: unknown = item.video_url;
+  if (typeof videoUrl !== 'string' || !videoUrl.startsWith('https://')) {
+    throw new Error('TikTok publish requires a public https:// video URL');
+  }
+
+  // 2. Load the connected TikTok account and refresh the token if needed.
+  const { data: account, error: accErr } = await supabase
+    .from('connected_accounts')
+    .select('id, platform, access_token, refresh_token, expires_at, external_id')
+    .eq('id', item.account_id)
+    .single();
+  if (accErr || !account) throw new Error('TikTok account not found');
+  if (account.platform !== 'tiktok') {
+    throw new Error(`Expected TikTok account, found platform=${account.platform}`);
+  }
+  const accessToken = await getValidTikTokAccessToken(account as TikTokAccountRow);
+
+  // 3. Init the upload. With 'video.upload' scope this is the inbox endpoint;
+  //    PULL_FROM_URL tells TikTok to fetch the file from our Supabase URL.
+  console.log(`[PUBLISH] [TikTok] ${item.id} init upload for ${videoUrl}`);
+  const initRes = await fetch('https://open.tiktokapis.com/v2/post/publish/inbox/video/init/', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+    },
+    body: JSON.stringify({
+      source_info: {
+        source: 'PULL_FROM_URL',
+        video_url: videoUrl,
+      },
+    }),
+  });
+  const initData: any = await initRes.json().catch(() => ({}));
+  console.log(`[PUBLISH] [TikTok] ${item.id} init response:`, JSON.stringify(initData));
+
+  const initErr = initData?.error;
+  if (!initRes.ok || (initErr?.code && initErr.code !== 'ok')) {
+    // Surface TikTok's machine-readable code + human message so the queue UI's
+    // last_error is actionable. Common ones we expect operators to hit:
+    //   - url_ownership_unverified: domain not verified in TikTok dev console
+    //   - access_token_invalid / scope_not_authorized: reconnect TikTok
+    //   - spam_risk_*: TikTok rate-limited the account
+    const code = initErr?.code || `http_${initRes.status}`;
+    const message = initErr?.message || 'Unknown TikTok init error';
+    throw new Error(`TikTok upload failed: ${code} - ${message}`);
+  }
+
+  const publishId: string | undefined = initData?.data?.publish_id;
+  if (!publishId) {
+    throw new Error('TikTok upload failed: no publish_id returned');
+  }
+
+  // 4. Poll status until terminal or until our budget runs out. We don't fail
+  //    if polling times out — the upload was accepted by TikTok at this point,
+  //    it's just still processing on their side. The user will see it land in
+  //    their TikTok Inbox shortly.
+  let status: string | undefined;
+  let failReason: string | undefined;
+  let lastStatusPayload: any = null;
+  const POLL_DEADLINE = Date.now() + 30_000;
+  const POLL_INTERVAL = 3000;
+  while (Date.now() < POLL_DEADLINE) {
+    await new Promise((r) => setTimeout(r, POLL_INTERVAL));
+    const statusRes = await fetch('https://open.tiktokapis.com/v2/post/publish/status/fetch/', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: JSON.stringify({ publish_id: publishId }),
+    });
+    const statusData: any = await statusRes.json().catch(() => ({}));
+    lastStatusPayload = statusData;
+    status = statusData?.data?.status;
+    failReason = statusData?.data?.fail_reason;
+    console.log(
+      `[PUBLISH] [TikTok] ${item.id} status poll: status=${status || 'unknown'}, fail_reason=${failReason || 'none'}`
+    );
+    // TikTok terminal states. SEND_TO_USER_INBOX is the success state for the
+    // inbox flow (PUBLISH_COMPLETE applies to the Direct Post flow, but we
+    // honor it for forward compatibility).
+    if (status === 'SEND_TO_USER_INBOX' || status === 'PUBLISH_COMPLETE') break;
+    if (status === 'FAILED') {
+      throw new Error(`TikTok publish failed: ${failReason || 'unknown reason'}`);
+    }
+  }
+
+  console.log(
+    `[PUBLISH] [TikTok] ${item.id} final -> publish_id=${publishId}, status=${status || 'pending'}`
+  );
+
+  return {
+    publishId,
+    status: status || 'PROCESSING',
+    note:
+      status === 'SEND_TO_USER_INBOX'
+        ? 'Sent to TikTok Inbox; user must finish posting from the TikTok app'
+        : status === 'PUBLISH_COMPLETE'
+        ? 'Published to TikTok'
+        : 'TikTok accepted the upload; final status pending',
+    raw: lastStatusPayload?.data ?? null,
+  };
 }
 
 async function publishToInstagram(item: any) {
