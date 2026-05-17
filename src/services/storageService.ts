@@ -4,9 +4,14 @@
  */
 
 /**
- * Storage Service Abstraction
- * Currently simulates a Cloudflare R2 (S3-compatible) upload flow.
- * In production, this would use S3 Presigned URLs or the AWS SDK.
+ * Storage Service
+ *
+ * Streams a user-selected video file to the backend's
+ * `POST /api/uploads/video` endpoint, which in turn persists it to Supabase
+ * Storage and returns a public HTTPS URL. The exported API surface
+ * (`uploadVideo`, `generateThumbnail`, `UploadProgress`,
+ * `ProgressCallback`) is intentionally unchanged so existing callers like
+ * `UploadCenter.tsx` keep working without modification.
  */
 
 export interface UploadProgress {
@@ -18,63 +23,77 @@ export interface UploadProgress {
 export type ProgressCallback = (progress: UploadProgress) => void;
 
 class StorageService {
-  private bucketUrl = 'https://assets.clipforge.ai';
-
   /**
-   * Simulates uploading a file to an object storage bucket (e.g., Cloudflare R2)
-   * 
-   * @param file The file to upload
-   * @param onProgress Callback for upload progress updates
-   * @returns The public URL of the uploaded file
+   * Upload a video file to the backend and resolve with the public URL of
+   * the stored file. Uses XMLHttpRequest specifically because we need real
+   * `xhr.upload.onprogress` events to drive the existing UI progress bar -
+   * `fetch()` does not yet expose upload progress.
    */
   async uploadVideo(file: File, onProgress?: ProgressCallback): Promise<string> {
-    const totalSize = file.size;
-    let loaded = 0;
+    const backendBase = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '');
+    const endpoint = `${backendBase}/api/uploads/video`;
 
-    // Simulate pre-signed URL generation delay
-    await new Promise(resolve => setTimeout(resolve, 500));
+    return new Promise<string>((resolve, reject) => {
+      const formData = new FormData();
+      formData.append('video', file);
 
-    return new Promise((resolve, reject) => {
-      const interval = setInterval(() => {
-        // Increase progress by 5-15% each step
-        const step = Math.floor(Math.random() * (totalSize * 0.15)) + (totalSize * 0.05);
-        loaded = Math.min(loaded + step, totalSize);
-        
-        if (onProgress) {
-          onProgress({
-            loaded,
-            total: totalSize,
-            percentage: Math.round((loaded / totalSize) * 100)
-          });
-        }
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', endpoint, true);
 
-        if (loaded >= totalSize) {
-          clearInterval(interval);
-          
-          // Generate a unique path for the video
-          const fileExtension = file.name.split('.').pop() || 'mp4';
-          const uniqueId = Math.random().toString(36).substring(2, 11);
-          const videoUrl = `${this.bucketUrl}/v/${uniqueId}.${fileExtension}`;
-          
-          resolve(videoUrl);
-        }
-      }, 300);
-
-      // Simulate a random failure (1% chance)
-      if (Math.random() < 0.01) {
-        clearInterval(interval);
-        reject(new Error('Storage connection lost during upload.'));
+      if (onProgress) {
+        xhr.upload.onprogress = (event) => {
+          if (!event.lengthComputable) return;
+          const total = event.total || file.size;
+          const loaded = event.loaded;
+          const percentage = total > 0 ? Math.round((loaded / total) * 100) : 0;
+          onProgress({ loaded, total, percentage });
+        };
       }
+
+      xhr.onload = () => {
+        const status = xhr.status;
+        const rawBody = xhr.responseText;
+        let parsed: any = null;
+        try {
+          parsed = rawBody ? JSON.parse(rawBody) : null;
+        } catch {
+          parsed = null;
+        }
+
+        if (status >= 200 && status < 300) {
+          const videoUrl = parsed?.videoUrl;
+          if (typeof videoUrl === 'string' && videoUrl.length > 0) {
+            resolve(videoUrl);
+          } else {
+            reject(new Error('Upload succeeded but server returned no videoUrl.'));
+          }
+          return;
+        }
+
+        const message =
+          (parsed && (parsed.error || parsed.message)) ||
+          `Upload failed (${status})`;
+        reject(new Error(message));
+      };
+
+      xhr.onerror = () => {
+        reject(new Error('Network error during video upload'));
+      };
+
+      xhr.send(formData);
     });
   }
 
   /**
-   * Simulated thumbnail generation from a video file
+   * Returns a placeholder thumbnail URL. Real frame extraction is out of
+   * scope for the upload pipeline feature.
+   *
+   * TODO: Replace this with real frame extraction (e.g. capture a frame via
+   * an offscreen <video>+<canvas>, or hand off to a server-side worker that
+   * writes a JPG into the same Supabase Storage bucket).
    */
-  async generateThumbnail(videoFile: File): Promise<string> {
-    // In a real app, you might use a canvas to capture a frame or a server-side worker
-    // For now, we return a nice placeholder that looks related
-    await new Promise(resolve => setTimeout(resolve, 800));
+  async generateThumbnail(_videoFile: File): Promise<string> {
+    await new Promise((resolve) => setTimeout(resolve, 100));
     return `https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=800&q=80`;
   }
 }

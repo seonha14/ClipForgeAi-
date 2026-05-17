@@ -26,6 +26,7 @@ import { cn } from '../lib/utils';
 import { useStore } from '../store/useStore';
 import { storageService } from '../services/storageService';
 import { combineDateAndTime } from '../lib/dateUtils';
+import { isSimulatedVideoUrl, SIMULATED_VIDEO_ERROR } from '../lib/uploadValidation';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -116,6 +117,17 @@ export default function UploadCenter() {
         });
         finalThumbnailUrl = await storageService.generateThumbnail(videoFile);
         toast.success('Video ready for distribution', { id: 'storage-upload' });
+      }
+
+      // Defensive guard: even though the backend should always return a real
+      // public Storage URL, refuse to schedule anything if a simulated/placeholder
+      // URL slipped through. This keeps downstream publishers (YouTube/TikTok)
+      // from receiving an unusable video_url.
+      if (videoFile && isSimulatedVideoUrl(finalVideoUrl)) {
+        toast.error(SIMULATED_VIDEO_ERROR, { id: 'storage-upload' });
+        setIsUploading(false);
+        setUploadProgress(0);
+        return;
       }
 
       const contentId = Math.random().toString(36).substr(2, 9);

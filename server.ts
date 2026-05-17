@@ -20,6 +20,10 @@ const app = express();
 const PORT = 3000;
 const upload = multer({ dest: 'uploads/' });
 
+// Supabase Storage bucket where uploaded videos are stored. Override via
+// SUPABASE_VIDEO_BUCKET if the bucket name needs to differ per environment.
+const VIDEO_BUCKET = process.env.SUPABASE_VIDEO_BUCKET || 'videos';
+
 // Supabase Admin Client
 let supabase: any = null;
 try {
@@ -31,6 +35,36 @@ try {
   }
 } catch (e) {
   console.error("Failed to initialize Supabase Admin:", e);
+}
+
+/**
+ * Best-effort: ensure the public Supabase Storage bucket used for uploaded
+ * videos exists. Safe to call repeatedly because Supabase returns an
+ * "already exists" error that we swallow. Never throws or crashes startup if
+ * Storage is misconfigured (missing service-role key, network issue, etc.) -
+ * uploads will simply fail later with a clear 500 from the upload handler.
+ */
+async function ensureVideoBucket() {
+  if (!supabase) return;
+  try {
+    const { error } = await supabase.storage.createBucket(VIDEO_BUCKET, {
+      public: true,
+      fileSizeLimit: '500MB',
+      allowedMimeTypes: ['video/*'],
+    });
+    if (error) {
+      const msg = (error.message || '').toLowerCase();
+      if (msg.includes('already exists') || msg.includes('duplicate')) {
+        console.log(`[STORAGE] Video bucket '${VIDEO_BUCKET}' already exists.`);
+      } else {
+        console.warn(`[STORAGE] Could not auto-create bucket '${VIDEO_BUCKET}':`, error.message || error);
+      }
+    } else {
+      console.log(`[STORAGE] Created public video bucket '${VIDEO_BUCKET}'.`);
+    }
+  } catch (e: any) {
+    console.warn(`[STORAGE] Bucket bootstrap failed for '${VIDEO_BUCKET}':`, e?.message || e);
+  }
 }
 
 // Google OAuth Client
@@ -1147,6 +1181,69 @@ app.get("/api/youtube/analytics/videos/:id", async (req, res) => {
     }
 });
 
+// Generic Video Upload to Supabase Storage
+app.post("/api/uploads/video", upload.single("video"), async (req, res) => {
+  if (!supabase) {
+    if (req.file) {
+      try { fs.unlinkSync(req.file.path); } catch (cleanupErr) { console.warn("[UPLOAD] Failed to clean up temp file after 503:", cleanupErr); }
+    }
+    return res.status(503).json({ error: "Storage offline: Supabase Admin client is not configured" });
+  }
+
+  if (!req.file) {
+    return res.status(400).json({ error: "No video file provided" });
+  }
+
+  const tempPath = req.file.path;
+  try {
+    // Sanitise the original filename: strip any path separators and limit to a
+    // safe character set so it cannot escape the destination prefix.
+    const rawName = req.file.originalname || '';
+    const noPath = rawName.replace(/[\\/]/g, '');
+    const sanitizedName = noPath.replace(/[^A-Za-z0-9._-]/g, '_') || 'video.mp4';
+
+    const randomId = Math.random().toString(36).slice(2, 10);
+    const destPath = `uploads/${Date.now()}-${randomId}-${sanitizedName}`;
+
+    const buffer = fs.readFileSync(tempPath);
+    const contentType = req.file.mimetype || 'video/mp4';
+
+    const { error: uploadError } = await supabase.storage
+      .from(VIDEO_BUCKET)
+      .upload(destPath, buffer, { contentType, upsert: false });
+
+    if (uploadError) {
+      console.error("[UPLOAD] Supabase Storage upload failed:", uploadError);
+      return res.status(500).json({ error: uploadError.message || "Failed to upload to storage" });
+    }
+
+    const { data: publicData } = supabase.storage.from(VIDEO_BUCKET).getPublicUrl(destPath);
+    const videoUrl = publicData?.publicUrl;
+    if (!videoUrl) {
+      console.error("[UPLOAD] Supabase Storage returned no public URL for", destPath);
+      return res.status(500).json({ error: "Storage did not return a public URL" });
+    }
+
+    return res.json({
+      success: true,
+      videoUrl,
+      path: destPath,
+      mimeType: contentType,
+      size: req.file.size,
+    });
+  } catch (e: any) {
+    console.error("[UPLOAD] Unexpected error during video upload:", e);
+    return res.status(500).json({ error: e?.message || "Unexpected upload error" });
+  } finally {
+    try {
+      fs.unlinkSync(tempPath);
+    } catch (cleanupErr) {
+      // Never let cleanup failures escape - they are best-effort.
+      console.warn("[UPLOAD] Failed to remove temp file", tempPath, ":", cleanupErr);
+    }
+  }
+});
+
 // 3. YouTube Shorts Upload
 app.post("/api/youtube/upload", upload.single("video"), async (req, res) => {
   if (!supabase || !oauth2Client) {
@@ -1494,6 +1591,9 @@ app.get("/api/health", async (req, res) => {
 
 async function startServer() {
   try {
+    // Best-effort bucket bootstrap. Never blocks startup if Storage is misconfigured.
+    await ensureVideoBucket();
+
     if (process.env.NODE_ENV !== "production") {
       const vite = await createViteServer({
         server: { middlewareMode: true },

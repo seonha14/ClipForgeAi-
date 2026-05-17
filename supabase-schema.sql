@@ -61,3 +61,5 @@ CREATE TABLE IF NOT EXISTS public.content_platform_analytics (
 
 CREATE INDEX IF NOT EXISTS idx_platform_snapshots_acc ON public.platform_analytics_snapshots (account_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_content_platform_analytics_acc ON public.content_platform_analytics (account_id, posted_at DESC);
+
+-- Storage: A public bucket named 'videos' (override via SUPABASE_VIDEO_BUCKET env var) is auto-created on server startup if it does not exist. Supabase Storage admin permissions on the service-role key are required.
