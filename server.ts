@@ -2415,44 +2415,102 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
             return res.redirect("/settings?error=instagram_no_pages&detail=" + encodeURIComponent("No Facebook Pages found. Instagram Business/Creator accounts must be linked to a Facebook Page."));
         }
 
-        // 4. Find the Instagram Business Account linked to the first page
+        // 4. Find the Instagram Business/Creator Account linked to Facebook Pages
+        // We check both `instagram_business_account` and `connected_instagram_account`
+        // fields. The former covers Business accounts, the latter covers Creator accounts
+        // that may not expose the business field.
         let igAccountId: string | null = null;
         let igUsername: string | null = null;
         let igProfilePic: string | null = null;
         let linkedPageId: string | null = null;
+        let discoveryField: string | null = null;
+        let pageAccessTokenUsed: string | null = null;
+        const checkedPageNames: string[] = [];
+        let graphApiErrors: string[] = [];
 
         for (const page of pagesData.data) {
-            console.log(`[Instagram] Checking page: ${page.name} (${page.id})`);
-            const igRes = await fetch(
-                `https://graph.facebook.com/v21.0/${page.id}?fields=instagram_business_account&access_token=${accessToken}`,
-                { method: "GET" }
-            );
-            const igData: any = await igRes.json();
+            checkedPageNames.push(page.name || page.id);
+            // Use the page access token if available from /me/accounts, fall back to user token
+            const pageToken = page.access_token || accessToken;
+            const hasPageToken = !!page.access_token;
+            console.log(`[Instagram] Checking page: ${page.name} (${page.id}), has page access_token: ${hasPageToken}`);
 
-            if (igData.instagram_business_account?.id) {
-                igAccountId = igData.instagram_business_account.id;
-                linkedPageId = page.id;
-                console.log(`[Instagram] Found Instagram Business Account: ${igAccountId} on page ${page.name}`);
-                break;
+            try {
+                const igRes = await fetch(
+                    `https://graph.facebook.com/v23.0/${page.id}?fields=name,instagram_business_account,connected_instagram_account&access_token=${pageToken}`,
+                    { method: "GET" }
+                );
+                const igData: any = await igRes.json();
+
+                // Log the full response excluding access tokens for debugging
+                const safeLog = { ...igData };
+                if (safeLog.access_token) safeLog.access_token = '[REDACTED]';
+                console.log(`[Instagram] Graph API response for page ${page.name} (${page.id}):`, JSON.stringify(safeLog));
+                console.log(`[Instagram]   instagram_business_account exists: ${!!igData.instagram_business_account?.id}`);
+                console.log(`[Instagram]   connected_instagram_account exists: ${!!igData.connected_instagram_account?.id}`);
+
+                if (igData.error) {
+                    const errMsg = `Page "${page.name}": ${igData.error.message || JSON.stringify(igData.error)}`;
+                    graphApiErrors.push(errMsg);
+                    console.warn(`[Instagram] Graph API error for page ${page.name}:`, igData.error);
+                    continue;
+                }
+
+                // Primary: check instagram_business_account
+                if (igData.instagram_business_account?.id) {
+                    igAccountId = igData.instagram_business_account.id;
+                    linkedPageId = page.id;
+                    discoveryField = 'instagram_business_account';
+                    pageAccessTokenUsed = pageToken;
+                    console.log(`[Instagram] Found IG account via instagram_business_account: ${igAccountId} on page ${page.name}`);
+                    break;
+                }
+
+                // Fallback: check connected_instagram_account
+                if (igData.connected_instagram_account?.id) {
+                    igAccountId = igData.connected_instagram_account.id;
+                    linkedPageId = page.id;
+                    discoveryField = 'connected_instagram_account';
+                    pageAccessTokenUsed = pageToken;
+                    console.log(`[Instagram] Found IG account via connected_instagram_account: ${igAccountId} on page ${page.name}`);
+                    break;
+                }
+            } catch (pageErr: any) {
+                const errMsg = `Page "${page.name}": fetch error - ${pageErr.message || 'unknown'}`;
+                graphApiErrors.push(errMsg);
+                console.error(`[Instagram] Error fetching IG account for page ${page.name}:`, pageErr.message);
+                continue;
             }
         }
 
         if (!igAccountId) {
-            console.error("[Instagram] No Instagram Business Account linked to any Facebook Page");
-            return res.redirect("/settings?error=instagram_no_business_account&detail=" + encodeURIComponent("No Instagram Business/Creator account found linked to your Facebook Pages. Please connect your Instagram account to a Facebook Page first."));
+            const pageCount = pagesData.data.length;
+            const pageNamesList = checkedPageNames.join(', ');
+            const errorSummary = graphApiErrors.length > 0
+                ? ` Graph API errors: ${graphApiErrors.join('; ')}`
+                : '';
+            const detailMessage = `Facebook Pages found (${pageCount}): ${pageNamesList}, but no instagram_business_account or connected_instagram_account was returned by Meta Graph API.${errorSummary}`;
+            console.error(`[Instagram] ${detailMessage}`);
+            return res.redirect("/settings?error=instagram_no_business_account&detail=" + encodeURIComponent(detailMessage));
         }
 
-        // 5. Fetch Instagram account info
+        console.log(`[Instagram] Discovery complete: IG account ${igAccountId} found via '${discoveryField}' on page ${linkedPageId}`);
+
+        // 5. Fetch Instagram account info using the page access token
+        const tokenForIgInfo = pageAccessTokenUsed || accessToken;
         console.log("[Instagram] Fetching Instagram account info...");
         const igInfoRes = await fetch(
-            `https://graph.facebook.com/v21.0/${igAccountId}?fields=id,username,name,profile_picture_url,followers_count,media_count&access_token=${accessToken}`,
+            `https://graph.facebook.com/v23.0/${igAccountId}?fields=id,username,name,profile_picture_url,account_type&access_token=${tokenForIgInfo}`,
             { method: "GET" }
         );
         const igInfo: any = await igInfoRes.json();
 
+        if (igInfo.error) {
+            console.warn("[Instagram] Error fetching IG profile info:", igInfo.error);
+        }
         igUsername = igInfo.username || igInfo.name || "Instagram Account";
         igProfilePic = igInfo.profile_picture_url || null;
-        console.log(`[Instagram] Account info: @${igUsername}, followers: ${igInfo.followers_count || 0}`);
+        console.log(`[Instagram] Account info: @${igUsername}, account_type: ${igInfo.account_type || 'unknown'}`);
 
         // 6. Save to Supabase
         if (!supabase) {
