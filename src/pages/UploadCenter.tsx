@@ -155,7 +155,13 @@ export default function UploadCenter() {
     }));
   };
 
+  // Guard against double-submission (rapid clicks or slow network).
+  const isSubmittingRef = useRef(false);
+
   const handleUpload = async (asDraft = false) => {
+    // Prevent duplicate submissions from rapid clicks or slow network.
+    if (isSubmittingRef.current) return;
+
     if (!videoFile && !isReusingMedia && !asDraft) {
       toast.error('Please select a video file');
       return;
@@ -174,14 +180,44 @@ export default function UploadCenter() {
       return;
     }
 
+    // Schedule time guardrail: must be at least 5 minutes in the future.
+    if (!asDraft && sharedScheduledAt) {
+      const scheduledDate = new Date(sharedScheduledAt);
+      const minAllowed = new Date(Date.now() + 5 * 60 * 1000);
+      if (scheduledDate < minAllowed) {
+        toast.error('Schedule time must be at least 5 minutes ahead.');
+        return;
+      }
+    }
+
+    // Check that every selected platform has a connected account before
+    // entering the async path — fail fast with an actionable message.
+    if (!asDraft) {
+      const missingAccounts: string[] = [];
+      for (const platform of formData.platforms) {
+        const accountId = selectedAccounts[platform] || accounts.find(a => a.platform === platform)?.id;
+        if (!accountId) missingAccounts.push(platform);
+      }
+      if (missingAccounts.length === formData.platforms.length) {
+        toast.error(`No connected account for: ${missingAccounts.join(', ')}. Connect an account first.`);
+        return;
+      }
+    }
+
+    isSubmittingRef.current = true;
+    // For repurpose mode we don't show upload progress — use a separate
+    // "scheduling" state so the UI differentiates between a real upload and
+    // a lightweight schedule-only call.
+    const isRepurposeSubmit = isReusingMedia && !videoFile;
     setIsUploading(true);
-    setUploadProgress(0);
+    setUploadProgress(isRepurposeSubmit ? -1 : 0); // -1 signals "no progress bar"
 
     try {
       let finalVideoUrl = '';
       let finalThumbnailUrl = formData.thumbnailUrl;
 
       if (videoFile) {
+        // Normal upload path — show real progress.
         toast.loading('Uploading video to processing server...', { id: 'storage-upload' });
         finalVideoUrl = await storageService.uploadVideo(videoFile, (p) => {
           setUploadProgress(p.percentage);
@@ -189,13 +225,10 @@ export default function UploadCenter() {
         finalThumbnailUrl = await storageService.generateThumbnail(videoFile);
         toast.success('Video ready for distribution', { id: 'storage-upload' });
       } else if (isReusingMedia && reusedMediaUrl) {
-        // Repurpose path: reuse the existing Supabase Storage object the
-        // Library row already points at. No re-upload, no thumbnail
-        // regeneration — both are inherited from the original content.
+        // Repurpose path: reuse the existing Supabase Storage URL. NO
+        // re-upload, NO thumbnail regeneration, NO progress simulation.
         finalVideoUrl = reusedMediaUrl;
-        toast.success('Reusing existing media from Content Library', {
-          id: 'storage-upload',
-        });
+        // Keep existing thumbnail from the form (pre-filled from Library).
       }
 
       const contentId = Math.random().toString(36).substr(2, 9);
@@ -233,7 +266,7 @@ export default function UploadCenter() {
       for (const platform of formData.platforms) {
         const accountId = selectedAccounts[platform] || accounts.find(a => a.platform === platform)?.id;
         if (!accountId) {
-          schedulingResults.push({ platform, success: false, error: `No account connected for ${platform}` });
+          schedulingResults.push({ platform, success: false, error: `No connected account for ${platform}` });
           continue;
         }
 
@@ -252,7 +285,8 @@ export default function UploadCenter() {
           });
           schedulingResults.push({ platform, success: true });
         } catch (schedErr: any) {
-          schedulingResults.push({ platform, success: false, error: schedErr?.message || 'Scheduling failed' });
+          const errMsg = schedErr?.message || 'Unknown scheduling error';
+          schedulingResults.push({ platform, success: false, error: errMsg });
         }
       }
 
@@ -263,7 +297,7 @@ export default function UploadCenter() {
         // ALL platforms failed — do NOT create a Library item. Keep user
         // on the form with state intact so they can retry.
         const reasons = failed.map(f => `${f.platform}: ${f.error}`).join('; ');
-        toast.error(`Scheduling failed for all platforms. ${reasons}`);
+        toast.error(`Scheduling failed — ${reasons}`);
         // Don't reset form — let user retry
         return;
       }
@@ -277,8 +311,9 @@ export default function UploadCenter() {
 
       if (failed.length > 0) {
         // Partial success — inform user which platforms failed.
-        const failedNames = failed.map(f => f.platform).join(', ');
-        toast.error(`Scheduling failed for: ${failedNames}. Successfully queued on: ${succeeded.map(r => r.platform).join(', ')}.`);
+        const failedNames = failed.map(f => `${f.platform}: ${f.error}`).join('; ');
+        toast.error(`Partial failure — ${failedNames}`);
+        toast.success(`Queued on: ${succeeded.map(r => r.platform).join(', ')}`);
       } else {
         toast.success('Content queued for distribution!');
       }
@@ -292,10 +327,14 @@ export default function UploadCenter() {
       setRepurposeMeta(null);
     } catch (error) {
       console.error('Upload error:', error);
-      toast.error(error instanceof Error ? error.message : 'Upload failed');
+      const msg = error instanceof Error ? error.message : 'Upload failed';
+      toast.error(msg.includes('fetch') || msg.includes('network')
+        ? `Network error — please check your connection and retry.`
+        : msg);
     } finally {
       setIsUploading(false);
       setUploadProgress(0);
+      isSubmittingRef.current = false;
     }
   };
 
@@ -616,7 +655,9 @@ export default function UploadCenter() {
                 {isUploading ? (
                   <>
                     <Loader2 className="animate-spin" size={20} />
-                    Uploading {Math.round(uploadProgress)}%
+                    {uploadProgress === -1
+                      ? 'Preparing schedule…'
+                      : `Uploading ${Math.round(uploadProgress)}%`}
                   </>
                 ) : (
                   <>
@@ -656,9 +697,10 @@ export default function UploadCenter() {
         </div>
       </div>
 
-       {/* Progress HUD Overlay */}
+       {/* Progress HUD Overlay — only shown during real file uploads,
+           NOT during repurpose scheduling (uploadProgress === -1). */}
        <AnimatePresence>
-        {isUploading && (
+        {isUploading && uploadProgress >= 0 && (
           <motion.div 
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -668,7 +710,7 @@ export default function UploadCenter() {
           >
             <div className="flex items-center justify-between mb-4">
               <h4 className="text-sm font-black flex items-center gap-2 text-neo-text">
-                 <Loader2 className="animate-spin text-brand-cyan" size={16} /> Processing Video
+                 <Loader2 className="animate-spin text-brand-cyan" size={16} /> Uploading Video
               </h4>
               <span className="text-xs font-mono text-brand-cyan">{Math.round(uploadProgress)}%</span>
             </div>
@@ -679,7 +721,28 @@ export default function UploadCenter() {
                  className="h-full bg-brand-yellow" 
                />
             </div>
-            <p className="text-[10px] text-neo-text/50 text-center italic">"Simulating Cloudflare R2 Edge distribution..."</p>
+            <p className="text-[10px] text-neo-text/50 text-center italic">Uploading to storage...</p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Repurpose scheduling indicator — lightweight toast-style overlay */}
+      <AnimatePresence>
+        {isUploading && uploadProgress === -1 && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            className="fixed bottom-8 right-8 z-50 w-80 bg-neo-surface border-3 border-neo-border p-6 rounded-lg"
+            style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+          >
+            <div className="flex items-center gap-3">
+              <Loader2 className="animate-spin text-brand-cyan shrink-0" size={20} />
+              <div>
+                <h4 className="text-sm font-black text-neo-text">Reusing existing media…</h4>
+                <p className="text-[10px] text-neo-text/50 mt-1">Scheduling without re-upload</p>
+              </div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
