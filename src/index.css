@@ -163,3 +163,72 @@
     border-width: 3px;
   }
 }
+
+/* ─── Micro-animation utilities ─────────────────────────────────────── */
+@layer utilities {
+  /* Hover lift for interactive cards */
+  .hover-lift {
+    transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 180ms ease;
+  }
+  .hover-lift:hover {
+    transform: translateY(-2px);
+  }
+  .hover-lift:active {
+    transform: translateY(1px);
+  }
+
+  /* Button press scale */
+  .press-scale {
+    transition: transform 120ms ease;
+  }
+  .press-scale:active {
+    transform: scale(0.96);
+  }
+
+  /* Skeleton shimmer animation */
+  .skeleton-shimmer {
+    background: linear-gradient(
+      90deg,
+      var(--color-neo-bg) 0%,
+      #f5f0dc 40%,
+      var(--color-neo-bg) 80%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.5s ease-in-out infinite;
+  }
+  @keyframes shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+}
+
+/* ─── Mobile typography refinements ─────────────────────────────────── */
+@media (max-width: 768px) {
+  body {
+    font-size: 15px;
+    line-height: 1.6;
+  }
+}
+
+/* ─── Premium CTA glow ──────────────────────────────────────────────── */
+.cta-glow {
+  position: relative;
+  overflow: visible;
+}
+.cta-glow::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #facc15 0%, #fb923c 100%);
+  opacity: 0;
+  z-index: -1;
+  filter: blur(8px);
+  transition: opacity 200ms ease;
+}
+.cta-glow:hover::after {
+  opacity: 0.4;
+}
+.cta-glow:active::after {
+  opacity: 0.2;
+}
