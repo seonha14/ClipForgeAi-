@@ -1038,10 +1038,185 @@ async function publishToTikTok(item: any) {
 }
 
 async function publishToInstagram(item: any) {
-  console.log("Instagram Reels publish logic would go here using Graph API");
-  // Simulate delay
-  await new Promise(r => setTimeout(r, 2000));
-  return { success: true, note: "Instagram Reels publishing simulated" };
+  if (!supabase) throw new Error('Supabase is not initialized');
+  if (!item.account_id) throw new Error('No Instagram account_id on scheduled upload');
+
+  // 1. Validate the video URL. Instagram Graph API requires a publicly
+  //    accessible HTTPS URL that Meta's servers can fetch. Localhost, private
+  //    Supabase URLs, or signed temporary URLs will be rejected.
+  const videoUrl: unknown = item.video_url;
+  if (typeof videoUrl !== 'string' || !videoUrl.startsWith('https://')) {
+    throw new Error('Instagram requires a public https:// video URL accessible by Meta Graph API.');
+  }
+  if (videoUrl.includes('localhost') || videoUrl.includes('127.0.0.1')) {
+    throw new Error('Instagram requires a public video_url accessible by Meta Graph API. Localhost URLs are not supported.');
+  }
+
+  // 2. Load the connected Instagram account.
+  const { data: account, error: accErr } = await supabase
+    .from('connected_accounts')
+    .select('id, platform, access_token, external_id, expires_at')
+    .eq('id', item.account_id)
+    .single();
+  if (accErr || !account) throw new Error('Instagram account not found');
+  if (account.platform !== 'instagram') {
+    throw new Error(`Expected Instagram account, found platform=${account.platform}`);
+  }
+  if (!account.access_token) {
+    throw new Error('Instagram account has no access token. Please reconnect.');
+  }
+
+  const igUserId = account.external_id;
+  if (!igUserId) {
+    throw new Error('Instagram account missing external_id (IG User ID). Please reconnect.');
+  }
+
+  const accessToken = account.access_token;
+
+  // Check if token might be expired
+  if (account.expires_at) {
+    const expiresAt = new Date(account.expires_at).getTime();
+    if (expiresAt > 0 && expiresAt < Date.now()) {
+      throw new Error('Instagram access token is expired. Please reconnect or refresh the token.');
+    }
+  }
+
+  console.log(`[PUBLISH] [Instagram] ${item.id} starting Reels publish for IG user ${igUserId}`);
+
+  // 3. Build caption from title, description, and hashtags.
+  const title = (item.title || '').toString().trim();
+  const description = (item.description || '').toString().trim();
+  const tags: string[] = Array.isArray(item.hashtags) ? item.hashtags : [];
+  const tagLine = tags
+    .map((t: string) => `#${String(t).trim().replace(/^#+/, '')}`)
+    .filter(Boolean)
+    .join(' ');
+  const captionParts = [title, description, tagLine].filter(Boolean);
+  const caption = captionParts.join('\n\n').trim().slice(0, 2200); // Instagram caption limit
+
+  // 4. Create media container (Reels).
+  //    POST /{ig-user-id}/media with media_type=REELS
+  console.log(`[PUBLISH] [Instagram] ${item.id} creating media container...`);
+  const containerParams = new URLSearchParams({
+    media_type: 'REELS',
+    video_url: videoUrl,
+    caption: caption,
+    share_to_feed: 'true',
+    access_token: accessToken,
+  });
+
+  const containerRes = await fetch(
+    `https://graph.facebook.com/v23.0/${igUserId}/media`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: containerParams,
+    }
+  );
+  const containerData: any = await containerRes.json().catch(() => ({}));
+
+  if (!containerRes.ok || containerData.error) {
+    const errMsg = containerData?.error?.message || `HTTP ${containerRes.status}`;
+    const errCode = containerData?.error?.code || 'unknown';
+    const errSubcode = containerData?.error?.error_subcode || '';
+    console.error(
+      `[PUBLISH] [Instagram] ${item.id} container creation failed:\n` +
+      `  code=${errCode}, subcode=${errSubcode}\n` +
+      `  message: ${errMsg}`
+    );
+    throw new Error(`Instagram container creation failed: ${errMsg}`);
+  }
+
+  const creationId = containerData?.id;
+  if (!creationId) {
+    console.error(`[PUBLISH] [Instagram] ${item.id} no creation_id in response:`, JSON.stringify(containerData));
+    throw new Error('Instagram container creation returned no creation_id');
+  }
+  console.log(`[PUBLISH] [Instagram] ${item.id} container created -> creation_id=${creationId}`);
+
+  // 5. Poll container processing status.
+  //    Instagram processes uploaded video asynchronously. We poll until
+  //    status_code is FINISHED (ready to publish) or ERROR (failed).
+  const POLL_DEADLINE = Date.now() + 120_000; // 2 minutes max
+  const POLL_INTERVAL = 5000; // 5 seconds between polls
+  let statusCode: string | undefined;
+  let statusMessage: string | undefined;
+
+  while (Date.now() < POLL_DEADLINE) {
+    await new Promise((r) => setTimeout(r, POLL_INTERVAL));
+
+    const statusRes = await fetch(
+      `https://graph.facebook.com/v23.0/${creationId}?fields=status_code,status&access_token=${accessToken}`,
+      { method: 'GET' }
+    );
+    const statusData: any = await statusRes.json().catch(() => ({}));
+
+    if (statusData.error) {
+      console.warn(`[PUBLISH] [Instagram] ${item.id} status poll error:`, statusData.error.message || JSON.stringify(statusData.error));
+      // Don't throw immediately - may be transient
+    }
+
+    statusCode = statusData?.status_code;
+    statusMessage = statusData?.status || '';
+    console.log(
+      `[PUBLISH] [Instagram] ${item.id} poll: status_code=${statusCode || 'unknown'}, status=${statusMessage || 'none'}`
+    );
+
+    if (statusCode === 'FINISHED') break;
+    if (statusCode === 'ERROR') {
+      throw new Error(`Instagram media processing failed: ${statusMessage || 'unknown error'}`);
+    }
+    // IN_PROGRESS or other statuses: keep polling
+  }
+
+  if (statusCode !== 'FINISHED') {
+    console.warn(
+      `[PUBLISH] [Instagram] ${item.id} timed out waiting for processing (status_code=${statusCode || 'unknown'})`
+    );
+    throw new Error(
+      `Instagram still processing after 120s (status_code=${statusCode || 'IN_PROGRESS'}, creation_id=${creationId}). Re-run Publish Now to recheck.`
+    );
+  }
+
+  // 6. Publish the Reel.
+  //    POST /{ig-user-id}/media_publish with creation_id
+  console.log(`[PUBLISH] [Instagram] ${item.id} publishing reel (creation_id=${creationId})...`);
+  const publishParams = new URLSearchParams({
+    creation_id: creationId,
+    access_token: accessToken,
+  });
+
+  const publishRes = await fetch(
+    `https://graph.facebook.com/v23.0/${igUserId}/media_publish`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: publishParams,
+    }
+  );
+  const publishData: any = await publishRes.json().catch(() => ({}));
+
+  if (!publishRes.ok || publishData.error) {
+    const errMsg = publishData?.error?.message || `HTTP ${publishRes.status}`;
+    const errCode = publishData?.error?.code || 'unknown';
+    console.error(
+      `[PUBLISH] [Instagram] ${item.id} media_publish failed:\n` +
+      `  code=${errCode}\n` +
+      `  message: ${errMsg}`
+    );
+    throw new Error(`Instagram publish failed: ${errMsg}`);
+  }
+
+  const mediaId = publishData?.id;
+  console.log(`[PUBLISH] [Instagram] ${item.id} published successfully -> media_id=${mediaId || 'unknown'}`);
+
+  return {
+    mediaId: mediaId || null,
+    creationId,
+    igUserId,
+    status: 'PUBLISHED',
+    note: 'Published as Instagram Reel via Graph API',
+  };
 }
 
 // --- Scheduler Interval ---
