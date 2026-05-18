@@ -188,6 +188,8 @@ export const useStore = create<AppState>((set, get) => ({
       window.location.href = `${backendBase}/api/auth/google`;
     } else if (platform === 'tiktok') {
       window.location.href = `${backendBase}/api/auth/tiktok`;
+    } else if (platform === 'instagram') {
+      window.location.href = `${backendBase}/api/auth/instagram`;
     }
   },
 
@@ -1066,6 +1068,12 @@ export const useStore = create<AppState>((set, get) => ({
     if (platform === 'tiktok') {
       const backendBase = (import.meta.env.VITE_BACKEND_URL || window.location.origin).replace(/\/$/, '');
       window.location.href = `${backendBase}/api/auth/tiktok`;
+      return;
+    }
+
+    if (platform === 'instagram') {
+      const backendBase = (import.meta.env.VITE_BACKEND_URL || window.location.origin).replace(/\/$/, '');
+      window.location.href = `${backendBase}/api/auth/instagram`;
       return;
     }
 
