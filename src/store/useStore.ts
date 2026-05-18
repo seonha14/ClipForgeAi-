@@ -535,82 +535,51 @@ export const useStore = create<AppState>((set, get) => ({
       set({ isInitialized: true });
       return;
     }
-
-    // ─── PHASE 1: Immediate init ───────────────────────────────────────
-    // Mark app as initialized ASAP so the shell renders. Data hydrates
-    // progressively in Phase 2 without blocking navigation/render.
-    console.log('[BOOT][phase1] Config check + immediate shell unlock');
-
-    // If Supabase is not configured, enter demo mode and bail early.
-    if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_URL.startsWith('http')) {
-      console.warn('[BOOT][phase1] Supabase not configured. Loading demo data.');
-      const mockAccounts: ConnectedAccount[] = [
-        { id: '1', platform: 'youtube', accountName: '@techforge_gaming', status: 'connected', createdAt: new Date().toISOString() }
-      ];
-      const mockContents: Content[] = [
-        { id: '1', title: 'Top 5 FPS Games 2024', description: 'Gaming highlights', caption: 'Best FPS games coming this year!', status: 'posted', videoUrl: '', thumbnailUrl: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400', platforms: ['youtube'], scheduleDate: '2024-05-15', scheduleTime: '18:00', visibility: 'public', createdAt: new Date().toISOString(), hashtags: ['gaming', 'highlights'] },
-        { id: '2', title: 'Viral AI Clip', description: 'AI generation demo', caption: 'Created with ClipForge AI', status: 'scheduled', videoUrl: '', thumbnailUrl: 'https://images.unsplash.com/photo-1677442136019-21780ecad995?w=400', platforms: ['tiktok'], scheduleDate: '2024-05-16', scheduleTime: '12:00', visibility: 'public', createdAt: new Date().toISOString(), hashtags: ['ai', 'viral'] }
-      ];
-      set({ accounts: mockAccounts, contents: mockContents, isInitialized: true, isDemoMode: true, isLoading: false });
-      return;
-    }
-
-    // Unlock the shell immediately — pages will show their own loading states.
-    set({ isInitialized: true, isLoading: true });
-
-    // Fire backend health check (non-blocking)
+    
+    // Fire and forget health check
     get().checkBackendHealth().catch(() => {});
-
-    // ─── PHASE 2: Background data hydration with per-module timeouts ───
-    console.log('[BOOT][phase2] Starting background data hydration');
-
-    // Helper: wraps a promise with a timeout. On timeout the module is
-    // considered degraded but does NOT block other modules or the app.
-    const withTimeout = <T,>(promise: Promise<T>, label: string, ms = 8000): Promise<T | null> => {
-      return Promise.race([
-        promise,
-        new Promise<null>((resolve) =>
-          setTimeout(() => {
-            console.warn(`[BOOT][${label}-timeout] Module exceeded ${ms}ms — marking degraded`);
-            resolve(null);
-          }, ms)
-        ),
-      ]);
-    };
-
+    
+    set({ isLoading: true });
+    
     try {
-      // Fetch core data from Supabase in parallel, each with independent timeout.
-      const [contentsResult, accountsResult, trendsResult, analyticsResult, logsResult] = await Promise.all([
-        withTimeout(
-          Promise.resolve(supabase.from('contents').select('*').order('created_at', { ascending: false })).then(r => r, () => ({ data: [] })),
-          'contents'
-        ),
-        withTimeout(
-          Promise.resolve(supabase.from('connected_accounts').select('*')).then(r => r, () => ({ data: [] })),
-          'accounts'
-        ),
-        withTimeout(
-          Promise.resolve(supabase.from('trend_ideas').select('*').order('created_at', { ascending: false })).then(r => r, () => ({ data: [] })),
-          'trends'
-        ),
-        withTimeout(
-          Promise.resolve(supabase.from('content_analytics').select('*')).then(r => r, () => ({ data: [] })),
-          'analytics'
-        ),
-        withTimeout(
-          Promise.resolve(supabase.from('upload_logs').select('*').order('created_at', { ascending: false }).limit(50)).then(r => r, () => ({ data: [] })),
-          'logs'
-        ),
+      // If we are strictly not configured, handled in App.tsx level mostly, 
+      // but here we can force demo mock data if VITE_SUPABASE_URL is missing.
+      if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_URL.startsWith('http')) {
+        console.warn('Supabase not configured. Loading demo data.');
+        const mockAccounts: ConnectedAccount[] = [
+          { id: '1', platform: 'youtube', accountName: '@techforge_gaming', status: 'connected', createdAt: new Date().toISOString() }
+        ];
+        const mockContents: Content[] = [
+          { id: '1', title: 'Top 5 FPS Games 2024', description: 'Gaming highlights', caption: 'Best FPS games coming this year!', status: 'posted', videoUrl: '', thumbnailUrl: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400', platforms: ['youtube'], scheduleDate: '2024-05-15', scheduleTime: '18:00', visibility: 'public', createdAt: new Date().toISOString(), hashtags: ['gaming', 'highlights'] },
+          { id: '2', title: 'Viral AI Clip', description: 'AI generation demo', caption: 'Created with ClipForge AI', status: 'scheduled', videoUrl: '', thumbnailUrl: 'https://images.unsplash.com/photo-1677442136019-21780ecad995?w=400', platforms: ['tiktok'], scheduleDate: '2024-05-16', scheduleTime: '12:00', visibility: 'public', createdAt: new Date().toISOString(), hashtags: ['ai', 'viral'] }
+        ];
+        set({ accounts: mockAccounts, contents: mockContents, isInitialized: true, isDemoMode: true, isLoading: false });
+        return;
+      }
+
+      // Try fetching from Supabase. This should work even if Express is down.
+      const [
+        { data: contents },
+        { data: accounts },
+        { data: trends },
+        { data: analytics },
+        { data: logs }
+      ] = await Promise.all([
+        supabase.from('contents').select('*').order('created_at', { ascending: false }).then(r => r, () => ({ data: [] })),
+        supabase.from('connected_accounts').select('*').then(r => r, () => ({ data: [] })),
+        supabase.from('trend_ideas').select('*').order('created_at', { ascending: false }).then(r => r, () => ({ data: [] })),
+        supabase.from('content_analytics').select('*').then(r => r, () => ({ data: [] })),
+        supabase.from('upload_logs').select('*').order('created_at', { ascending: false }).limit(50).then(r => r, () => ({ data: [] }))
       ]) as any;
 
-      const safeContents = contentsResult?.data || [];
-      const safeAccounts = accountsResult?.data || [];
-      const safeTrends = trendsResult?.data || [];
-      const safeAnalytics = analyticsResult?.data || [];
-      const safeLogs = logsResult?.data || [];
+      const safeContents = contents || [];
+      const safeAccounts = accounts || [];
+      const safeTrends = trends || [];
+      const safeAnalytics = analytics || [];
+      const safeLogs = logs || [];
 
       // Map snake_case to camelCase
-      const mappedContents: Content[] = safeContents.map((c: any) => ({
+      const mappedContents: Content[] = safeContents.map(c => ({
         ...c,
         createdAt: c.created_at,
         thumbnailUrl: c.thumbnail_url,
@@ -619,7 +588,7 @@ export const useStore = create<AppState>((set, get) => ({
         scheduleTime: c.schedule_time
       }));
 
-      const mappedAccounts: ConnectedAccount[] = safeAccounts.map((a: any) => ({
+      const mappedAccounts: ConnectedAccount[] = safeAccounts.map(a => ({
         ...a,
         createdAt: a.created_at,
         accountName: a.account_name || a.username || '',
@@ -629,7 +598,7 @@ export const useStore = create<AppState>((set, get) => ({
         expiresAt: a.expires_at || a.token_expires_at
       }));
 
-      const mappedTrends: TrendIdea[] = safeTrends.map((t: any) => ({
+      const mappedTrends: TrendIdea[] = safeTrends.map(t => ({
         ...t,
         createdAt: t.created_at,
         targetAudience: t.target_audience,
@@ -640,7 +609,7 @@ export const useStore = create<AppState>((set, get) => ({
         recommendedTime: t.recommended_time
       }));
 
-      const mappedAnalytics: ContentAnalytics[] = safeAnalytics.map((an: any) => ({
+      const mappedAnalytics: ContentAnalytics[] = safeAnalytics.map(an => ({
         ...an,
         createdAt: an.created_at,
         contentId: an.content_id,
@@ -650,7 +619,7 @@ export const useStore = create<AppState>((set, get) => ({
         performanceStatus: an.performance_status
       }));
 
-      const mappedLogs: UploadLog[] = safeLogs.map((l: any) => ({
+      const mappedLogs: UploadLog[] = safeLogs.map(l => ({
         ...l,
         createdAt: l.created_at,
         contentId: l.content_id,
@@ -658,29 +627,23 @@ export const useStore = create<AppState>((set, get) => ({
         uploadedVideoId: l.uploaded_video_id
       }));
 
-      set({
-        contents: mappedContents,
-        accounts: mappedAccounts,
-        trends: mappedTrends,
+      get().fetchQueue();
+      get().fetchUnifiedAnalytics();
+
+      set({ 
+        contents: mappedContents, 
+        accounts: mappedAccounts, 
+        trends: mappedTrends, 
         analytics: mappedAnalytics,
         uploadLogs: mappedLogs,
         stats: calculateStats(mappedContents, mappedAnalytics, mappedTrends),
+        isInitialized: true 
       });
-
-      console.log('[BOOT][phase2] Core data hydrated');
-
-      // Phase 2b: Fire non-critical fetches independently (queue, analytics).
-      // These are fire-and-forget — failure does NOT affect app usability.
-      get().fetchQueue().then(() => console.log('[BOOT][queue-ready]')).catch(() => console.warn('[BOOT][queue-failed]'));
-      get().fetchUnifiedAnalytics().then(() => console.log('[BOOT][analytics-ready]')).catch(() => console.warn('[BOOT][analytics-failed]'));
-
     } catch (error) {
-      console.error('[BOOT][phase2-error] Data hydration failed:', error);
-      // App is already rendered — user sees empty states with retry options.
-      // No toast on initial load to avoid confusing first-time users.
+      console.error('Error fetching data:', error);
+      toast.error('Failed to sync with database');
     } finally {
       set({ isLoading: false });
-      console.log('[BOOT][phase2] Loading complete');
     }
   },
 
