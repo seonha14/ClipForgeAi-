@@ -36,6 +36,25 @@ interface CalendarItemDetailProps {
   item: Content | null;
   queueMatch: ScheduledUpload | undefined;
   onOpenInQueue: () => void;
+  /**
+   * Optional content rendered in the modal body, just below the existing
+   * thumbnail / title / timing / meta / published sections. Used by the
+   * Content Library to surface caption + hashtags without making them
+   * mandatory for the Calendar/Dashboard call sites.
+   */
+  extraBody?: React.ReactNode;
+  /**
+   * Optional content rendered inside the footer, between the Close
+   * button and the "Open in Distribution Queue" CTA. Used by Content
+   * Library for the Repurpose / Remove buttons.
+   */
+  extraActions?: React.ReactNode;
+  /**
+   * When false, the default "Open in Distribution Queue" CTA is hidden.
+   * Defaults to true so existing call sites keep their current button.
+   * Library uses this to hide the CTA when no queueMatch row exists.
+   */
+  showOpenInQueue?: boolean;
 }
 
 const getPlatformIcon = (platform: string, size = 18) => {
@@ -267,6 +286,9 @@ export default function CalendarItemDetailModal({
   item,
   queueMatch,
   onOpenInQueue,
+  extraBody,
+  extraActions,
+  showOpenInQueue = true,
 }: CalendarItemDetailProps) {
   // ESC to close
   const handleKeyDown = useCallback(
@@ -420,29 +442,35 @@ export default function CalendarItemDetailModal({
                   )}
                 </div>
               )}
+
+              {/* Optional extra body content (e.g. caption + hashtags from Library) */}
+              {extraBody}
             </div>
 
             {/* Footer actions */}
-            <div className="p-5 border-t-3 border-neo-border bg-neo-bg/30 flex flex-col sm:flex-row gap-3">
+            <div className="p-5 border-t-3 border-neo-border bg-neo-bg/30 flex flex-col sm:flex-row gap-3 flex-wrap">
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 py-3 bg-neo-bg hover:bg-neo-bg/80 text-neo-text font-bold rounded-lg border-2 border-neo-border transition-all text-sm"
+                className="flex-1 min-w-[120px] py-3 bg-neo-bg hover:bg-neo-bg/80 text-neo-text font-bold rounded-lg border-2 border-neo-border transition-all text-sm"
               >
                 Close
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenInQueue();
-                }}
-                className="flex-1 py-3 bg-brand-yellow text-neo-text font-black rounded-lg border-3 border-neo-border hover:translate-y-[-1px] active:translate-y-[1px] transition-all flex items-center justify-center gap-2 text-sm"
-                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
-              >
-                Open in Distribution Queue
-                <ArrowRight size={16} />
-              </button>
+              {extraActions}
+              {showOpenInQueue && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenInQueue();
+                  }}
+                  className="flex-1 min-w-[180px] py-3 bg-brand-yellow text-neo-text font-black rounded-lg border-3 border-neo-border hover:translate-y-[-1px] active:translate-y-[1px] transition-all flex items-center justify-center gap-2 text-sm"
+                  style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+                >
+                  Open in Distribution Queue
+                  <ArrowRight size={16} />
+                </button>
+              )}
             </div>
           </motion.div>
         </div>
