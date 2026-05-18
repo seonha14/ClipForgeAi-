@@ -45,6 +45,7 @@ import {
   isToday
 } from 'date-fns';
 import { ConfirmModal } from '../components/ui/Modal';
+import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import toast from 'react-hot-toast';
 
 // Map the Content row's status (calendar's source of truth) to the Queue's
@@ -77,6 +78,7 @@ export default function ContentCalendar() {
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
   const [selectedPlatform, setSelectedPlatform] = useState<string>('all');
   const [itemToDelete, setItemToDelete] = useState<string | null>(null);
+  const [selectedItem, setSelectedItem] = useState<Content | null>(null);
 
   const monthStart = startOfMonth(currentDate);
   const monthEnd = endOfMonth(monthStart);
@@ -117,33 +119,26 @@ export default function ContentCalendar() {
   };
 
   // Click handler shared by every calendar item (grid pill + list row).
-  // For posted items with a public live URL, we open it in a new tab;
-  // otherwise we navigate to /queue with a filter and an optional focus hint.
+  // Opens an inline detail modal instead of immediately redirecting to
+  // the Distribution Queue. The user can review details and then choose
+  // "Open in Distribution Queue" for the full operational view.
   const handleItemClick = (item: Content, e?: React.MouseEvent) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
+    setSelectedItem(item);
+  };
 
+  // Navigate to /queue with filter + focus for the selected item.
+  // Called from the detail modal's "Open in Distribution Queue" button.
+  const navigateToQueue = (item: Content) => {
     const queueItem = findQueueMatch(item);
-
-    // Posted with a public URL → open the live post directly. This matches
-    // the queue's "View Live" affordance.
-    if (queueItem && (queueItem.status === 'published' || queueItem.status === 'posted')) {
-      const liveUrl = getPublicLiveUrl(queueItem);
-      if (liveUrl) {
-        window.open(liveUrl, '_blank', 'noreferrer');
-        return;
-      }
-    }
-
     const params = new URLSearchParams();
     params.set('filter', statusToQueueFilter(item.status));
     if (queueItem?.id) {
       params.set('focus', queueItem.id);
     } else if (item.title) {
-      // Fall back to a title hint so the queue can still try to focus a row
-      // even when we can't resolve a hard id (e.g. legacy contents rows).
       params.set('focusTitle', item.title);
     }
     navigate(`/queue?${params.toString()}`);
@@ -313,20 +308,13 @@ export default function ContentCalendar() {
                         queueItem?.status === 'published' ||
                         queueItem?.status === 'posted';
                       const liveUrl = queueItem ? getPublicLiveUrl(queueItem) : null;
-                      const tooltipParts: string[] = [content.title];
-                      tooltipParts.push(`(${content.status})`);
-                      if (isPosted) {
-                        tooltipParts.push(liveUrl ? '— click to view live' : '— published privately, click to open queue');
-                      } else {
-                        tooltipParts.push('— click to open in queue');
-                      }
                       return (
                         <button
                           key={content.id}
                           type="button"
                           onClick={(e) => handleItemClick(content, e)}
-                          aria-label={tooltipParts.join(' ')}
-                          title={tooltipParts.join(' ')}
+                          aria-label={`${content.title} (${content.status}) — click for details`}
+                          title={`${content.title} (${content.status}) — click for details`}
                           className="w-full p-1 px-1.5 bg-neo-bg hover:bg-brand-lime/20 border-2 border-neo-border rounded text-[10px] truncate flex items-center gap-1.5 cursor-pointer transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-cyan"
                         >
                           {getPlatformIcon(content.platforms[0])}
@@ -365,7 +353,7 @@ export default function ContentCalendar() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') handleItemClick(item, e as any);
                 }}
-                aria-label={`Open ${item.title} in distribution queue`}
+                aria-label={`View details for ${item.title}`}
                 className="p-4 hover:bg-brand-lime/10 transition-colors flex items-center gap-6 rounded-lg group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-cyan"
               >
                 <div className="w-16 h-20 rounded-lg overflow-hidden bg-neo-bg shrink-0 border-2 border-neo-border">
@@ -429,6 +417,16 @@ export default function ContentCalendar() {
         message="Are you sure you want to delete this scheduled post? This action cannot be undone."
         variant="danger"
         confirmText="Delete Post"
+      />
+
+      <CalendarItemDetailModal
+        isOpen={!!selectedItem}
+        onClose={() => setSelectedItem(null)}
+        item={selectedItem}
+        queueMatch={selectedItem ? findQueueMatch(selectedItem) : undefined}
+        onOpenInQueue={() => {
+          if (selectedItem) navigateToQueue(selectedItem);
+        }}
       />
     </div>
   );
