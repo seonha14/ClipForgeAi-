@@ -3009,8 +3009,11 @@ app.get("/api/auth/facebook-reels", (req, res) => {
     const origin = process.env.APP_URL || `${protocol}://${host}`;
     const redirectUri = `${origin}/api/auth/facebook-reels/callback`;
 
-    // Required scopes for Facebook Reels: pages_show_list, pages_read_engagement, pages_manage_posts, publish_video
-    const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts,publish_video";
+    // Required scopes for Facebook Reels: pages_show_list, pages_read_engagement, pages_manage_posts
+    // Note: publish_video was removed because it is invalid for this app configuration and blocks
+    // the OAuth login entirely. If Meta rejects actual publishing due to missing permissions,
+    // the Graph API error will surface during publishToFacebookReels() instead.
+    const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts";
     const state = Math.random().toString(36).substring(2) + Date.now().toString(36);
 
     const authUrl = `https://www.facebook.com/v23.0/dialog/oauth`
