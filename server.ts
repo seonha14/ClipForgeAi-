@@ -2497,20 +2497,28 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
         console.log(`[Instagram] Discovery complete: IG account ${igAccountId} found via '${discoveryField}' on page ${linkedPageId}`);
 
         // 5. Fetch Instagram account info using the page access token
+        //    This step is optional — if it fails we still save with fallback values.
         const tokenForIgInfo = pageAccessTokenUsed || accessToken;
         console.log("[Instagram] Fetching Instagram account info...");
-        const igInfoRes = await fetch(
-            `https://graph.facebook.com/v23.0/${igAccountId}?fields=id,username,name,profile_picture_url,account_type&access_token=${tokenForIgInfo}`,
-            { method: "GET" }
-        );
-        const igInfo: any = await igInfoRes.json();
+        try {
+            const igInfoRes = await fetch(
+                `https://graph.facebook.com/v23.0/${igAccountId}?fields=id,username,name,profile_picture_url&access_token=${tokenForIgInfo}`,
+                { method: "GET" }
+            );
+            const igInfo: any = await igInfoRes.json();
 
-        if (igInfo.error) {
-            console.warn("[Instagram] Error fetching IG profile info:", igInfo.error);
+            if (igInfo.error) {
+                console.warn("[Instagram] Profile fetch returned error (non-fatal):", igInfo.error.message || JSON.stringify(igInfo.error));
+            } else {
+                igUsername = igInfo.username || igInfo.name || "Instagram Account";
+                igProfilePic = igInfo.profile_picture_url || null;
+            }
+        } catch (profileErr: any) {
+            console.warn("[Instagram] Profile fetch failed (non-fatal), using fallback values:", profileErr.message || 'unknown');
         }
-        igUsername = igInfo.username || igInfo.name || "Instagram Account";
-        igProfilePic = igInfo.profile_picture_url || null;
-        console.log(`[Instagram] Account info: @${igUsername}, account_type: ${igInfo.account_type || 'unknown'}`);
+        // Ensure fallback values
+        if (!igUsername) igUsername = "Instagram Account";
+        console.log(`[Instagram] Account info: @${igUsername}, profilePic: ${igProfilePic ? 'yes' : 'none'}`);
 
         // 6. Save to Supabase
         if (!supabase) {
@@ -2525,6 +2533,8 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
             .eq("platform", "instagram")
             .is("access_token", null);
 
+        // Use only columns that exist in connected_accounts (matching YouTube/TikTok schema):
+        // platform, account_name, access_token, refresh_token, expires_at, status, external_id
         const upsertPayload = {
             platform: "instagram",
             account_name: `@${igUsername}`,
@@ -2533,17 +2543,21 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
             expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
             status: "active",
             external_id: igAccountId,
-            avatar_url: igProfilePic,
-            // Store page ID and IG account ID in metadata for publish flow
-            platform_account_id: igAccountId,
         };
+
+        console.log("[Instagram] Upsert payload keys:", Object.keys(upsertPayload).join(', '));
 
         const upsertResult = await supabase
             .from("connected_accounts")
             .upsert(upsertPayload, { onConflict: "external_id" });
 
         if (upsertResult.error) {
-            console.error("[Instagram] Supabase upsert failed:", upsertResult.error);
+            console.error("[Instagram] Supabase upsert failed:");
+            console.error("[Instagram]   message:", upsertResult.error.message);
+            console.error("[Instagram]   code:", upsertResult.error.code || 'none');
+            console.error("[Instagram]   details:", upsertResult.error.details || 'none');
+            console.error("[Instagram]   hint:", upsertResult.error.hint || 'none');
+            console.error("[Instagram]   payload keys sent:", Object.keys(upsertPayload).join(', '));
             return res.redirect("/settings?error=instagram_save_failed&detail=" + encodeURIComponent(upsertResult.error.message));
         }
 
