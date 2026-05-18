@@ -10,7 +10,7 @@ import AppFooter from './AppFooter';
 import ErrorBoundary from '../ui/ErrorBoundary';
 import { motion } from 'motion/react';
 import { Toaster } from 'react-hot-toast';
-import { Zap, Loader2 } from 'lucide-react';
+import { Zap } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 
 // Eagerly loaded (lightweight, critical-path pages)
@@ -27,16 +27,20 @@ const TrendAnalyzer = lazy(() => import('../../pages/TrendAnalyzer'));
 const Analytics = lazy(() => import('../../pages/Analytics'));
 const ContentLibrary = lazy(() => import('../../pages/ContentLibrary'));
 
-// Lightweight suspense fallback for lazy-loaded pages
+// Lightweight suspense fallback — skeleton shimmer instead of spinner
 function PageLoader() {
   return (
-    <div className="flex items-center justify-center py-20">
-      <div
-        className="flex flex-col items-center gap-3 bg-neo-surface p-6 rounded-lg border-3 border-neo-border"
-        style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
-      >
-        <Loader2 className="w-8 h-8 text-brand-cyan animate-spin" />
-        <p className="text-neo-text/60 font-bold text-[10px] uppercase tracking-widest">Loading module...</p>
+    <div className="space-y-6 py-4 animate-in fade-in">
+      <div className="h-8 w-48 rounded-lg skeleton-shimmer" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {[1, 2, 3].map((i) => (
+          <div key={i} className="h-28 rounded-lg border-3 border-neo-border/20 skeleton-shimmer" />
+        ))}
+      </div>
+      <div className="space-y-4">
+        {[1, 2].map((i) => (
+          <div key={i} className="h-36 rounded-lg border-3 border-neo-border/20 skeleton-shimmer" />
+        ))}
       </div>
     </div>
   );
@@ -83,8 +87,8 @@ export default function DashboardLayout() {
           </div>
         )}
 
-        {/* Header */}
-        <header className="h-16 border-b-3 border-neo-border pl-20 pr-4 lg:px-8 flex items-center justify-between bg-neo-surface z-20 shrink-0 gap-4">
+        {/* Header — sticky translucent with backdrop blur */}
+        <header className="h-16 border-b-3 border-neo-border pl-20 pr-4 lg:px-8 flex items-center justify-between bg-neo-surface/80 backdrop-blur-md z-20 shrink-0 gap-4 sticky top-0">
           <div className="flex items-center gap-4 min-w-0">
             <h2 className="text-base lg:text-lg font-black text-neo-text tracking-tight truncate">{getPageTitle()}</h2>
             <span 
@@ -98,7 +102,7 @@ export default function DashboardLayout() {
           <div className="flex items-center gap-3 lg:gap-6 shrink-0">
             <button 
               onClick={() => navigate('/upload')}
-              className="btn-primary flex items-center gap-2"
+              className="btn-primary cta-glow press-scale flex items-center gap-2"
             >
               <Zap size={14} className="fill-neo-text" />
               <span className="hidden sm:inline">Create Content</span>
@@ -124,9 +128,9 @@ export default function DashboardLayout() {
         <div className="flex-1 overflow-y-auto overflow-x-hidden p-6 md:p-10 relative z-10">
           <motion.div
             key={location.pathname}
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+            transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
             className="max-w-7xl mx-auto"
           >
             <Routes>

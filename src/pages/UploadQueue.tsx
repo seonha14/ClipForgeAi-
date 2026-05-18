@@ -70,21 +70,21 @@ function CountdownTimer({ targetDate, status }: { targetDate: string; status?: s
 function QueueCardSkeleton() {
   return (
     <div
-      className="bg-neo-surface border-3 border-neo-border rounded-lg p-4 md:p-6 overflow-hidden animate-pulse"
+      className="bg-neo-surface border-3 border-neo-border rounded-lg p-5 md:p-7 overflow-hidden"
       style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
       aria-hidden="true"
     >
-      <div className="flex flex-col md:flex-row gap-6">
-        <div className="w-full md:w-48 h-32 rounded-lg bg-neo-bg border-2 border-neo-border flex-shrink-0" />
+      <div className="flex flex-col md:flex-row gap-5">
+        <div className="w-full md:w-56 h-36 rounded-lg skeleton-shimmer border-2 border-neo-border/30 flex-shrink-0" />
         <div className="flex-1 min-w-0 space-y-3">
-          <div className="h-5 w-2/3 bg-neo-bg rounded" />
-          <div className="h-4 w-full bg-neo-bg rounded" />
-          <div className="h-4 w-1/2 bg-neo-bg rounded" />
-          <div className="h-3 w-1/3 bg-neo-bg rounded mt-4" />
+          <div className="h-5 w-2/3 rounded skeleton-shimmer" />
+          <div className="h-4 w-full rounded skeleton-shimmer" />
+          <div className="h-4 w-1/2 rounded skeleton-shimmer" />
+          <div className="h-3 w-1/3 rounded skeleton-shimmer mt-4" />
         </div>
-        <div className="hidden md:flex flex-col gap-2 border-l-2 border-neo-border pl-6 w-32">
-          <div className="h-9 w-full bg-neo-bg rounded" />
-          <div className="h-9 w-full bg-neo-bg rounded" />
+        <div className="hidden md:flex flex-col gap-3 border-l-2 border-neo-border/30 pl-6 w-36">
+          <div className="h-10 w-full rounded skeleton-shimmer" />
+          <div className="h-10 w-full rounded skeleton-shimmer" />
         </div>
       </div>
     </div>
@@ -111,17 +111,17 @@ function MobileStatusBadge({ item }: { item: ScheduledUpload }) {
   }
   if (item.status === 'published') {
     return (
-      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-md w-fit">
-        <CheckCircle2 size={12} className="text-emerald-600" />
-        <span className="text-[11px] font-bold text-emerald-700">Published</span>
+      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-emerald-50/80 border border-emerald-200/60 rounded-md w-fit">
+        <CheckCircle2 size={12} className="text-emerald-500" />
+        <span className="text-[11px] font-bold text-emerald-600">Published</span>
       </div>
     );
   }
   if (item.status === 'failed') {
     return (
-      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-rose-50 border border-rose-200 rounded-md w-fit">
-        <AlertCircle size={12} className="text-rose-600" />
-        <span className="text-[11px] font-bold text-rose-700">Failed</span>
+      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-rose-50/80 border border-rose-200/60 rounded-md w-fit">
+        <AlertCircle size={12} className="text-rose-400" />
+        <span className="text-[11px] font-bold text-rose-500">Failed</span>
       </div>
     );
   }
@@ -291,31 +291,31 @@ export default function UploadQueue() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 border-l-[6px] border-l-brand-cyan" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 border-l-[6px] border-l-sky-400 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
           <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-neo-text/60 uppercase tracking-wider">Scheduled</span>
-            <Clock size={20} className="text-brand-cyan" />
+            <span className="text-sm font-medium text-neo-text/50 uppercase tracking-wider">Scheduled</span>
+            <Clock size={20} className="text-sky-400" />
           </div>
           <div className="text-3xl font-black text-neo-text">{stats.queued}</div>
-          <p className="text-xs text-neo-text/50 mt-1">Pending distribution</p>
+          <p className="text-[13px] text-neo-text/40 mt-1">Pending distribution</p>
         </div>
 
-        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 border-l-[6px] border-l-emerald-500" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 border-l-[6px] border-l-emerald-400 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
           <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-neo-text/60 uppercase tracking-wider">Published</span>
-            <CheckCircle2 size={20} className="text-emerald-600" />
+            <span className="text-sm font-medium text-neo-text/50 uppercase tracking-wider">Published</span>
+            <CheckCircle2 size={20} className="text-emerald-400" />
           </div>
           <div className="text-3xl font-black text-neo-text">{stats.published}</div>
-          <p className="text-xs text-neo-text/50 mt-1">Live on platforms</p>
+          <p className="text-[13px] text-neo-text/40 mt-1">Live on platforms</p>
         </div>
 
-        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 border-l-[6px] border-l-rose-500" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 border-l-[6px] border-l-rose-300 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
           <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-neo-text/60 uppercase tracking-wider">Issues</span>
-            <AlertCircle size={20} className="text-rose-600" />
+            <span className="text-sm font-medium text-neo-text/50 uppercase tracking-wider">Issues</span>
+            <AlertCircle size={20} className="text-rose-400" />
           </div>
           <div className="text-3xl font-black text-neo-text">{stats.failed}</div>
-          <p className="text-xs text-neo-text/50 mt-1">Requiring action</p>
+          <p className="text-[13px] text-neo-text/40 mt-1">Requiring action</p>
         </div>
       </div>
 
@@ -342,44 +342,45 @@ export default function UploadQueue() {
       <div className="space-y-4">
         {sortedQueue.length > 0 ? (
           <AnimatePresence mode="popLayout">
-            {sortedQueue.map((item) => {
+            {sortedQueue.map((item, index) => {
               const isFocused = highlightedId === item.id;
               return (
               <motion.div
                 key={item.id}
-                initial={{ opacity: 0, y: 20 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95 }}
+                exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                transition={{ duration: 0.2, delay: index * 0.03 }}
                 layout
                 ref={isFocused ? focusedRowRef : undefined}
               >
                 <div
                   data-queue-row-id={item.id}
-                  className={`bg-neo-surface border-3 border-neo-border rounded-lg p-4 md:p-6 group overflow-hidden transition-all ${
-                    item.status === 'uploading' ? 'ring-2 ring-brand-cyan/40 ring-offset-2 ring-offset-neo-bg' : ''
+                  className={`bg-neo-surface border-3 border-neo-border rounded-lg p-5 md:p-7 group overflow-hidden hover-lift transition-all ${
+                    item.status === 'uploading' ? 'ring-2 ring-sky-300/40 ring-offset-2 ring-offset-neo-bg' : ''
                   } ${
                     isFocused ? 'ring-4 ring-brand-yellow ring-offset-2 ring-offset-neo-bg' : ''
                   }`}
                   style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
                 >
-                  <div className="flex flex-col md:flex-row gap-4 md:gap-6">
-                    {/* Thumbnail */}
-                    <div className="w-full md:w-48 h-32 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border">
+                  <div className="flex flex-col md:flex-row gap-5 md:gap-7">
+                    {/* Thumbnail — larger for better visibility */}
+                    <div className="w-full md:w-56 h-36 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border">
                       {item.thumbnailUrl ? (
                         <img src={item.thumbnailUrl} alt={item.title} className="w-full h-full object-cover" />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-neo-text/30">
-                          <Play size={32} />
+                        <div className="w-full h-full flex items-center justify-center text-neo-text/20">
+                          <Play size={36} />
                         </div>
                       )}
-                      <div className="absolute top-2 left-2">
-                        <span className="px-2 py-0.5 bg-cyan-200 text-cyan-800 text-[10px] font-black uppercase rounded border border-cyan-400">
+                      <div className="absolute top-2.5 left-2.5">
+                        <span className="px-2 py-0.5 bg-cyan-100 text-cyan-700 text-[10px] font-black uppercase rounded border border-cyan-300/60">
                           {item.platform}
                         </span>
                       </div>
                       {/* Uploading overlay on thumbnail */}
                       {item.status === 'uploading' && (
-                        <div className="absolute inset-0 bg-neo-text/40 flex items-center justify-center">
+                        <div className="absolute inset-0 bg-neo-text/30 backdrop-blur-[1px] flex items-center justify-center">
                           <Loader2 size={28} className="text-white animate-spin" />
                         </div>
                       )}
@@ -389,8 +390,8 @@ export default function UploadQueue() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-4">
                         <div className="min-w-0">
-                          <h3 className="text-lg font-black text-neo-text truncate mb-1">{item.title}</h3>
-                          <p className="text-sm text-neo-text/60 line-clamp-2 mb-3">{item.description}</p>
+                          <h3 className="text-base md:text-lg font-black text-neo-text truncate mb-1.5">{item.title}</h3>
+                          <p className="text-sm text-neo-text/55 line-clamp-2 mb-3 leading-relaxed">{item.description}</p>
                           {/* Mobile status badge */}
                           <MobileStatusBadge item={item} />
                         </div>
@@ -398,8 +399,8 @@ export default function UploadQueue() {
                           {/* Desktop countdown + status */}
                           {item.status === 'uploading' && (
                             <div className="hidden md:flex flex-col items-end mr-4">
-                              <span className="text-[10px] font-black uppercase text-neo-text/50 tracking-wider">Status</span>
-                              <span className="font-mono text-brand-cyan flex items-center gap-1.5">
+                              <span className="text-[10px] font-black uppercase text-neo-text/40 tracking-wider">Status</span>
+                              <span className="font-mono text-sky-500 flex items-center gap-1.5">
                                 <Loader2 size={12} className="animate-spin" />
                                 Publishing now...
                               </span>
@@ -407,37 +408,37 @@ export default function UploadQueue() {
                           )}
                           {item.status === 'queued' && isValidScheduledAt(item.scheduledAt) && (
                             <div className="hidden md:flex flex-col items-end mr-4">
-                              <span className="text-[10px] font-black uppercase text-neo-text/50 tracking-wider">Publishing In</span>
+                              <span className="text-[10px] font-black uppercase text-neo-text/40 tracking-wider">Publishing In</span>
                               <CountdownTimer targetDate={item.scheduledAt} status={item.status} />
                             </div>
                           )}
-                          <div className="p-2 bg-neo-bg rounded-lg border-2 border-neo-border">
+                          <div className="p-2.5 bg-neo-bg rounded-lg border-2 border-neo-border/60">
                             {item.status === 'published' ? (
-                              <CheckCircle2 size={18} className="text-emerald-600" />
+                              <CheckCircle2 size={18} className="text-emerald-500" />
                             ) : item.status === 'failed' ? (
-                              <AlertCircle size={18} className="text-rose-600" />
+                              <AlertCircle size={18} className="text-rose-400" />
                             ) : item.status === 'uploading' ? (
-                              <Loader2 size={18} className="text-brand-cyan animate-spin" />
+                              <Loader2 size={18} className="text-sky-500 animate-spin" />
                             ) : (
-                              <Clock size={18} className="text-neo-text/50" />
+                              <Clock size={18} className="text-amber-500/70" />
                             )}
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-y-3 gap-x-6 text-xs text-neo-text/50 mt-3">
+                      <div className="flex flex-wrap items-center gap-y-3 gap-x-6 text-[13px] text-neo-text/45 mt-4">
                         <div className="flex items-center gap-2">
                           <Calendar size={14} />
                           <span>{formatScheduledAt(item.scheduledAt, 'MMM dd, yyyy • HH:mm')}</span>
                         </div>
                         {item.retryCount && item.retryCount > 0 && (
-                          <div className="flex items-center gap-2 text-amber-700">
+                          <div className="flex items-center gap-2 text-amber-600/80">
                             <RefreshCw size={14} />
                             <span>Retry Count: {item.retryCount}</span>
                           </div>
                         )}
                         {item.lastError && (
-                          <div className="flex items-center gap-2 text-rose-600 max-w-md truncate">
+                          <div className="flex items-center gap-2 text-rose-400 max-w-md truncate">
                             <AlertCircle size={14} />
                             <span>{item.lastError}</span>
                           </div>
@@ -445,8 +446,8 @@ export default function UploadQueue() {
                       </div>
                     </div>
 
-                    {/* Actions */}
-                    <div className="flex md:flex-col items-center justify-center gap-2 border-t-2 md:border-t-0 md:border-l-2 border-neo-border pt-4 md:pt-0 md:pl-6">
+                    {/* Actions — cleaner alignment */}
+                    <div className="flex md:flex-col items-center justify-center gap-3 border-t-2 md:border-t-0 md:border-l-2 border-neo-border/40 pt-4 md:pt-0 md:pl-7 md:min-w-[140px]">
                       {item.status === 'queued' && (
                         <button 
                           onClick={() => publishNow(item.id)}
@@ -523,15 +524,22 @@ export default function UploadQueue() {
             <QueueCardSkeleton />
           </div>
         ) : (
-          <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-20 flex flex-col items-center justify-center text-center" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-            <div className="w-16 h-16 bg-neo-bg border-3 border-neo-border rounded-lg flex items-center justify-center text-neo-text/30 mb-6">
-              <History size={32} />
+          <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-16 md:p-20 flex flex-col items-center justify-center text-center" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+            {/* Friendly empty state illustration */}
+            <div className="relative mb-8">
+              <div className="w-20 h-20 bg-brand-lime/20 border-3 border-neo-border rounded-xl flex items-center justify-center rotate-3"
+                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+                <History size={36} className="text-neo-text/30" />
+              </div>
+              <div className="absolute -top-2 -right-3 w-8 h-8 bg-brand-yellow/40 border-2 border-neo-border rounded-lg flex items-center justify-center -rotate-12">
+                <Play size={14} className="text-neo-text/40" />
+              </div>
             </div>
-            <h3 className="text-xl font-black text-neo-text mb-2">Queue is Empty</h3>
-            <p className="text-neo-text/50 max-w-sm mb-8">
-              Schedule content from the Upload Center or Trend Analyzer to see it appear here for automation.
+            <h3 className="text-xl font-black text-neo-text mb-3">No Items in Queue</h3>
+            <p className="text-[15px] text-neo-text/45 max-w-sm mb-8 leading-relaxed">
+              Schedule content from the Upload Center or Trend Analyzer to see it appear here for automated distribution.
             </p>
-            <button className="px-6 py-3 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border font-bold transition-all" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
+            <button className="px-6 py-3 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border font-bold transition-all press-scale" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
               Go to Upload Center
             </button>
           </div>
