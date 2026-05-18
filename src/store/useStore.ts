@@ -423,8 +423,7 @@ export const useStore = create<AppState>((set, get) => ({
       Object.prototype.hasOwnProperty.call(uploadData ?? {}, 'scheduled_at') &&
       !isValidScheduledAt(uploadData.scheduled_at)
     ) {
-      toast.error('Invalid schedule time, refusing to send to server.');
-      return;
+      throw new Error('Invalid schedule time — please pick a valid date and time.');
     }
 
     if (get().isDemoMode) {
@@ -435,7 +434,7 @@ export const useStore = create<AppState>((set, get) => ({
         createdAt: new Date().toISOString()
       };
       set(state => ({ scheduledQueue: [mock, ...state.scheduledQueue] }));
-      toast.success("Scheduled in Demo Mode");
+      // No toast here — the caller (UploadCenter) manages user feedback.
       return;
     }
 
@@ -445,12 +444,22 @@ export const useStore = create<AppState>((set, get) => ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...uploadData, status: 'queued' })
       });
-      if (!res.ok) throw new Error("Scheduling failed");
+      if (!res.ok) {
+        // Try to extract a specific error message from the server response.
+        let serverMsg = `Scheduling failed (HTTP ${res.status})`;
+        try {
+          const body = await res.json();
+          if (body?.error) serverMsg = body.error;
+        } catch { /* ignore parse errors */ }
+        throw new Error(serverMsg);
+      }
       const data = await res.json();
       set(state => ({ scheduledQueue: [mapScheduledUploadRow(data), ...state.scheduledQueue] }));
-      toast.success("Successfully queued for publish");
+      // No toast here — let the caller handle success messaging to avoid
+      // duplicate toasts when scheduling multiple platforms in a loop.
     } catch (e: any) {
-      toast.error(e.message);
+      // Re-throw so callers (like UploadCenter) can aggregate errors per-platform.
+      throw e;
     }
   },
 
