@@ -31,3 +31,36 @@ export function formatDate(date: string | Date | null | undefined): string {
     return "Not scheduled";
   }
 }
+
+/**
+ * Defensively coerce a hashtags value into a clean string array.
+ *
+ * The Library / Content store has historically held two shapes:
+ *   - string[]  e.g. ["youtube", "tiktok"]   (current writer)
+ *   - string    e.g. "#youtube #tiktok"      (legacy rows / hand-edited DB)
+ *   - missing   undefined / null
+ *
+ * Any UI that calls `.join(...)`, `.map(...)`, `.length` on this field has
+ * to survive all three. This helper is the single source of truth for that
+ * coercion and must NOT mutate the persisted DB value — it only normalizes
+ * for render and outbound payload construction.
+ *
+ * Splitting rule for strings: whitespace OR commas. A leading "#" on each
+ * tag is stripped because the UI re-adds it where appropriate.
+ */
+export function normalizeHashtags(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .filter((t): t is string => typeof t === "string")
+      .map((t) => t.trim().replace(/^#+/, ""))
+      .filter((t) => t.length > 0);
+  }
+  if (typeof value === "string") {
+    return value
+      .split(/[\s,]+/)
+      .map((t) => t.trim().replace(/^#+/, ""))
+      .filter((t) => t.length > 0);
+  }
+  return [];
+}
+

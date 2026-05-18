@@ -29,6 +29,7 @@ import { cn } from '../lib/utils';
 import { useStore } from '../store/useStore';
 import { storageService } from '../services/storageService';
 import { combineDateAndTime } from '../lib/dateUtils';
+import { normalizeHashtags } from '../lib/utils';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -64,7 +65,10 @@ interface RepurposeState {
   title?: string;
   description?: string;
   caption?: string;
-  hashtags?: string[];
+  // Loose typing on purpose: callers (Library) may hand us either an
+  // already-normalized array or a raw legacy string. We re-normalize on
+  // ingest below.
+  hashtags?: unknown;
   thumbnailUrl?: string;
   existingVideoUrl?: string;
   videoUrl?: string;
@@ -101,12 +105,17 @@ export default function UploadCenter() {
     const r = state.repurpose;
     if (!r || r.source !== 'repurpose-library') return;
 
+    // Re-normalize on the receiving side too — Library pre-normalizes,
+    // but we never want UploadCenter to crash on hashtags.join() if a
+    // future caller hands us a raw string or null.
+    const incomingHashtags = normalizeHashtags(r.hashtags);
+
     setFormData(prev => ({
       ...prev,
       title: r.title ?? prev.title,
       description: r.description ?? prev.description,
       caption: r.caption ?? prev.caption,
-      hashtags: r.hashtags?.length ? r.hashtags.join(', ') : prev.hashtags,
+      hashtags: incomingHashtags.length ? incomingHashtags.join(', ') : prev.hashtags,
       thumbnailUrl: r.thumbnailUrl ?? prev.thumbnailUrl,
       platforms: r.platforms?.length ? r.platforms : prev.platforms,
     }));
