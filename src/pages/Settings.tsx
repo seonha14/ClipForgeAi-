@@ -40,10 +40,13 @@ export default function Settings() {
   useEffect(() => {
     const success = searchParams.get('success');
     const error = searchParams.get('error');
+    const detail = searchParams.get('detail');
     if (!success && !error) return;
 
     if (success === 'tiktok_connected') {
       toast.success('TikTok account connected successfully!', { id: 'tiktok-connected' });
+    } else if (success === 'instagram_connected') {
+      toast.success('Instagram account connected successfully!', { id: 'instagram-connected' });
     } else if (error === 'tiktok_auth_failed') {
       toast.error('TikTok authorization failed. Please try again.', { id: 'tiktok-auth-failed' });
     } else if (error === 'tiktok_token_failed') {
@@ -52,6 +55,20 @@ export default function Settings() {
       toast.error('Failed to fetch TikTok profile. Please try again.', { id: 'tiktok-profile-failed' });
     } else if (error === 'tiktok_exception') {
       toast.error('TikTok connection error. Please try again.', { id: 'tiktok-exception' });
+    } else if (error === 'instagram_not_configured') {
+      toast.error('Instagram OAuth is not configured on the server.', { id: 'ig-not-configured' });
+    } else if (error === 'instagram_auth_denied') {
+      toast.error(`Instagram authorization denied${detail ? ': ' + detail : ''}`, { id: 'ig-auth-denied' });
+    } else if (error === 'instagram_token_failed') {
+      toast.error(`Instagram token exchange failed${detail ? ': ' + detail : ''}`, { id: 'ig-token-failed' });
+    } else if (error === 'instagram_no_pages') {
+      toast.error(detail || 'No Facebook Pages found. Link your Instagram to a Facebook Page first.', { id: 'ig-no-pages', duration: 6000 });
+    } else if (error === 'instagram_no_business_account') {
+      toast.error(detail || 'No Instagram Business/Creator account found on your Pages.', { id: 'ig-no-business', duration: 6000 });
+    } else if (error === 'instagram_save_failed') {
+      toast.error(`Failed to save Instagram account${detail ? ': ' + detail : ''}`, { id: 'ig-save-failed' });
+    } else if (error === 'instagram_exception') {
+      toast.error(`Instagram connection error${detail ? ': ' + detail : ''}`, { id: 'ig-exception' });
     }
 
     setSearchParams({}, { replace: true });

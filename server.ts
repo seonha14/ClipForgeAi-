@@ -1784,6 +1784,11 @@ const TIKTOK_CLIENT_KEY = process.env.TIKTOK_CLIENT_KEY;
 const TIKTOK_CLIENT_SECRET = process.env.TIKTOK_CLIENT_SECRET;
 const TIKTOK_REDIRECT_URI = process.env.TIKTOK_REDIRECT_URI;
 
+// --- Instagram/Meta OAuth Configuration ---
+const META_APP_ID = process.env.META_APP_ID;
+const META_APP_SECRET = process.env.META_APP_SECRET;
+const INSTAGRAM_REDIRECT_URI = process.env.INSTAGRAM_REDIRECT_URI;
+
 function trackQuota(cost: number) {
     estimatedQuotaUsedToday += cost;
     if (estimatedQuotaUsedToday > QUOTA_LIMIT_DAILY * 0.8) {
@@ -2317,6 +2322,254 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
     }
 });
 
+// --- Instagram/Meta Auth Endpoints ---
+
+app.get("/api/auth/instagram", (req, res) => {
+    if (!META_APP_ID || !INSTAGRAM_REDIRECT_URI) {
+        console.error("[Instagram] OAuth not configured: META_APP_ID or INSTAGRAM_REDIRECT_URI missing");
+        return res.redirect("/settings?error=instagram_not_configured");
+    }
+
+    // Instagram OAuth uses the Facebook/Meta authorization dialog
+    // Required scopes for Instagram Reels: instagram_basic, instagram_content_publish, pages_show_list
+    const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement";
+    const state = Math.random().toString(36).substring(2) + Date.now().toString(36);
+
+    const authUrl = `https://www.facebook.com/v21.0/dialog/oauth`
+        + `?client_id=${META_APP_ID}`
+        + `&redirect_uri=${encodeURIComponent(INSTAGRAM_REDIRECT_URI)}`
+        + `&scope=${encodeURIComponent(scopes)}`
+        + `&response_type=code`
+        + `&state=${state}`;
+
+    console.log("[Instagram] Redirecting to Meta OAuth:", authUrl);
+    res.redirect(authUrl);
+});
+
+app.get("/api/auth/instagram/callback", async (req, res) => {
+    const { code, error: oauthError, error_description } = req.query;
+
+    if (oauthError || !code) {
+        console.error("[Instagram] OAuth denied or no code:", oauthError, error_description);
+        return res.redirect(`/settings?error=instagram_auth_denied&detail=${encodeURIComponent(String(error_description || oauthError || 'unknown'))}`);
+    }
+
+    if (!META_APP_ID || !META_APP_SECRET || !INSTAGRAM_REDIRECT_URI) {
+        console.error("[Instagram] Missing env vars for token exchange");
+        return res.redirect("/settings?error=instagram_not_configured");
+    }
+
+    try {
+        // 1. Exchange code for short-lived access token
+        console.log("[Instagram] Exchanging code for access token...");
+        const tokenRes = await fetch(
+            `https://graph.facebook.com/v21.0/oauth/access_token`
+            + `?client_id=${META_APP_ID}`
+            + `&redirect_uri=${encodeURIComponent(INSTAGRAM_REDIRECT_URI)}`
+            + `&client_secret=${META_APP_SECRET}`
+            + `&code=${code}`,
+            { method: "GET" }
+        );
+        const tokenData: any = await tokenRes.json();
+
+        if (tokenData.error || !tokenData.access_token) {
+            console.error("[Instagram] Token exchange failed:", tokenData.error || tokenData);
+            return res.redirect(`/settings?error=instagram_token_failed&detail=${encodeURIComponent(tokenData.error?.message || 'Token exchange failed')}`);
+        }
+
+        const shortLivedToken = tokenData.access_token;
+        console.log("[Instagram] Short-lived token obtained successfully");
+
+        // 2. Exchange for long-lived token (60 days)
+        console.log("[Instagram] Exchanging for long-lived token...");
+        const longLivedRes = await fetch(
+            `https://graph.facebook.com/v21.0/oauth/access_token`
+            + `?grant_type=fb_exchange_token`
+            + `&client_id=${META_APP_ID}`
+            + `&client_secret=${META_APP_SECRET}`
+            + `&fb_exchange_token=${shortLivedToken}`,
+            { method: "GET" }
+        );
+        const longLivedData: any = await longLivedRes.json();
+
+        let accessToken = shortLivedToken;
+        let expiresIn = 3600; // default 1 hour for short-lived
+        if (longLivedData.access_token) {
+            accessToken = longLivedData.access_token;
+            expiresIn = longLivedData.expires_in || 5184000; // 60 days default
+            console.log("[Instagram] Long-lived token obtained, expires in", expiresIn, "seconds");
+        } else {
+            console.warn("[Instagram] Long-lived token exchange failed, using short-lived token:", longLivedData.error);
+        }
+
+        // 3. Get user's Facebook Pages to find linked Instagram account
+        console.log("[Instagram] Fetching Facebook Pages...");
+        const pagesRes = await fetch(
+            `https://graph.facebook.com/v21.0/me/accounts?access_token=${accessToken}`,
+            { method: "GET" }
+        );
+        const pagesData: any = await pagesRes.json();
+
+        if (!pagesData.data || pagesData.data.length === 0) {
+            console.error("[Instagram] No Facebook Pages found for this user");
+            return res.redirect("/settings?error=instagram_no_pages&detail=" + encodeURIComponent("No Facebook Pages found. Instagram Business/Creator accounts must be linked to a Facebook Page."));
+        }
+
+        // 4. Find the Instagram Business Account linked to the first page
+        let igAccountId: string | null = null;
+        let igUsername: string | null = null;
+        let igProfilePic: string | null = null;
+        let linkedPageId: string | null = null;
+
+        for (const page of pagesData.data) {
+            console.log(`[Instagram] Checking page: ${page.name} (${page.id})`);
+            const igRes = await fetch(
+                `https://graph.facebook.com/v21.0/${page.id}?fields=instagram_business_account&access_token=${accessToken}`,
+                { method: "GET" }
+            );
+            const igData: any = await igRes.json();
+
+            if (igData.instagram_business_account?.id) {
+                igAccountId = igData.instagram_business_account.id;
+                linkedPageId = page.id;
+                console.log(`[Instagram] Found Instagram Business Account: ${igAccountId} on page ${page.name}`);
+                break;
+            }
+        }
+
+        if (!igAccountId) {
+            console.error("[Instagram] No Instagram Business Account linked to any Facebook Page");
+            return res.redirect("/settings?error=instagram_no_business_account&detail=" + encodeURIComponent("No Instagram Business/Creator account found linked to your Facebook Pages. Please connect your Instagram account to a Facebook Page first."));
+        }
+
+        // 5. Fetch Instagram account info
+        console.log("[Instagram] Fetching Instagram account info...");
+        const igInfoRes = await fetch(
+            `https://graph.facebook.com/v21.0/${igAccountId}?fields=id,username,name,profile_picture_url,followers_count,media_count&access_token=${accessToken}`,
+            { method: "GET" }
+        );
+        const igInfo: any = await igInfoRes.json();
+
+        igUsername = igInfo.username || igInfo.name || "Instagram Account";
+        igProfilePic = igInfo.profile_picture_url || null;
+        console.log(`[Instagram] Account info: @${igUsername}, followers: ${igInfo.followers_count || 0}`);
+
+        // 6. Save to Supabase
+        if (!supabase) {
+            console.error("[Instagram] Supabase not initialized, cannot save account");
+            return res.redirect("/settings?error=instagram_save_failed");
+        }
+
+        // Clean up any placeholder rows
+        await supabase
+            .from("connected_accounts")
+            .delete()
+            .eq("platform", "instagram")
+            .is("access_token", null);
+
+        const upsertPayload = {
+            platform: "instagram",
+            account_name: `@${igUsername}`,
+            access_token: accessToken,
+            refresh_token: null, // Meta long-lived tokens don't use refresh_token; they get refreshed via endpoint
+            expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
+            status: "active",
+            external_id: igAccountId,
+            avatar_url: igProfilePic,
+            // Store page ID and IG account ID in metadata for publish flow
+            platform_account_id: igAccountId,
+        };
+
+        const upsertResult = await supabase
+            .from("connected_accounts")
+            .upsert(upsertPayload, { onConflict: "external_id" });
+
+        if (upsertResult.error) {
+            console.error("[Instagram] Supabase upsert failed:", upsertResult.error);
+            return res.redirect("/settings?error=instagram_save_failed&detail=" + encodeURIComponent(upsertResult.error.message));
+        }
+
+        console.log("[Instagram] Account saved successfully");
+        res.redirect("/settings?success=instagram_connected");
+    } catch (e: any) {
+        console.error("[Instagram] Auth Error:", e);
+        res.redirect(`/settings?error=instagram_exception&detail=${encodeURIComponent(e.message || 'Unknown error')}`);
+    }
+});
+
+// --- Instagram Token Refresh Endpoint ---
+// Meta long-lived tokens can be refreshed (valid tokens that are at least 24h old and not expired)
+app.post("/api/auth/instagram/refresh", async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: "Supabase not initialized" });
+
+    try {
+        const { data: account, error } = await supabase
+            .from("connected_accounts")
+            .select("*")
+            .eq("platform", "instagram")
+            .single();
+
+        if (error || !account) {
+            return res.status(404).json({ error: "No Instagram account found" });
+        }
+
+        if (!account.access_token) {
+            return res.status(400).json({ error: "No access token to refresh" });
+        }
+
+        // Check if token is expired
+        const expiresAt = account.expires_at ? new Date(account.expires_at).getTime() : 0;
+        const isExpired = expiresAt > 0 && expiresAt < Date.now();
+
+        if (isExpired) {
+            // Token is expired, user must re-authenticate
+            await supabase
+                .from("connected_accounts")
+                .update({ status: "expired" })
+                .eq("id", account.id);
+            return res.status(401).json({ error: "Token expired. Please reconnect your Instagram account.", needsReconnect: true });
+        }
+
+        // Refresh the long-lived token
+        const refreshRes = await fetch(
+            `https://graph.facebook.com/v21.0/oauth/access_token`
+            + `?grant_type=fb_exchange_token`
+            + `&client_id=${META_APP_ID}`
+            + `&client_secret=${META_APP_SECRET}`
+            + `&fb_exchange_token=${account.access_token}`,
+            { method: "GET" }
+        );
+        const refreshData: any = await refreshRes.json();
+
+        if (refreshData.error || !refreshData.access_token) {
+            console.error("[Instagram] Token refresh failed:", refreshData.error);
+            // Mark as expired if refresh fails
+            await supabase
+                .from("connected_accounts")
+                .update({ status: "expired" })
+                .eq("id", account.id);
+            return res.status(401).json({ error: "Token refresh failed. Please reconnect.", needsReconnect: true });
+        }
+
+        // Update the token
+        const newExpiresIn = refreshData.expires_in || 5184000;
+        await supabase
+            .from("connected_accounts")
+            .update({
+                access_token: refreshData.access_token,
+                expires_at: new Date(Date.now() + newExpiresIn * 1000).toISOString(),
+                status: "active",
+            })
+            .eq("id", account.id);
+
+        console.log("[Instagram] Token refreshed successfully, new expiry:", newExpiresIn, "seconds");
+        res.json({ success: true, expiresIn: newExpiresIn });
+    } catch (e: any) {
+        console.error("[Instagram] Token refresh error:", e);
+        res.status(500).json({ error: e.message });
+    }
+});
+
 app.get("/api/accounts", async (req, res) => {
     try {
         if (!supabase) return res.json([]);
@@ -2381,6 +2634,11 @@ app.get("/api/health", async (req, res) => {
     // TikTok Readiness (UI only prepared)
     health.tiktok = {
         status: !!process.env.TIKTOK_CLIENT_KEY ? "auth_prepared" : "missing_config"
+    };
+
+    // Instagram Readiness
+    health.instagram = {
+        status: !!META_APP_ID && !!META_APP_SECRET ? "auth_prepared" : "missing_config"
     };
 
     res.json(health);

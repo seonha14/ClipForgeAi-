@@ -43,8 +43,8 @@ export default function ConnectedAccounts() {
   }, [accounts, fetchYouTubeAccount]);
 
   const handleConnect = async (platform: Platform) => {
-    if ((platform === 'youtube' || platform === 'tiktok') && isBackendOnline === false) {
-      toast.error(`Backend server is offline. ${platform === 'youtube' ? 'YouTube' : 'TikTok'} connection is unavailable.`);
+    if ((platform === 'youtube' || platform === 'tiktok' || platform === 'instagram') && isBackendOnline === false) {
+      toast.error(`Backend server is offline. ${platform === 'youtube' ? 'YouTube' : platform === 'tiktok' ? 'TikTok' : 'Instagram'} connection is unavailable.`);
       return;
     }
     
@@ -86,8 +86,8 @@ export default function ConnectedAccounts() {
           const platform = key as Platform;
           const account = accounts.find(a => {
             if (a.platform !== platform) return false;
-            // TikTok must have a real access token to be considered connected
-            if (platform === 'tiktok' && !a.accessToken) return false;
+            // TikTok and Instagram must have a real access token to be considered connected
+            if ((platform === 'tiktok' || platform === 'instagram') && !a.accessToken) return false;
             return true;
           });
           const Icon = info.icon;
@@ -166,7 +166,7 @@ export default function ConnectedAccounts() {
                 </div>
                   ) : (
                     <div className="space-y-4">
-                      {(platform === 'youtube' || platform === 'tiktok') && isBackendOnline === false && (
+                      {(platform === 'youtube' || platform === 'tiktok' || platform === 'instagram') && isBackendOnline === false && (
                         <div className="bg-rose-100 border-2 border-rose-400 rounded-lg p-3 flex items-center gap-2">
                           <AlertTriangle className="text-rose-600" size={14} />
                           <p className="text-[10px] text-rose-700 font-bold uppercase tracking-widest leading-none">Backend Offline</p>
@@ -174,7 +174,7 @@ export default function ConnectedAccounts() {
                       )}
                       <button 
                         onClick={() => handleConnect(platform)}
-                        disabled={isLinking || ((platform === 'youtube' || platform === 'tiktok') && isBackendOnline === false)}
+                        disabled={isLinking || ((platform === 'youtube' || platform === 'tiktok' || platform === 'instagram') && isBackendOnline === false)}
                         className="w-full py-4 bg-neo-bg hover:bg-brand-lime/20 disabled:opacity-30 disabled:cursor-not-allowed rounded-lg text-neo-text font-bold flex items-center justify-center gap-2 border-2 border-neo-border transition-all hover:translate-y-[-1px] active:translate-y-[1px]"
                         style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                       >
