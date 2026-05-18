@@ -346,6 +346,8 @@ async function publishContent(uploadItem: any) {
       result = await publishToTikTok(uploadItem);
     } else if (uploadItem.platform === 'instagram') {
       result = await publishToInstagram(uploadItem);
+    } else if (uploadItem.platform === 'facebook_reels') {
+      result = await publishToFacebookReels(uploadItem);
     } else {
       throw new Error(`Unsupported platform: ${uploadItem.platform}`);
     }
@@ -1216,6 +1218,179 @@ async function publishToInstagram(item: any) {
     igUserId,
     status: 'PUBLISHED',
     note: 'Published as Instagram Reel via Graph API',
+  };
+}
+
+// --- Real Facebook Reels publish via Meta Graph API (video_reels) -----------
+//
+// Facebook Reels use the video_reels edge on Pages. The flow is:
+//   1. Start upload session: POST /{page-id}/video_reels?upload_phase=start
+//   2. Upload binary: PUT to the upload_url returned by step 1
+//   3. Finish/publish: POST /{page-id}/video_reels?upload_phase=finish
+//
+// This is independent from Instagram Reels. The connected_accounts row uses
+// platform='facebook_reels', external_id=Facebook Page ID, and the Page
+// access token (not the user token).
+
+async function publishToFacebookReels(item: any) {
+  if (!supabase) throw new Error('Supabase is not initialized');
+  if (!item.account_id) throw new Error('No Facebook Reels account_id on scheduled upload');
+
+  // 1. Validate video URL
+  const videoUrl: unknown = item.video_url;
+  if (typeof videoUrl !== 'string' || !videoUrl.startsWith('https://')) {
+    throw new Error('Facebook Reels requires a public https:// video URL.');
+  }
+  if (videoUrl.includes('localhost') || videoUrl.includes('127.0.0.1')) {
+    throw new Error('Facebook Reels requires a public video_url accessible by Meta Graph API. Localhost URLs are not supported.');
+  }
+
+  // 2. Load the connected Facebook Reels account (Page ID + Page access token)
+  const { data: account, error: accErr } = await supabase
+    .from('connected_accounts')
+    .select('id, platform, access_token, external_id, expires_at')
+    .eq('id', item.account_id)
+    .single();
+  if (accErr || !account) throw new Error('Facebook Reels account not found');
+  if (account.platform !== 'facebook_reels') {
+    throw new Error(`Expected facebook_reels account, found platform=${account.platform}`);
+  }
+  if (!account.access_token) {
+    throw new Error('Facebook Reels account has no access token. Please reconnect.');
+  }
+
+  const pageId = account.external_id;
+  if (!pageId) {
+    throw new Error('Facebook Reels account missing external_id (Page ID). Please reconnect.');
+  }
+
+  const pageAccessToken = account.access_token;
+
+  // Check if token might be expired
+  if (account.expires_at) {
+    const expiresAt = new Date(account.expires_at).getTime();
+    if (expiresAt > 0 && expiresAt < Date.now()) {
+      throw new Error('Facebook Reels page access token is expired. Please reconnect.');
+    }
+  }
+
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} starting Reels publish for Page ${pageId}`);
+
+  // 3. Build description from title, description, and hashtags
+  const title = (item.title || '').toString().trim();
+  const description = (item.description || '').toString().trim();
+  const tags: string[] = Array.isArray(item.hashtags) ? item.hashtags : [];
+  const tagLine = tags
+    .map((t: string) => `#${String(t).trim().replace(/^#+/, '')}`)
+    .filter(Boolean)
+    .join(' ');
+  const captionParts = [title, description, tagLine].filter(Boolean);
+  const caption = captionParts.join('\n\n').trim().slice(0, 2200);
+
+  // 4. Download the video bytes from Supabase Storage (or any public URL)
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} downloading video from ${videoUrl}`);
+  const videoRes = await fetch(videoUrl);
+  if (!videoRes.ok) {
+    throw new Error(`Failed to fetch video from storage: HTTP ${videoRes.status}`);
+  }
+  const videoBuffer = Buffer.from(await videoRes.arrayBuffer());
+  if (videoBuffer.length === 0) {
+    throw new Error('Fetched video from storage but body was empty');
+  }
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} downloaded ${videoBuffer.length} bytes`);
+
+  // 5. Start upload session
+  //    POST /{page-id}/video_reels?upload_phase=start
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} starting upload session...`);
+  const startParams = new URLSearchParams({
+    upload_phase: 'start',
+    access_token: pageAccessToken,
+  });
+  const startRes = await fetch(
+    `https://graph.facebook.com/v23.0/${pageId}/video_reels`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: startParams,
+    }
+  );
+  const startData: any = await startRes.json().catch(() => ({}));
+
+  if (!startRes.ok || startData.error) {
+    const errMsg = startData?.error?.message || `HTTP ${startRes.status}`;
+    console.error(`[PUBLISH] [FacebookReels] ${item.id} start upload failed: ${errMsg}`);
+    throw new Error(`Facebook Reels start upload failed: ${errMsg}`);
+  }
+
+  const videoId = startData?.video_id;
+  const uploadUrl = startData?.upload_url;
+  if (!videoId || !uploadUrl) {
+    console.error(`[PUBLISH] [FacebookReels] ${item.id} start response missing fields:`, JSON.stringify(startData));
+    throw new Error('Facebook Reels start upload returned no video_id or upload_url');
+  }
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} upload session started -> video_id=${videoId}`);
+
+  // 6. Upload video binary to the upload_url
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} uploading ${videoBuffer.length} bytes to Meta...`);
+  const uploadRes = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'video/mp4',
+      'Content-Length': String(videoBuffer.length),
+      'Authorization': `OAuth ${pageAccessToken}`,
+      'offset': '0',
+      'file_size': String(videoBuffer.length),
+    },
+    body: videoBuffer,
+  });
+
+  if (!uploadRes.ok) {
+    const uploadErr = await uploadRes.text().catch(() => '');
+    console.error(`[PUBLISH] [FacebookReels] ${item.id} binary upload failed: HTTP ${uploadRes.status} ${uploadErr}`);
+    throw new Error(`Facebook Reels video upload failed: HTTP ${uploadRes.status}`);
+  }
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} binary upload complete`);
+
+  // 7. Finish/publish the Reel
+  //    POST /{page-id}/video_reels?upload_phase=finish
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} finishing publish (video_id=${videoId})...`);
+  const finishParams = new URLSearchParams({
+    upload_phase: 'finish',
+    video_id: videoId,
+    title: title.slice(0, 255) || 'Reel',
+    description: caption,
+    access_token: pageAccessToken,
+  });
+  const finishRes = await fetch(
+    `https://graph.facebook.com/v23.0/${pageId}/video_reels`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: finishParams,
+    }
+  );
+  const finishData: any = await finishRes.json().catch(() => ({}));
+
+  if (!finishRes.ok || finishData.error) {
+    const errMsg = finishData?.error?.message || `HTTP ${finishRes.status}`;
+    const errCode = finishData?.error?.code || 'unknown';
+    console.error(
+      `[PUBLISH] [FacebookReels] ${item.id} finish publish failed:\n` +
+      `  code=${errCode}\n` +
+      `  message: ${errMsg}`
+    );
+    throw new Error(`Facebook Reels publish failed: ${errMsg}`);
+  }
+
+  const success = finishData?.success === true;
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} publish ${success ? 'succeeded' : 'response received'} -> video_id=${videoId}`);
+
+  return {
+    videoId,
+    pageId,
+    success,
+    status: 'PUBLISHED',
+    note: 'Published as Facebook Reel via Graph API video_reels edge',
   };
 }
 
@@ -2814,6 +2989,139 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
     } catch (e: any) {
         console.error("[Instagram] Token refresh error:", e);
         res.status(500).json({ error: e.message });
+    }
+});
+
+// --- Facebook Reels Auth Endpoints ---
+// Reuses the same Meta OAuth infrastructure but saves a SEPARATE connected_accounts
+// row with platform='facebook_reels'. The external_id is the Facebook Page ID and
+// the access_token is the Page access token (not the user token).
+
+app.get("/api/auth/facebook-reels", (req, res) => {
+    if (!META_APP_ID || !INSTAGRAM_REDIRECT_URI) {
+        console.error("[FacebookReels] OAuth not configured: META_APP_ID missing");
+        return res.redirect("/settings?error=facebook_reels_not_configured");
+    }
+
+    // We reuse the same Meta app but with a dedicated redirect URI path
+    const protocol = req.headers["x-forwarded-proto"] || "https";
+    const host = req.get("host");
+    const origin = process.env.APP_URL || `${protocol}://${host}`;
+    const redirectUri = `${origin}/api/auth/facebook-reels/callback`;
+
+    // Required scopes for Facebook Reels: pages_show_list, pages_read_engagement, pages_manage_posts, publish_video
+    const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts,publish_video";
+    const state = Math.random().toString(36).substring(2) + Date.now().toString(36);
+
+    const authUrl = `https://www.facebook.com/v23.0/dialog/oauth`
+        + `?client_id=${META_APP_ID}`
+        + `&redirect_uri=${encodeURIComponent(redirectUri)}`
+        + `&scope=${encodeURIComponent(scopes)}`
+        + `&response_type=code`
+        + `&state=${state}`;
+
+    console.log("[FacebookReels] Redirecting to Meta OAuth:", authUrl);
+    res.redirect(authUrl);
+});
+
+app.get("/api/auth/facebook-reels/callback", async (req, res) => {
+    const { code, error: oauthError, error_description } = req.query;
+
+    if (oauthError || !code) {
+        console.error("[FacebookReels] OAuth denied or no code:", oauthError, error_description);
+        return res.redirect(`/settings?error=facebook_reels_auth_denied`);
+    }
+
+    if (!META_APP_ID || !META_APP_SECRET) {
+        return res.redirect("/settings?error=facebook_reels_not_configured");
+    }
+
+    const protocol = req.headers["x-forwarded-proto"] || "https";
+    const host = req.get("host");
+    const origin = process.env.APP_URL || `${protocol}://${host}`;
+    const redirectUri = `${origin}/api/auth/facebook-reels/callback`;
+
+    try {
+        // 1. Exchange code for short-lived token
+        console.log("[FacebookReels] Exchanging code for access token...");
+        const tokenRes = await fetch(
+            `https://graph.facebook.com/v23.0/oauth/access_token`
+            + `?client_id=${META_APP_ID}`
+            + `&redirect_uri=${encodeURIComponent(redirectUri)}`
+            + `&client_secret=${META_APP_SECRET}`
+            + `&code=${code}`,
+            { method: "GET" }
+        );
+        const tokenData: any = await tokenRes.json();
+
+        if (tokenData.error || !tokenData.access_token) {
+            console.error("[FacebookReels] Token exchange failed:", tokenData.error || tokenData);
+            return res.redirect(`/settings?error=facebook_reels_token_failed`);
+        }
+
+        const userAccessToken = tokenData.access_token;
+        console.log("[FacebookReels] User access token obtained");
+
+        // 2. Get user's Facebook Pages with page access tokens
+        console.log("[FacebookReels] Fetching Facebook Pages...");
+        const pagesRes = await fetch(
+            `https://graph.facebook.com/v23.0/me/accounts?access_token=${userAccessToken}`,
+            { method: "GET" }
+        );
+        const pagesData: any = await pagesRes.json();
+
+        if (!pagesData.data || pagesData.data.length === 0) {
+            console.error("[FacebookReels] No Facebook Pages found");
+            return res.redirect("/settings?error=facebook_reels_no_pages");
+        }
+
+        // 3. Use the first page (or the one with a page access token)
+        //    For now, we take the first page. Future: let user choose.
+        const page = pagesData.data[0];
+        const pageId = page.id;
+        const pageName = page.name || 'Facebook Page';
+        const pageAccessToken = page.access_token || userAccessToken;
+
+        console.log(`[FacebookReels] Selected page: ${pageName} (${pageId})`);
+
+        // 4. Save to Supabase as facebook_reels platform
+        if (!supabase) {
+            return res.redirect("/settings?error=facebook_reels_save_failed");
+        }
+
+        // Clean up old placeholder rows
+        await supabase
+            .from("connected_accounts")
+            .delete()
+            .eq("platform", "facebook_reels")
+            .is("access_token", null);
+
+        const upsertPayload = {
+            platform: "facebook_reels",
+            account_name: pageName,
+            access_token: pageAccessToken,
+            refresh_token: null,
+            expires_at: new Date(Date.now() + 5184000 * 1000).toISOString(), // ~60 days for page tokens
+            status: "active",
+            external_id: pageId,
+        };
+
+        console.log("[FacebookReels] Upsert payload keys:", Object.keys(upsertPayload).join(', '));
+
+        const upsertResult = await supabase
+            .from("connected_accounts")
+            .upsert(upsertPayload, { onConflict: "external_id" });
+
+        if (upsertResult.error) {
+            console.error("[FacebookReels] Supabase upsert failed:", upsertResult.error.message);
+            return res.redirect("/settings?error=facebook_reels_save_failed");
+        }
+
+        console.log("[FacebookReels] Account saved successfully");
+        res.redirect("/settings?success=facebook_reels_connected");
+    } catch (e: any) {
+        console.error("[FacebookReels] Auth Error:", e);
+        res.redirect(`/settings?error=facebook_reels_exception`);
     }
 });
 
