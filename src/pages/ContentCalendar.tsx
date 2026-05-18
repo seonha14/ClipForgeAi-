@@ -48,6 +48,22 @@ import { ConfirmModal } from '../components/ui/Modal';
 import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import toast from 'react-hot-toast';
 
+// Compact date label for list-view items. Renders "Today" / "Tomorrow"
+// when the item falls in those windows, otherwise falls back to the same
+// short formatDate() string the right-rail already uses on desktop. The
+// purpose is purely to give mobile users date context without crowding
+// the row — the desktop right-rail still shows the full date.
+function compactDateLabel(scheduleDate: string | null | undefined): string {
+  if (!scheduleDate) return formatDate(scheduleDate);
+  // Compare on yyyy-MM-dd to avoid TZ drift; calendar already stores in
+  // that format and date-fns format() outputs likewise.
+  const todayKey = format(new Date(), 'yyyy-MM-dd');
+  const tomorrowKey = format(addDays(new Date(), 1), 'yyyy-MM-dd');
+  if (scheduleDate === todayKey) return 'Today';
+  if (scheduleDate === tomorrowKey) return 'Tomorrow';
+  return formatDate(scheduleDate);
+}
+
 // Map the Content row's status (calendar's source of truth) to the Queue's
 // filter tabs. The queue uses ScheduledUpload statuses, so we collapse the
 // extra calendar states (draft, scheduling, archived...) onto the closest
@@ -274,8 +290,15 @@ export default function ContentCalendar() {
         </div>
 
         {viewMode === 'calendar' ? (
-          <div className="grid grid-cols-7 border-b-2 border-neo-border">
-            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
+          // Mobile: allow horizontal pan so the 7-day grid stays readable.
+          // Desktop (md+): ordinary block, no horizontal scroll.
+          // The min-width below keeps each column roughly tap-sized on
+          // narrow phones; at md breakpoint it's reset so the grid fills
+          // its container as before. The overflow wrapper is scoped to the
+          // grid section only — toolbar and list-view are untouched.
+          <div className="overflow-x-auto md:overflow-visible">
+            <div className="grid grid-cols-7 border-b-2 border-neo-border min-w-[640px] md:min-w-0">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
               <div key={day} className="py-3 text-center text-[10px] font-black uppercase tracking-widest text-neo-text/50 border-r-2 border-neo-border last:border-0 border-b-2 border-neo-border bg-neo-bg">
                 {day}
               </div>
@@ -341,6 +364,7 @@ export default function ContentCalendar() {
                 </div>
               );
             })}
+            </div>
           </div>
         ) : (
           <div className="divide-y-2 divide-neo-border p-2">
@@ -361,9 +385,12 @@ export default function ContentCalendar() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <h4 className="text-lg font-black text-neo-text truncate mb-1">{item.title}</h4>
-                   <div className="flex items-center gap-4">
+                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                      <div className="flex items-center gap-1 text-xs text-neo-text/50">
                        <Clock size={14} /> {item.scheduleTime}
+                     </div>
+                     <div className="flex items-center gap-1 text-[11px] font-bold text-neo-text/70 md:hidden">
+                       <CalendarIcon size={12} /> {compactDateLabel(item.scheduleDate)}
                      </div>
                      <div className="flex items-center gap-1.5">
                        {item.platforms.map(p => (
@@ -375,7 +402,7 @@ export default function ContentCalendar() {
                    </div>
                 </div>
                 <div className="text-right hidden md:block">
-                  <p className="text-sm font-black text-neo-text mb-1">{formatDate(item.scheduleDate)}</p>
+                  <p className="text-sm font-black text-neo-text mb-1">{compactDateLabel(item.scheduleDate)}</p>
                   <p className="text-[10px] text-neo-text/50 uppercase tracking-widest font-bold">Scheduled Posting</p>
                 </div>
                 <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
