@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   Upload, 
   X, 
@@ -19,7 +20,9 @@ import {
   Clock,
   Eye,
   Type,
-  Zap
+  Zap,
+  Recycle,
+  Info,
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { cn } from '../lib/utils';
@@ -53,14 +56,74 @@ const initialForm: UploadFormData = {
   thumbnailUrl: '',
 };
 
+// Repurpose payload shape passed through navigate(...).state. All fields
+// optional/loose so we can survive a partial library row gracefully.
+interface RepurposeState {
+  source?: string;
+  contentId?: string;
+  title?: string;
+  description?: string;
+  caption?: string;
+  hashtags?: string[];
+  thumbnailUrl?: string;
+  existingVideoUrl?: string;
+  videoUrl?: string;
+  platforms?: ('youtube' | 'tiktok' | 'instagram')[];
+  originalPublishedAt?: string;
+  originalSourcePlatform?: string;
+}
+
 export default function UploadCenter() {
   const { addContent, scheduleUpload, accounts } = useStore();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [formData, setFormData] = useState<UploadFormData>(initialForm);
   const [selectedAccounts, setSelectedAccounts] = useState<Record<string, string>>({});
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [videoFile, setVideoFile] = useState<File | null>(null);
+  // Reusable media reference. When non-null, we skip the upload step and
+  // schedule against this existing storage URL. Comes from Content
+  // Library's "Repurpose Content" hand-off.
+  const [reusedMediaUrl, setReusedMediaUrl] = useState<string | null>(null);
+  const [repurposeMeta, setRepurposeMeta] = useState<{
+    originalContentId?: string;
+    originalPublishedAt?: string;
+    originalSourcePlatform?: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Pick up the repurpose payload from navigate(...).state on mount. We
+  // read from location.state once, prefill the form, then clear the state
+  // so a refresh or manual nav doesn't keep re-applying it.
+  useEffect(() => {
+    const state = (location.state || {}) as { repurpose?: RepurposeState };
+    const r = state.repurpose;
+    if (!r || r.source !== 'repurpose-library') return;
+
+    setFormData(prev => ({
+      ...prev,
+      title: r.title ?? prev.title,
+      description: r.description ?? prev.description,
+      caption: r.caption ?? prev.caption,
+      hashtags: r.hashtags?.length ? r.hashtags.join(', ') : prev.hashtags,
+      thumbnailUrl: r.thumbnailUrl ?? prev.thumbnailUrl,
+      platforms: r.platforms?.length ? r.platforms : prev.platforms,
+    }));
+
+    const reusable = r.existingVideoUrl || r.videoUrl || null;
+    setReusedMediaUrl(reusable);
+    setRepurposeMeta({
+      originalContentId: r.contentId,
+      originalPublishedAt: r.originalPublishedAt,
+      originalSourcePlatform: r.originalSourcePlatform,
+    });
+
+    // Strip the state so a refresh doesn't reapply the prefill.
+    navigate(location.pathname, { replace: true, state: {} });
+  }, [location, navigate]);
+
+  const isReusingMedia = !!reusedMediaUrl;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -84,7 +147,7 @@ export default function UploadCenter() {
   };
 
   const handleUpload = async (asDraft = false) => {
-    if (!videoFile && !asDraft) {
+    if (!videoFile && !isReusingMedia && !asDraft) {
       toast.error('Please select a video file');
       return;
     }
@@ -116,6 +179,14 @@ export default function UploadCenter() {
         });
         finalThumbnailUrl = await storageService.generateThumbnail(videoFile);
         toast.success('Video ready for distribution', { id: 'storage-upload' });
+      } else if (isReusingMedia && reusedMediaUrl) {
+        // Repurpose path: reuse the existing Supabase Storage object the
+        // Library row already points at. No re-upload, no thumbnail
+        // regeneration — both are inherited from the original content.
+        finalVideoUrl = reusedMediaUrl;
+        toast.success('Reusing existing media from Content Library', {
+          id: 'storage-upload',
+        });
       }
 
       const contentId = Math.random().toString(36).substr(2, 9);
@@ -160,6 +231,10 @@ export default function UploadCenter() {
       setFormData(initialForm);
       setVideoFile(null);
       setUploadProgress(0);
+      // Reset the repurpose hand-off so a subsequent submit doesn't keep
+      // implicitly reusing the previous media reference.
+      setReusedMediaUrl(null);
+      setRepurposeMeta(null);
     } catch (error) {
       console.error('Upload error:', error);
       toast.error(error instanceof Error ? error.message : 'Upload failed');
@@ -178,23 +253,113 @@ export default function UploadCenter() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 space-y-6">
+          {/* Repurpose banner — only shown when we landed here from
+              Content Library's "Repurpose Content" flow. The banner makes
+              the reuse-state explicit so the user knows we're not going to
+              re-upload the original video. */}
+          {isReusingMedia && (
+            <div
+              className="bg-brand-lime/30 border-3 border-neo-border rounded-lg p-5"
+              style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+              role="status"
+              aria-live="polite"
+            >
+              <div className="flex items-start gap-3">
+                <div className="p-2 bg-neo-surface rounded-lg border-2 border-neo-border text-neo-text shrink-0">
+                  <Recycle size={18} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <span
+                      className="px-2 py-0.5 bg-brand-yellow text-neo-text text-[9px] font-black uppercase tracking-[0.2em] rounded border-2 border-neo-border"
+                      style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                    >
+                      Repurposed from Library
+                    </span>
+                    {repurposeMeta?.originalSourcePlatform && (
+                      <span className="px-2 py-0.5 bg-neo-surface text-neo-text/70 text-[10px] font-bold uppercase tracking-wider rounded border-2 border-neo-border">
+                        From {repurposeMeta.originalSourcePlatform}
+                      </span>
+                    )}
+                    {repurposeMeta?.originalPublishedAt && (
+                      <span className="text-[10px] font-bold text-neo-text/60 uppercase tracking-wider">
+                        Originally {repurposeMeta.originalPublishedAt}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm font-black text-neo-text">
+                    Using existing uploaded media from Content Library
+                  </p>
+                  <p className="text-[11px] text-neo-text/60 font-medium mt-0.5 leading-relaxed">
+                    Edit the title, caption, hashtags, platforms, or schedule below.
+                    The original video will be reused without re-uploading.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Main Upload Form */}
           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
             <div className="space-y-6">
-              {/* File Dropzone */}
-              <div 
-                onClick={() => fileInputRef.current?.click()}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const file = e.dataTransfer.files[0];
-                  if (file) handleFileChange({ target: { files: [file] } } as any);
-                }}
-                className={cn(
-                  "border-3 border-dashed rounded-lg p-10 flex flex-col items-center justify-center transition-all cursor-pointer group hover:bg-brand-lime/10",
-                  videoFile ? "border-brand-cyan bg-cyan-50" : "border-neo-border"
-                )}
-              >
+              {/* File Dropzone — replaced with a read-only reuse card when
+                  the user arrived via Repurpose Content. */}
+              {isReusingMedia ? (
+                <div
+                  className="border-3 border-brand-cyan bg-cyan-50 rounded-lg p-6 flex flex-col sm:flex-row items-center sm:items-start gap-4"
+                >
+                  {formData.thumbnailUrl ? (
+                    <div className="w-24 h-24 rounded-lg overflow-hidden border-2 border-neo-border bg-neo-bg shrink-0">
+                      <img
+                        src={formData.thumbnailUrl}
+                        alt={formData.title || 'Reused media'}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <div className="p-4 bg-cyan-200 rounded-lg text-cyan-800 border-2 border-neo-border shrink-0">
+                      <FileVideo size={32} />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 text-center sm:text-left">
+                    <div className="flex items-center gap-2 justify-center sm:justify-start mb-1">
+                      <Info size={14} className="text-cyan-700" />
+                      <p className="text-[10px] font-black uppercase tracking-[0.2em] text-cyan-800">
+                        Existing Media Attached
+                      </p>
+                    </div>
+                    <p className="text-neo-text font-black break-words mb-1">
+                      {formData.title || 'Reused Library Item'}
+                    </p>
+                    <p className="text-[11px] text-neo-text/60 font-medium break-all">
+                      {reusedMediaUrl}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReusedMediaUrl(null);
+                        setRepurposeMeta(null);
+                      }}
+                      className="mt-3 text-xs font-bold text-rose-600 hover:underline"
+                    >
+                      Stop reusing — upload a new video instead
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div 
+                  onClick={() => fileInputRef.current?.click()}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const file = e.dataTransfer.files[0];
+                    if (file) handleFileChange({ target: { files: [file] } } as any);
+                  }}
+                  className={cn(
+                    "border-3 border-dashed rounded-lg p-10 flex flex-col items-center justify-center transition-all cursor-pointer group hover:bg-brand-lime/10",
+                    videoFile ? "border-brand-cyan bg-cyan-50" : "border-neo-border"
+                  )}
+                >
                 <input 
                   type="file" 
                   ref={fileInputRef} 
@@ -230,7 +395,8 @@ export default function UploadCenter() {
                     </div>
                   </div>
                 )}
-              </div>
+                </div>
+              )}
 
               {/* Form Fields */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
