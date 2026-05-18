@@ -226,6 +226,44 @@ export default function UploadQueue() {
     return item.status === filter;
   });
 
+  // Sort queue items by priority: actively processing first, then by recency.
+  // Priority tiers:
+  //   0 = uploading/processing (most actionable)
+  //   1 = queued/scheduled (upcoming work)
+  //   2 = published/posted (recently completed)
+  //   3 = failed (needs attention but not time-critical)
+  const getStatusPriority = (status: string): number => {
+    switch (status) {
+      case 'uploading':
+      case 'processing':
+        return 0;
+      case 'queued':
+      case 'scheduled':
+        return 1;
+      case 'published':
+      case 'posted':
+        return 2;
+      case 'failed':
+        return 3;
+      default:
+        return 4;
+    }
+  };
+
+  const sortedQueue = [...filteredQueue].sort((a, b) => {
+    const priorityA = getStatusPriority(a.status);
+    const priorityB = getStatusPriority(b.status);
+
+    // Different priority tiers — higher priority surfaces first
+    if (priorityA !== priorityB) return priorityA - priorityB;
+
+    // Within the same priority tier, sort by most recent activity.
+    // Use createdAt as the primary timestamp (newest first).
+    const timeA = new Date(a.createdAt || 0).getTime();
+    const timeB = new Date(b.createdAt || 0).getTime();
+    return timeB - timeA;
+  });
+
   const stats = {
     queued: scheduledQueue.filter(i => i.status === 'queued').length,
     published: scheduledQueue.filter(i => i.status === 'published' || i.status === 'posted').length,
@@ -302,9 +340,9 @@ export default function UploadQueue() {
       </div>
 
       <div className="space-y-4">
-        {filteredQueue.length > 0 ? (
+        {sortedQueue.length > 0 ? (
           <AnimatePresence mode="popLayout">
-            {filteredQueue.map((item) => {
+            {sortedQueue.map((item) => {
               const isFocused = highlightedId === item.id;
               return (
               <motion.div
