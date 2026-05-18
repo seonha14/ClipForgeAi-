@@ -199,7 +199,7 @@ export default function UploadCenter() {
       }
 
       const contentId = Math.random().toString(36).substr(2, 9);
-      await addContent({
+      const contentPayload = {
         id: contentId,
         title: formData.title || 'Untitled Video',
         description: formData.description,
@@ -211,16 +211,33 @@ export default function UploadCenter() {
         scheduleDate: formData.scheduleDate,
         scheduleTime: formData.scheduleTime,
         visibility: formData.visibility,
-      } as any);
+      } as any;
 
-      if (!asDraft && formData.platforms.length > 0 && sharedScheduledAt) {
-        for (const platform of formData.platforms) {
-          const accountId = selectedAccounts[platform] || accounts.find(a => a.platform === platform)?.id;
-          if (!accountId) {
-             toast.error(`No account connected for ${platform}. Skipping queue.`);
-             continue;
-          }
+      // For drafts, just create the Library item — no scheduling needed.
+      if (asDraft || formData.platforms.length === 0 || !sharedScheduledAt) {
+        await addContent(contentPayload);
+        toast.success('Draft saved successfully!');
+        setFormData(initialForm);
+        setVideoFile(null);
+        setUploadProgress(0);
+        setReusedMediaUrl(null);
+        setRepurposeMeta(null);
+        return;
+      }
 
+      // Non-draft: attempt scheduling FIRST, then only persist to Library
+      // if at least one platform queue row succeeds. This prevents orphan
+      // Library items that look successful but have no queue row backing.
+      const schedulingResults: { platform: string; success: boolean; error?: string }[] = [];
+
+      for (const platform of formData.platforms) {
+        const accountId = selectedAccounts[platform] || accounts.find(a => a.platform === platform)?.id;
+        if (!accountId) {
+          schedulingResults.push({ platform, success: false, error: `No account connected for ${platform}` });
+          continue;
+        }
+
+        try {
           await scheduleUpload({
             content_id: contentId,
             platform,
@@ -233,10 +250,39 @@ export default function UploadCenter() {
             scheduled_at: sharedScheduledAt,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
           });
+          schedulingResults.push({ platform, success: true });
+        } catch (schedErr: any) {
+          schedulingResults.push({ platform, success: false, error: schedErr?.message || 'Scheduling failed' });
         }
       }
 
-      toast.success(asDraft ? 'Draft saved successfully!' : 'Content queued for distribution!');
+      const succeeded = schedulingResults.filter(r => r.success);
+      const failed = schedulingResults.filter(r => !r.success);
+
+      if (succeeded.length === 0) {
+        // ALL platforms failed — do NOT create a Library item. Keep user
+        // on the form with state intact so they can retry.
+        const reasons = failed.map(f => `${f.platform}: ${f.error}`).join('; ');
+        toast.error(`Scheduling failed for all platforms. ${reasons}`);
+        // Don't reset form — let user retry
+        return;
+      }
+
+      // At least one platform scheduled successfully — now persist to Library.
+      // Only include the platforms that actually succeeded in the queue.
+      await addContent({
+        ...contentPayload,
+        platforms: succeeded.map(r => r.platform),
+      });
+
+      if (failed.length > 0) {
+        // Partial success — inform user which platforms failed.
+        const failedNames = failed.map(f => f.platform).join(', ');
+        toast.error(`Scheduling failed for: ${failedNames}. Successfully queued on: ${succeeded.map(r => r.platform).join(', ')}.`);
+      } else {
+        toast.success('Content queued for distribution!');
+      }
+
       setFormData(initialForm);
       setVideoFile(null);
       setUploadProgress(0);
