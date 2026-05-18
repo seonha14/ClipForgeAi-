@@ -190,6 +190,8 @@ export const useStore = create<AppState>((set, get) => ({
       window.location.href = `${backendBase}/api/auth/tiktok`;
     } else if (platform === 'instagram') {
       window.location.href = `${backendBase}/api/auth/instagram`;
+    } else if (platform === 'facebook_reels') {
+      window.location.href = `${backendBase}/api/auth/facebook-reels`;
     }
   },
 
@@ -238,7 +240,7 @@ export const useStore = create<AppState>((set, get) => ({
       set({ 
         unifiedAnalytics: {
           overview: mockOverview,
-          platforms: { youtube: null, tiktok: null, instagram: null },
+          platforms: { youtube: null, tiktok: null, instagram: null, facebook_reels: null },
           content: [],
           lastRefresh: new Date().toISOString()
         }
@@ -1074,6 +1076,12 @@ export const useStore = create<AppState>((set, get) => ({
     if (platform === 'instagram') {
       const backendBase = (import.meta.env.VITE_BACKEND_URL || window.location.origin).replace(/\/$/, '');
       window.location.href = `${backendBase}/api/auth/instagram`;
+      return;
+    }
+
+    if (platform === 'facebook_reels') {
+      const backendBase = (import.meta.env.VITE_BACKEND_URL || window.location.origin).replace(/\/$/, '');
+      window.location.href = `${backendBase}/api/auth/facebook-reels`;
       return;
     }
 

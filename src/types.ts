@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type Platform = 'youtube' | 'tiktok' | 'instagram';
+export type Platform = 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels';
 export type ContentStatus = 'draft' | 'queued' | 'scheduling' | 'uploading' | 'published' | 'failed' | 'archived' | 'scheduled' | 'processing' | 'posted';
 
 export interface ScheduledUpload {
