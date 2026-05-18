@@ -21,11 +21,15 @@ import {
   Instagram,
   Edit2,
   Trash2,
-  Copy
+  Copy,
+  ExternalLink,
+  Lock
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
 import { cn, formatDate } from '../lib/utils';
+import { getPublicLiveUrl } from '../lib/publishUrl';
+import type { Content, ScheduledUpload } from '../types';
 import { 
   format, 
   addMonths, 
@@ -43,8 +47,31 @@ import {
 import { ConfirmModal } from '../components/ui/Modal';
 import toast from 'react-hot-toast';
 
+// Map the Content row's status (calendar's source of truth) to the Queue's
+// filter tabs. The queue uses ScheduledUpload statuses, so we collapse the
+// extra calendar states (draft, scheduling, archived...) onto the closest
+// queue tab. Anything we can't map cleanly drops to 'all' so the user still
+// lands on the queue and can scan.
+function statusToQueueFilter(status: Content['status']): 'all' | 'queued' | 'published' | 'failed' {
+  switch (status) {
+    case 'queued':
+    case 'scheduled':
+    case 'scheduling':
+    case 'processing':
+    case 'uploading':
+      return 'queued';
+    case 'published':
+    case 'posted':
+      return 'published';
+    case 'failed':
+      return 'failed';
+    default:
+      return 'all';
+  }
+}
+
 export default function ContentCalendar() {
-  const { contents, deleteContent } = useStore();
+  const { contents, scheduledQueue, deleteContent } = useStore();
   const navigate = useNavigate();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
@@ -71,6 +98,95 @@ export default function ContentCalendar() {
   const handleNewPost = (prefillDate?: string) => {
     navigate('/upload', prefillDate ? { state: { prefillDate } } : undefined);
     toast.success('Opening Upload Center...', { id: 'calendar-new-post', duration: 1500 });
+  };
+
+  // Best-effort match between a calendar Content row and its corresponding
+  // Distribution Queue row. The two stores aren't formally linked yet, so
+  // we match by title + platform + scheduled date. If we find one, we can
+  // forward its id so the queue page highlights the exact row.
+  const findQueueMatch = (item: Content): ScheduledUpload | undefined => {
+    if (!scheduledQueue || scheduledQueue.length === 0) return undefined;
+    const titleNorm = (item.title || '').trim().toLowerCase();
+    if (!titleNorm) return undefined;
+    return scheduledQueue.find((q) => {
+      if (!q || !q.title) return false;
+      if (q.title.trim().toLowerCase() !== titleNorm) return false;
+      if (item.platforms?.length && q.platform && !item.platforms.includes(q.platform)) return false;
+      return true;
+    });
+  };
+
+  // Click handler shared by every calendar item (grid pill + list row).
+  // For posted items with a public live URL, we open it in a new tab;
+  // otherwise we navigate to /queue with a filter and an optional focus hint.
+  const handleItemClick = (item: Content, e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+
+    const queueItem = findQueueMatch(item);
+
+    // Posted with a public URL → open the live post directly. This matches
+    // the queue's "View Live" affordance.
+    if (queueItem && (queueItem.status === 'published' || queueItem.status === 'posted')) {
+      const liveUrl = getPublicLiveUrl(queueItem);
+      if (liveUrl) {
+        window.open(liveUrl, '_blank', 'noreferrer');
+        return;
+      }
+    }
+
+    const params = new URLSearchParams();
+    params.set('filter', statusToQueueFilter(item.status));
+    if (queueItem?.id) {
+      params.set('focus', queueItem.id);
+    } else if (item.title) {
+      // Fall back to a title hint so the queue can still try to focus a row
+      // even when we can't resolve a hard id (e.g. legacy contents rows).
+      params.set('focusTitle', item.title);
+    }
+    navigate(`/queue?${params.toString()}`);
+  };
+
+  // Decide which inline pill to show on the right-hand side of a list row.
+  // Mirrors UploadQueue's logic so the affordance never disagrees between
+  // pages.
+  const renderListItemRightPill = (item: Content) => {
+    const queueItem = findQueueMatch(item);
+    const isPosted =
+      item.status === 'posted' ||
+      item.status === 'published' ||
+      queueItem?.status === 'published' ||
+      queueItem?.status === 'posted';
+
+    if (!isPosted) return null;
+
+    const liveUrl = queueItem ? getPublicLiveUrl(queueItem) : null;
+    if (liveUrl) {
+      return (
+        <a
+          href={liveUrl}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="hidden md:flex items-center gap-1.5 px-2.5 py-1 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-md border-2 border-neo-border text-[10px] font-black uppercase tracking-wider transition-colors"
+        >
+          <ExternalLink size={12} />
+          View Live
+        </a>
+      );
+    }
+    return (
+      <span
+        className="hidden md:flex items-center gap-1.5 px-2.5 py-1 bg-neo-bg text-neo-text/60 rounded-md border-2 border-neo-border border-dashed text-[10px] font-black uppercase tracking-wider select-none"
+        title="This post is not publicly viewable"
+        aria-label="Published privately"
+      >
+        <Lock size={12} />
+        Published privately
+      </span>
+    );
   };
 
   const getPlatformIcon = (platform: string) => {
@@ -189,16 +305,42 @@ export default function ContentCalendar() {
                     </span>
                   </div>
                   <div className="space-y-1.5 overflow-y-auto max-h-[100px] scrollbar-hide">
-                    {dayContent.map(content => (
-                      <div 
-                        key={content.id} 
-                        className="p-1 px-1.5 bg-neo-bg hover:bg-brand-lime/20 border-2 border-neo-border rounded text-[10px] truncate flex items-center gap-1.5 cursor-pointer transition-colors"
-                        title={`${content.title} (${content.status})`}
-                      >
-                         {getPlatformIcon(content.platforms[0])}
-                         <span className="font-semibold text-neo-text truncate">{content.title}</span>
-                      </div>
-                    ))}
+                    {dayContent.map(content => {
+                      const queueItem = findQueueMatch(content);
+                      const isPosted =
+                        content.status === 'posted' ||
+                        content.status === 'published' ||
+                        queueItem?.status === 'published' ||
+                        queueItem?.status === 'posted';
+                      const liveUrl = queueItem ? getPublicLiveUrl(queueItem) : null;
+                      const tooltipParts: string[] = [content.title];
+                      tooltipParts.push(`(${content.status})`);
+                      if (isPosted) {
+                        tooltipParts.push(liveUrl ? '— click to view live' : '— published privately, click to open queue');
+                      } else {
+                        tooltipParts.push('— click to open in queue');
+                      }
+                      return (
+                        <button
+                          key={content.id}
+                          type="button"
+                          onClick={(e) => handleItemClick(content, e)}
+                          aria-label={tooltipParts.join(' ')}
+                          title={tooltipParts.join(' ')}
+                          className="w-full p-1 px-1.5 bg-neo-bg hover:bg-brand-lime/20 border-2 border-neo-border rounded text-[10px] truncate flex items-center gap-1.5 cursor-pointer transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-cyan"
+                        >
+                          {getPlatformIcon(content.platforms[0])}
+                          <span className="font-semibold text-neo-text truncate flex-1">{content.title}</span>
+                          {isPosted && (
+                            liveUrl ? (
+                              <ExternalLink size={10} className="text-emerald-700 shrink-0" />
+                            ) : (
+                              <Lock size={10} className="text-neo-text/50 shrink-0" />
+                            )
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                   <button
                     type="button"
@@ -215,7 +357,17 @@ export default function ContentCalendar() {
         ) : (
           <div className="divide-y-2 divide-neo-border p-2">
             {filteredContents.length > 0 ? filteredContents.map((item) => (
-              <div key={item.id} className="p-4 hover:bg-brand-lime/10 transition-colors flex items-center gap-6 rounded-lg group">
+              <div
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                onClick={(e) => handleItemClick(item, e)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') handleItemClick(item, e as any);
+                }}
+                aria-label={`Open ${item.title} in distribution queue`}
+                className="p-4 hover:bg-brand-lime/10 transition-colors flex items-center gap-6 rounded-lg group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-cyan"
+              >
                 <div className="w-16 h-20 rounded-lg overflow-hidden bg-neo-bg shrink-0 border-2 border-neo-border">
                    <img src={item.thumbnailUrl} alt={item.title} className="w-full h-full object-cover" />
                 </div>
@@ -231,6 +383,7 @@ export default function ContentCalendar() {
                        ))}
                      </div>
                      <Badge variant={getStatusVariant(item.status)}>{item.status}</Badge>
+                     {renderListItemRightPill(item)}
                    </div>
                 </div>
                 <div className="text-right hidden md:block">
@@ -238,10 +391,10 @@ export default function ContentCalendar() {
                   <p className="text-[10px] text-neo-text/50 uppercase tracking-widest font-bold">Scheduled Posting</p>
                 </div>
                 <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button className="p-2 hover:bg-brand-lime/20 rounded-lg text-neo-text/60 hover:text-brand-cyan transition-colors" title="Edit"><Edit2 size={18} /></button>
-                  <button className="p-2 hover:bg-brand-lime/20 rounded-lg text-neo-text/60 hover:text-brand-cyan transition-colors" title="Duplicate"><Copy size={18} /></button>
+                  <button onClick={(e) => e.stopPropagation()} className="p-2 hover:bg-brand-lime/20 rounded-lg text-neo-text/60 hover:text-brand-cyan transition-colors" title="Edit"><Edit2 size={18} /></button>
+                  <button onClick={(e) => e.stopPropagation()} className="p-2 hover:bg-brand-lime/20 rounded-lg text-neo-text/60 hover:text-brand-cyan transition-colors" title="Duplicate"><Copy size={18} /></button>
                   <button 
-                    onClick={() => setItemToDelete(item.id)}
+                    onClick={(e) => { e.stopPropagation(); setItemToDelete(item.id); }}
                     className="p-2 hover:bg-rose-200 rounded-lg text-neo-text/40 hover:text-rose-600 transition-colors" 
                     title="Delete"
                   >
