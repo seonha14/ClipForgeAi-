@@ -13,6 +13,7 @@ import multer from "multer";
 import dotenv from "dotenv";
 import fs from "fs";
 import fetch from "node-fetch";
+import { classifyPublishError } from "./src/lib/classifyPublishError";
 
 dotenv.config();
 
@@ -363,11 +364,40 @@ async function publishContent(uploadItem: any) {
 
     console.log(`[PUBLISH] Successfully published: ${uploadItem.title}`);
   } catch (err: any) {
-    console.error(`[PUBLISH] Failed to publish ${uploadItem.id}:`, err.message);
-    
-    const maxRetries = 3;
+    // Classify the error to determine retry strategy.
+    const classified = classifyPublishError(err);
     const currentRetries = uploadItem.retry_count || 0;
-    const isPermanentFailure = currentRetries >= maxRetries;
+    const maxRetries = 3;
+
+    // Structured logging with classification tag.
+    const platform = uploadItem.platform || 'unknown';
+    const logTag = `[PUBLISH][${classified.category}][${platform}]`;
+    if (classified.category === 'NON_RETRYABLE') {
+      console.error(
+        `${logTag} ${classified.reason}\n` +
+        `  uploadId=${uploadItem.id} queueId=${uploadItem.id} retry=${currentRetries}\n` +
+        `  originalError: ${classified.originalMessage}`
+      );
+    } else if (classified.category === 'RETRYABLE') {
+      console.warn(
+        `${logTag} ${classified.reason}\n` +
+        `  uploadId=${uploadItem.id} retry=${currentRetries}\n` +
+        `  originalError: ${classified.originalMessage}`
+      );
+    } else {
+      console.error(
+        `${logTag} ${classified.reason}\n` +
+        `  uploadId=${uploadItem.id} retry=${currentRetries}\n` +
+        `  originalError: ${classified.originalMessage}`
+      );
+    }
+
+    // Decide whether to stop retrying immediately or allow re-queue.
+    // NON_RETRYABLE: mark failed immediately regardless of retry count.
+    // RETRYABLE: existing behavior — re-queue up to maxRetries.
+    // UNKNOWN: existing behavior — re-queue up to maxRetries.
+    const isPermanentFailure =
+      classified.category === 'NON_RETRYABLE' || currentRetries >= maxRetries;
 
     await supabase.from("scheduled_uploads").update({ 
       status: isPermanentFailure ? "failed" : "queued",
