@@ -27,10 +27,13 @@ import {
   Activity
 } from 'lucide-react';
 import { StatCard, SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
+import { ConfirmModal } from '../components/ui/Modal';
+import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import { useStore } from '../store/useStore';
 import { QuotaMonitor } from '../components/QuotaMonitor';
 import { formatNumber, cn } from '../lib/utils';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
+import type { Content, ScheduledUpload, ContentStatus } from '../types';
 import { 
   AreaChart, 
   Area, 
@@ -40,6 +43,57 @@ import {
   Tooltip, 
   ResponsiveContainer
 } from 'recharts';
+
+// Map queue status to the Distribution Queue filter tabs. Mirrors the
+// helper in ContentCalendar so deep-links land on a consistent tab.
+function statusToQueueFilter(status: ContentStatus): 'all' | 'queued' | 'published' | 'failed' {
+  switch (status) {
+    case 'queued':
+    case 'scheduled':
+    case 'scheduling':
+    case 'processing':
+    case 'uploading':
+      return 'queued';
+    case 'published':
+    case 'posted':
+      return 'published';
+    case 'failed':
+      return 'failed';
+    default:
+      return 'all';
+  }
+}
+
+// Adapt a ScheduledUpload (queue row) into the Content shape that
+// CalendarItemDetailModal expects, so we can reuse that modal verbatim
+// without a parallel implementation. The modal's TimingCard prefers the
+// queueMatch.scheduledAt anyway, so the date/time fields on this synthetic
+// Content are best-effort fallbacks.
+function queueItemToContent(q: ScheduledUpload): Content {
+  // Split the ISO scheduledAt into yyyy-MM-dd / HH:mm so the modal's meta
+  // row and compact date label both render. parseScheduledAt is defensive,
+  // returning null on bad input — we then fall back to empty strings.
+  const d = parseScheduledAt(q.scheduledAt);
+  const scheduleDate = d ? d.toISOString().split('T')[0] : '';
+  const scheduleTime = d
+    ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    : '';
+  return {
+    id: q.id,
+    title: q.title || '',
+    description: q.description || '',
+    caption: q.description || '',
+    hashtags: q.hashtags || [],
+    thumbnailUrl: q.thumbnailUrl || '',
+    videoUrl: q.videoUrl || '',
+    platforms: [q.platform],
+    scheduleDate,
+    scheduleTime,
+    visibility: 'public',
+    status: q.status,
+    createdAt: q.createdAt,
+  };
+}
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -67,6 +121,21 @@ export default function Dashboard() {
   } = useStore();
   const [nextPostTimer, setNextPostTimer] = useState<string>('');
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Active Queue interaction state. Two distinct slots so the detail modal
+  // and the delete confirmation modal can never be open at the same time
+  // and don't fight for the same backdrop.
+  const [selectedQueueItem, setSelectedQueueItem] = useState<ScheduledUpload | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<ScheduledUpload | null>(null);
+
+  // Navigate to the Distribution Queue with filter + focus params so the
+  // queue page's existing scroll/highlight flow (PR #21) takes over.
+  const navigateToQueueFor = (item: ScheduledUpload) => {
+    const params = new URLSearchParams();
+    params.set('filter', statusToQueueFilter(item.status));
+    if (item.id) params.set('focus', item.id);
+    navigate(`/queue?${params.toString()}`);
+  };
 
   const getStatusColor = (status: string) => {
     switch(status) {
@@ -403,8 +472,18 @@ export default function Dashboard() {
                 scheduledQueue.filter(c => ['queued', 'uploading', 'failed'].includes(c.status)).slice(0, 5).map((item) => (
                   <div 
                     key={item.id} 
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedQueueItem(item)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedQueueItem(item);
+                      }
+                    }}
+                    aria-label={`View details for ${item.title || 'queue item'}`}
                     className={cn(
-                      "flex items-center gap-4 p-4 rounded-lg bg-neo-surface border-3 border-neo-border transition-all group",
+                      "flex items-center gap-4 p-4 rounded-lg bg-neo-surface border-3 border-neo-border transition-all group cursor-pointer hover:bg-brand-lime/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-cyan",
                       item.status === 'uploading' && "border-brand-purple bg-brand-purple/5",
                       item.status === 'failed' && "border-rose-500 bg-rose-50"
                     )}
@@ -443,7 +522,7 @@ export default function Dashboard() {
                     <div className="flex items-center gap-2">
                       {item.status === 'failed' && (
                         <button 
-                          onClick={() => publishNow(item.id)}
+                          onClick={(e) => { e.stopPropagation(); publishNow(item.id); }}
                           className="p-2 bg-cyan-200 hover:bg-cyan-300 text-cyan-800 rounded-lg border-2 border-neo-border transition-all"
                           style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                         >
@@ -452,9 +531,10 @@ export default function Dashboard() {
                       )}
                       {item.status === 'queued' && (
                         <button 
-                          onClick={() => cancelUpload(item.id)}
+                          onClick={(e) => { e.stopPropagation(); setPendingRemoval(item); }}
                           className="p-2 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-lg border-2 border-neo-border transition-all"
-                          title="Cancel upload"
+                          title="Remove from queue"
+                          aria-label={`Remove ${item.title || 'item'} from queue`}
                           style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                         >
                           <Trash2 size={14} />
@@ -553,6 +633,43 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {/*
+        Active Queue interaction modals.
+
+        - Detail modal: reuses CalendarItemDetailModal verbatim. We adapt
+          the ScheduledUpload row into the Content shape it expects, and
+          pass the original queue row as queueMatch so the modal's
+          TimingCard can use queueMatch.scheduledAt + retryCount + lastError
+          + publishResult exactly as it does for calendar items.
+        - Confirmation modal: identical copy and behaviour as the
+          Distribution Queue's row removal modal. cancelUpload() still hits
+          the same DELETE /api/scheduled-uploads/:id endpoint — backend
+          unchanged.
+      */}
+      <CalendarItemDetailModal
+        isOpen={!!selectedQueueItem}
+        onClose={() => setSelectedQueueItem(null)}
+        item={selectedQueueItem ? queueItemToContent(selectedQueueItem) : null}
+        queueMatch={selectedQueueItem ?? undefined}
+        onOpenInQueue={() => {
+          if (selectedQueueItem) navigateToQueueFor(selectedQueueItem);
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={!!pendingRemoval}
+        onClose={() => setPendingRemoval(null)}
+        onConfirm={() => {
+          if (pendingRemoval) cancelUpload(pendingRemoval.id);
+          setPendingRemoval(null);
+        }}
+        title={pendingRemoval ? `Remove "${pendingRemoval.title || 'this item'}" from Queue?` : 'Remove from Queue?'}
+        message="This only removes it from ClipForge. It will NOT unpublish anything from YouTube, TikTok, or other platforms."
+        variant="danger"
+        confirmText="Remove from Queue"
+        cancelText="Cancel"
+      />
     </div>
   );
 }
