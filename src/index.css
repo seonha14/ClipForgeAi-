@@ -232,3 +232,114 @@
 .cta-glow:active::after {
   opacity: 0.2;
 }
+
+
+/* ─── Depth layering utilities ──────────────────────────────────────── */
+@layer utilities {
+  /* Subtle raised surface — cards that sit above the background */
+  .depth-raised {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 4px 6px rgba(0, 0, 0, 0.02);
+  }
+
+  /* Inset/recessed surface — for input containers and wells */
+  .depth-inset {
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.06);
+  }
+
+  /* Floating layer — for modals and popovers */
+  .depth-float {
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.04);
+  }
+}
+
+/* ─── Mobile touch feedback ─────────────────────────────────────────── */
+@layer utilities {
+  /* Remove default tap highlight on mobile */
+  .touch-feedback {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  /* Active press state for touch devices */
+  .touch-feedback:active {
+    opacity: 0.85;
+    transform: scale(0.98);
+    transition: transform 80ms ease, opacity 80ms ease;
+  }
+}
+
+/* Disable hover effects on touch-only devices for performance */
+@media (hover: none) {
+  .hover-lift:hover {
+    transform: none;
+  }
+  .neo-card-hover:hover {
+    box-shadow: 4px 4px 0px 0px #1a1a1a;
+    transform: none;
+  }
+}
+
+/* ─── Progressive image loading ─────────────────────────────────────── */
+@layer utilities {
+  .img-loading {
+    background: linear-gradient(
+      135deg,
+      var(--color-neo-bg) 0%,
+      #f5f0dc 50%,
+      var(--color-neo-bg) 100%
+    );
+    background-size: 200% 200%;
+    animation: img-pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes img-pulse {
+    0%, 100% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+  }
+
+  .img-loaded {
+    animation: img-reveal 0.3s ease forwards;
+  }
+
+  @keyframes img-reveal {
+    from { opacity: 0; filter: blur(4px); }
+    to { opacity: 1; filter: blur(0px); }
+  }
+}
+
+/* ─── Ambient background detail ─────────────────────────────────────── */
+@layer utilities {
+  .ambient-dot-grid {
+    background-image: radial-gradient(circle, rgba(26, 26, 26, 0.03) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+}
+
+/* ─── Page spacing rhythm ───────────────────────────────────────────── */
+@media (min-width: 1024px) {
+  .content-rhythm > * + * {
+    margin-top: 2rem;
+  }
+}
+@media (min-width: 1280px) {
+  .content-rhythm > * + * {
+    margin-top: 2.5rem;
+  }
+}
+
+/* ─── Responsive refinements ────────────────────────────────────────── */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  /* Tablet: slightly tighter padding */
+  .tablet-compact {
+    padding-left: 2rem;
+    padding-right: 2rem;
+  }
+}
+
+@media (min-width: 1280px) {
+  /* Wide desktop: more breathing room */
+  .desktop-spacious {
+    padding-left: 3rem;
+    padding-right: 3rem;
+  }
+}

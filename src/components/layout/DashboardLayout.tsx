@@ -27,19 +27,28 @@ const TrendAnalyzer = lazy(() => import('../../pages/TrendAnalyzer'));
 const Analytics = lazy(() => import('../../pages/Analytics'));
 const ContentLibrary = lazy(() => import('../../pages/ContentLibrary'));
 
-// Lightweight suspense fallback — skeleton shimmer instead of spinner
+// Lightweight suspense fallback — skeleton shimmer that mimics page structure
 function PageLoader() {
   return (
-    <div className="space-y-6 py-4 animate-in fade-in">
-      <div className="h-8 w-48 rounded-lg skeleton-shimmer" />
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div className="space-y-6 py-2">
+      {/* Instant header skeleton — feels like content is already there */}
+      <div className="flex items-end justify-between">
+        <div className="space-y-2">
+          <div className="h-7 w-52 rounded-lg skeleton-shimmer" />
+          <div className="h-4 w-80 rounded skeleton-shimmer opacity-60" />
+        </div>
+        <div className="h-10 w-28 rounded-lg skeleton-shimmer hidden md:block" />
+      </div>
+      {/* Stats row */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {[1, 2, 3].map((i) => (
-          <div key={i} className="h-28 rounded-lg border-3 border-neo-border/20 skeleton-shimmer" />
+          <div key={i} className="h-28 rounded-lg border-3 border-neo-border/15 skeleton-shimmer" />
         ))}
       </div>
+      {/* Content cards */}
       <div className="space-y-4">
         {[1, 2].map((i) => (
-          <div key={i} className="h-36 rounded-lg border-3 border-neo-border/20 skeleton-shimmer" />
+          <div key={i} className="h-40 rounded-lg border-3 border-neo-border/15 skeleton-shimmer" />
         ))}
       </div>
     </div>
@@ -72,9 +81,13 @@ export default function DashboardLayout() {
       <Sidebar />
       
       <main className="flex-1 flex flex-col relative overflow-hidden">
+        {/* Ambient background detail — subtle dot grid for depth */}
+        <div className="absolute inset-0 ambient-dot-grid pointer-events-none z-0 opacity-60" />
+
         {/* Decorative elements - neo brutalism style */}
-        <div className="absolute top-10 right-10 w-32 h-32 bg-brand-yellow/20 border-3 border-neo-border/10 rounded-lg rotate-12 pointer-events-none z-0"></div>
-        <div className="absolute bottom-20 left-40 w-24 h-24 bg-brand-purple/10 border-3 border-neo-border/10 rounded-lg -rotate-6 pointer-events-none z-0"></div>
+        <div className="absolute top-10 right-10 w-32 h-32 bg-brand-yellow/15 border-3 border-neo-border/5 rounded-lg rotate-12 pointer-events-none z-0"></div>
+        <div className="absolute bottom-20 left-40 w-24 h-24 bg-brand-purple/8 border-3 border-neo-border/5 rounded-lg -rotate-6 pointer-events-none z-0"></div>
+        <div className="absolute top-1/3 right-1/4 w-16 h-16 bg-brand-lime/10 rounded-full pointer-events-none z-0 hidden lg:block"></div>
 
         {isBackendOnline === false && (
           <div 
@@ -125,13 +138,13 @@ export default function DashboardLayout() {
         </header>
 
         {/* Content Area */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-6 md:p-10 relative z-10">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-5 py-6 md:px-8 md:py-8 lg:px-10 lg:py-10 xl:px-12 relative z-10">
           <motion.div
             key={location.pathname}
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-            className="max-w-7xl mx-auto"
+            className="max-w-7xl mx-auto content-rhythm"
           >
             <Routes>
               <Route path="/" element={<Dashboard />} />

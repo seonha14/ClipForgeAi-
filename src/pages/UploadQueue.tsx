@@ -324,7 +324,7 @@ export default function UploadQueue() {
           <button
             key={f}
             onClick={() => setFilter(f)}
-            className={`px-4 py-2 text-xs font-black uppercase tracking-[0.15em] transition-all relative ${
+            className={`px-4 py-2.5 text-xs font-black uppercase tracking-[0.15em] transition-all relative touch-feedback ${
               filter === f ? 'text-neo-text' : 'text-neo-text/40 hover:text-neo-text/70'
             }`}
           >
@@ -364,10 +364,16 @@ export default function UploadQueue() {
                   style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
                 >
                   <div className="flex flex-col md:flex-row gap-5 md:gap-7">
-                    {/* Thumbnail — larger for better visibility */}
-                    <div className="w-full md:w-56 h-36 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border">
+                    {/* Thumbnail — larger with progressive loading */}
+                    <div className="w-full md:w-56 h-36 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border img-loading">
                       {item.thumbnailUrl ? (
-                        <img src={item.thumbnailUrl} alt={item.title} className="w-full h-full object-cover" />
+                        <img
+                          src={item.thumbnailUrl}
+                          alt={item.title}
+                          className="w-full h-full object-cover img-loaded"
+                          loading="lazy"
+                          decoding="async"
+                        />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-neo-text/20">
                           <Play size={36} />
@@ -524,22 +530,27 @@ export default function UploadQueue() {
             <QueueCardSkeleton />
           </div>
         ) : (
-          <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-16 md:p-20 flex flex-col items-center justify-center text-center" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+          <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-16 md:p-20 flex flex-col items-center justify-center text-center relative overflow-hidden" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+            {/* Ambient background for empty state */}
+            <div className="absolute inset-0 ambient-dot-grid opacity-40 pointer-events-none" />
+
             {/* Friendly empty state illustration */}
-            <div className="relative mb-8">
-              <div className="w-20 h-20 bg-brand-lime/20 border-3 border-neo-border rounded-xl flex items-center justify-center rotate-3"
-                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-                <History size={36} className="text-neo-text/30" />
+            <div className="relative mb-8 z-10">
+              <div className="w-24 h-24 bg-brand-lime/20 border-3 border-neo-border rounded-xl flex items-center justify-center rotate-3"
+                style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}>
+                <History size={40} className="text-neo-text/25" />
               </div>
-              <div className="absolute -top-2 -right-3 w-8 h-8 bg-brand-yellow/40 border-2 border-neo-border rounded-lg flex items-center justify-center -rotate-12">
-                <Play size={14} className="text-neo-text/40" />
+              <div className="absolute -top-3 -right-4 w-10 h-10 bg-brand-yellow/40 border-2 border-neo-border rounded-lg flex items-center justify-center -rotate-12"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
+                <Play size={16} className="text-neo-text/40" />
               </div>
+              <div className="absolute -bottom-2 -left-3 w-7 h-7 bg-brand-cyan/20 border-2 border-neo-border/40 rounded-md rotate-6" />
             </div>
-            <h3 className="text-xl font-black text-neo-text mb-3">No Items in Queue</h3>
-            <p className="text-[15px] text-neo-text/45 max-w-sm mb-8 leading-relaxed">
+            <h3 className="text-xl font-black text-neo-text mb-3 z-10">No Items in Queue</h3>
+            <p className="text-[15px] text-neo-text/45 max-w-sm mb-8 leading-relaxed z-10">
               Schedule content from the Upload Center or Trend Analyzer to see it appear here for automated distribution.
             </p>
-            <button className="px-6 py-3 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border font-bold transition-all press-scale" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
+            <button className="px-6 py-3 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border font-bold transition-all press-scale touch-feedback z-10" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
               Go to Upload Center
             </button>
           </div>

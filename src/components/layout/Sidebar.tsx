@@ -53,7 +53,7 @@ export default function Sidebar() {
     <>
       {/* Mobile Toggle */}
       <button 
-        className="lg:hidden fixed top-4 left-4 z-50 p-2 bg-brand-yellow border-3 border-neo-border rounded-lg font-black"
+        className="lg:hidden fixed top-4 left-4 z-50 p-2.5 bg-brand-yellow border-3 border-neo-border rounded-lg font-black touch-feedback"
         onClick={() => setIsOpen(!isOpen)}
         id="mobile-sidebar-toggle"
         style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
@@ -97,7 +97,7 @@ export default function Sidebar() {
           </div>
 
           {/* Navigation */}
-          <nav className="flex-1 px-4 space-y-2">
+          <nav className="flex-1 px-4 space-y-1.5 overflow-y-auto">
             {navItems.map((item) => {
               const active = isActive(item.path);
               return (
@@ -107,18 +107,25 @@ export default function Sidebar() {
                   id={`nav-item-${item.id}`}
                   onClick={() => setIsOpen(false)}
                   className={cn(
-                    "w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-150 group relative font-bold",
+                    "w-full flex items-center gap-3 px-4 py-3.5 rounded-lg transition-all duration-150 group relative font-bold touch-feedback",
                     active
                       ? "bg-brand-yellow border-3 border-neo-border text-neo-text"
-                      : "text-neo-text/70 hover:text-neo-text hover:bg-brand-lime/20 border-3 border-transparent"
+                      : "text-neo-text/70 hover:text-neo-text hover:bg-brand-lime/20 border-3 border-transparent active:bg-brand-lime/30"
                   )}
                   style={active ? { boxShadow: '3px 3px 0px 0px #1a1a1a' } : {}}
                 >
                   <item.icon size={18} className={cn(
-                    "transition-colors",
+                    "transition-colors shrink-0",
                     active ? "text-neo-text" : "group-hover:text-neo-text"
                   )} />
-                  <span className="text-sm font-bold">{item.name}</span>
+                  <span className="text-sm font-bold truncate">{item.name}</span>
+                  {active && (
+                    <motion.div
+                      layoutId="nav-active-pill"
+                      className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-neo-text rounded-r-full"
+                      transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+                    />
+                  )}
                 </Link>
               );
             })}
