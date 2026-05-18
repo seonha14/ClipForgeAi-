@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { SectionHeader, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
-import { formatDate, cn } from '../lib/utils';
+import { formatDate, cn, normalizeHashtags } from '../lib/utils';
 import { ConfirmModal } from '../components/ui/Modal';
 import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import type { Content, ScheduledUpload } from '../types';
@@ -137,7 +137,11 @@ export default function ContentLibrary() {
           title: item.title,
           description: item.description,
           caption: item.caption,
-          hashtags: item.hashtags || [],
+          // Existing library rows can store hashtags as either an array
+          // or a single space/comma-separated string. Normalize before
+          // sending into the navigate(...).state payload so UploadCenter
+          // can safely treat r.hashtags as string[] and call .join().
+          hashtags: normalizeHashtags(item.hashtags),
           thumbnailUrl: item.thumbnailUrl,
           // Keep both keys so server-side helpers that expect either name
           // pick the value up. videoUrl is the existing storage reference.
@@ -153,9 +157,11 @@ export default function ContentLibrary() {
 
   // Body block injected into the shared modal: caption + hashtags, surfaced
   // because Library is the metadata-editing entry point. Defensive against
-  // missing arrays/strings.
+  // missing arrays/strings — old rows persist hashtags as a plain string,
+  // newer rows use string[]. normalizeHashtags handles both shapes plus
+  // null/undefined/garbage without crashing the modal render.
   const renderModalBody = (item: Content) => {
-    const hashtags = (item.hashtags || []).filter(Boolean);
+    const hashtags = normalizeHashtags(item.hashtags);
     const description = item.description || item.caption || '';
     return (
       <div className="space-y-4 pt-1">
@@ -180,7 +186,7 @@ export default function ContentLibrary() {
                   key={tag}
                   className="px-2 py-0.5 bg-neo-bg border-2 border-neo-border rounded text-[10px] font-bold text-neo-text/80"
                 >
-                  #{tag.replace(/^#/, '')}
+                  #{tag}
                 </span>
               ))}
             </div>

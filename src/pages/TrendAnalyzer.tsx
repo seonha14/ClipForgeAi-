@@ -24,7 +24,7 @@ import { useStore } from '../store/useStore';
 import { GoogleGenAI, Type } from "@google/genai";
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'motion/react';
-import { cn } from '../lib/utils';
+import { cn, normalizeHashtags } from '../lib/utils';
 import { TrendIdea } from '../types';
 
 export default function TrendAnalyzer() {
@@ -240,7 +240,7 @@ export default function TrendAnalyzer() {
 
                       <div className="mt-8 pt-6 border-t-2 border-neo-border flex items-center justify-between">
                          <div className="flex gap-1">
-                           {item.hashtags.slice(0, 3).map((h, i) => (
+                           {normalizeHashtags(item.hashtags).slice(0, 3).map((h, i) => (
                              <span key={i} className="text-[9px] text-neo-text/50">#{h}</span>
                            ))}
                          </div>
