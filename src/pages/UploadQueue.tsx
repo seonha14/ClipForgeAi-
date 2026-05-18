@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { 
   History, 
   Clock, 
@@ -16,6 +17,8 @@ import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
 import { ScheduledUpload } from '../types';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
+import { getPublicLiveUrl } from '../lib/publishUrl';
+import { ConfirmModal } from '../components/ui/Modal';
 import { motion, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
 
@@ -61,31 +64,6 @@ function CountdownTimer({ targetDate, status }: { targetDate: string; status?: s
   }
 
   return <span className="font-mono text-brand-cyan">{timeLeft}</span>;
-}
-
-// Resolve a public live URL from the persisted publish_result, or null when
-// the post exists on-platform but has no public/share URL we can link to
-// (e.g. TikTok app-unaudited Direct Post which lands as SELF_ONLY/private).
-function getPublicLiveUrl(item: ScheduledUpload): string | null {
-  const result: any = item.publishResult;
-  if (!result || typeof result !== 'object') return null;
-
-  const direct =
-    result.videoUrl ||
-    result.video_url ||
-    result.shareUrl ||
-    result.share_url ||
-    result.publicUrl ||
-    result.public_url;
-  if (typeof direct === 'string' && /^https?:\/\//i.test(direct)) return direct;
-
-  const raw = result.raw;
-  if (raw && typeof raw === 'object') {
-    const rawShare = raw.share_url || raw.shareUrl;
-    if (typeof rawShare === 'string' && /^https?:\/\//i.test(rawShare)) return rawShare;
-  }
-
-  return null;
 }
 
 // Lightweight skeleton placeholder while loading
@@ -150,13 +128,98 @@ function MobileStatusBadge({ item }: { item: ScheduledUpload }) {
   return null;
 }
 
+type QueueFilter = 'all' | 'queued' | 'published' | 'failed';
+const VALID_FILTERS: ReadonlyArray<QueueFilter> = ['all', 'queued', 'published', 'failed'];
+
 export default function UploadQueue() {
   const { scheduledQueue, fetchQueue, publishNow, cancelUpload, isQueueLoading } = useStore();
-  const [filter, setFilter] = useState<'all' | 'queued' | 'published' | 'failed'>('all');
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Initial filter is taken from ?filter=... if present and valid, so the
+  // Calendar can deep-link into the right tab when a calendar item is opened.
+  const initialFilter = (() => {
+    const f = searchParams.get('filter');
+    return (f && (VALID_FILTERS as readonly string[]).includes(f) ? (f as QueueFilter) : 'all');
+  })();
+  const [filter, setFilter] = useState<QueueFilter>(initialFilter);
+
+  // Optional ?focus=<scheduled-upload-id> hint from the calendar. We try to
+  // match by id first; if the id is unknown to us (e.g. legacy contents row
+  // that has no scheduled_uploads counterpart) we fall back to a title hint
+  // via ?focusTitle so the user still gets visual confirmation.
+  const focusId = searchParams.get('focus');
+  const focusTitle = searchParams.get('focusTitle');
+
+  // Track which row we should briefly highlight after the queue loads.
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const focusedRowRef = useRef<HTMLDivElement | null>(null);
+
+  // Confirmation state for the custom "Remove from Queue" modal. We keep a
+  // copy of the row instead of just an id so the modal can render the title
+  // even after the row is optimistically removed from the list.
+  const [pendingRemoval, setPendingRemoval] = useState<ScheduledUpload | null>(null);
 
   useEffect(() => {
     fetchQueue();
   }, [fetchQueue]);
+
+  // Resolve the focus hint once the queue is populated. This runs whenever
+  // the queue list changes so a pending focus from a navigation that
+  // landed before fetchQueue resolved still gets applied.
+  useEffect(() => {
+    if (!focusId && !focusTitle) return;
+    if (scheduledQueue.length === 0) return;
+
+    let match: ScheduledUpload | undefined;
+    if (focusId) {
+      match = scheduledQueue.find((q) => q.id === focusId);
+    }
+    if (!match && focusTitle) {
+      const needle = focusTitle.toLowerCase();
+      match = scheduledQueue.find((q) => (q.title || '').toLowerCase() === needle);
+    }
+    if (match) setHighlightedId(match.id);
+  }, [focusId, focusTitle, scheduledQueue]);
+
+  // Once the row is in the DOM, scroll it into view and clear the highlight
+  // after a short delay so the visual cue is unobtrusive.
+  useEffect(() => {
+    if (!highlightedId) return;
+    const node = focusedRowRef.current;
+    if (node) {
+      node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    const t = setTimeout(() => {
+      setHighlightedId(null);
+      // Strip the focus query params after the highlight fades so a
+      // subsequent refresh doesn't keep re-highlighting the same row.
+      const next = new URLSearchParams(searchParams);
+      let changed = false;
+      if (next.has('focus')) { next.delete('focus'); changed = true; }
+      if (next.has('focusTitle')) { next.delete('focusTitle'); changed = true; }
+      if (changed) setSearchParams(next, { replace: true });
+    }, 2400);
+    return () => clearTimeout(t);
+  }, [highlightedId, searchParams, setSearchParams]);
+
+  // Keep the URL filter param in sync with the user's tab choice so that
+  // refreshing the queue page preserves what they were looking at.
+  useEffect(() => {
+    const current = searchParams.get('filter');
+    if (filter === 'all') {
+      if (current) {
+        const next = new URLSearchParams(searchParams);
+        next.delete('filter');
+        setSearchParams(next, { replace: true });
+      }
+      return;
+    }
+    if (current !== filter) {
+      const next = new URLSearchParams(searchParams);
+      next.set('filter', filter);
+      setSearchParams(next, { replace: true });
+    }
+  }, [filter, searchParams, setSearchParams]);
 
   const filteredQueue = scheduledQueue.filter(item => {
     if (filter === 'all') return true;
@@ -241,17 +304,23 @@ export default function UploadQueue() {
       <div className="space-y-4">
         {filteredQueue.length > 0 ? (
           <AnimatePresence mode="popLayout">
-            {filteredQueue.map((item) => (
+            {filteredQueue.map((item) => {
+              const isFocused = highlightedId === item.id;
+              return (
               <motion.div
                 key={item.id}
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95 }}
                 layout
+                ref={isFocused ? focusedRowRef : undefined}
               >
                 <div
+                  data-queue-row-id={item.id}
                   className={`bg-neo-surface border-3 border-neo-border rounded-lg p-4 md:p-6 group overflow-hidden transition-all ${
                     item.status === 'uploading' ? 'ring-2 ring-brand-cyan/40 ring-offset-2 ring-offset-neo-bg' : ''
+                  } ${
+                    isFocused ? 'ring-4 ring-brand-yellow ring-offset-2 ring-offset-neo-bg' : ''
                   }`}
                   style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
                 >
@@ -394,14 +463,10 @@ export default function UploadQueue() {
                       )}
                       {item.status !== 'uploading' && (
                         <button 
-                          onClick={() => {
-                            const confirmed = window.confirm(
-                              `Remove "${item.title || 'this item'}" from queue?\n\nThis only removes it from ClipForge — it will NOT unpublish anything from YouTube, TikTok, or other platforms.`
-                            );
-                            if (confirmed) cancelUpload(item.id);
-                          }}
+                          onClick={() => setPendingRemoval(item)}
                           className="p-2.5 bg-neo-bg hover:bg-rose-200 text-neo-text/50 hover:text-rose-600 rounded-lg border-2 border-neo-border transition-all"
                           title="Remove from queue"
+                          aria-label={`Remove ${item.title || 'item'} from queue`}
                         >
                           <Trash2 size={18} />
                         </button>
@@ -410,7 +475,8 @@ export default function UploadQueue() {
                   </div>
                 </div>
               </motion.div>
-            ))}
+              );
+            })}
           </AnimatePresence>
         ) : isQueueLoading ? (
           <div className="space-y-4" aria-busy="true" aria-live="polite">
@@ -433,6 +499,29 @@ export default function UploadQueue() {
           </div>
         )}
       </div>
+
+      {/*
+        Custom delete-confirmation modal. We never call window.confirm here:
+        the dialog must match the ClipForge neo-brutal style and the copy
+        must be unambiguous about scope — removing a queue row only deletes
+        the ClipForge-side scheduled_uploads record. The platform post (if
+        any) remains live until the user removes it on YouTube/TikTok/etc.
+        Backend behaviour is unchanged: we still call cancelUpload(id),
+        which hits DELETE /api/scheduled-uploads/:id.
+      */}
+      <ConfirmModal
+        isOpen={!!pendingRemoval}
+        onClose={() => setPendingRemoval(null)}
+        onConfirm={() => {
+          if (pendingRemoval) cancelUpload(pendingRemoval.id);
+          setPendingRemoval(null);
+        }}
+        title={pendingRemoval ? `Remove "${pendingRemoval.title || 'this item'}" from Queue?` : 'Remove from Queue?'}
+        message="This only removes it from ClipForge. It will NOT unpublish anything from YouTube, TikTok, or other platforms."
+        variant="danger"
+        confirmText="Remove from Queue"
+        cancelText="Cancel"
+      />
     </div>
   );
 }
