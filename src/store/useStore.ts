@@ -848,35 +848,38 @@ export const useStore = create<AppState>((set, get) => ({
     const content = get().contents.find(c => c.id === id);
     if (!content) return;
 
-    // Safety constraint: Only allow deleting non-published content
-    const protectedStatuses: ContentStatus[] = ['posted', 'processing', 'failed'];
-    if (protectedStatuses.includes(content.status)) {
-      toast.error("Safety Mode: Published or failed content can only be archived, not deleted.");
+    // Safety constraint: Only block deletion of content that is actively
+    // being processed (in-flight upload). All other statuses — including
+    // 'posted' and 'failed' — are safe to remove from the local Library
+    // because this action never touches the platform-published content.
+    if (content.status === 'processing') {
+      toast.error("Cannot remove content while it is being processed. Please wait.");
       return;
     }
 
     const previousContents = get().contents;
     // Optimistic Update
-    set((state) => ({
-      contents: state.contents.filter(c => c.id !== id)
-    }));
+    set((state) => {
+      const newContents = state.contents.filter(c => c.id !== id);
+      return {
+        contents: newContents,
+        stats: calculateStats(newContents, state.analytics, state.trends),
+      };
+    });
 
     if (get().isDemoMode) {
-      const { contents, analytics, trends } = get();
-      set({ stats: calculateStats(contents, analytics, trends) });
+      toast.success('Removed from Library');
       return;
     }
 
     try {
       const { error } = await supabase.from('contents').delete().eq('id', id);
       if (error) throw error;
-
-      const { contents, analytics, trends } = get();
-      set({ stats: calculateStats(contents, analytics, trends) });
+      toast.success('Removed from Library');
     } catch (error) {
       console.error('Error deleting content:', error);
       set({ contents: previousContents });
-      toast.error('Failed to delete local record');
+      toast.error('Failed to remove from Library');
     }
   },
 
