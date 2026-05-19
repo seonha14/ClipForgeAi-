@@ -1417,10 +1417,13 @@ async function publishToFacebookReels(item: any) {
 
   // 7. Finish/publish the Reel
   //    POST /{page-id}/video_reels?upload_phase=finish
+  //    IMPORTANT: video_state=PUBLISHED is required — without it the Reel
+  //    stays as a draft and never appears in the Page Reels tab.
   console.log(`[PUBLISH] [FacebookReels] ${item.id} finishing publish (video_id=${videoId})...`);
   const finishParams = new URLSearchParams({
     upload_phase: 'finish',
     video_id: videoId,
+    video_state: 'PUBLISHED',
     title: title.slice(0, 255) || 'Reel',
     description: caption,
     access_token: pageAccessToken,
@@ -1446,16 +1449,127 @@ async function publishToFacebookReels(item: any) {
     throw new Error(`Facebook Reels publish failed: ${errMsg}`);
   }
 
-  const success = finishData?.success === true;
-  console.log(`[PUBLISH] [FacebookReels] ${item.id} publish ${success ? 'succeeded' : 'response received'} -> video_id=${videoId}`);
+  const finishSuccess = finishData?.success === true;
+  console.log(
+    `[PUBLISH] [FacebookReels] ${item.id} finish call ${finishSuccess ? 'succeeded' : 'response received'} -> video_id=${videoId}`
+  );
 
-  return {
-    videoId,
-    pageId,
-    success,
-    status: 'PUBLISHED',
-    note: 'Published as Facebook Reel via Graph API video_reels edge',
-  };
+  // 8. Post-publish verification: poll the video_id until Meta confirms
+  //    it is processed and has a live permalink. Without this step we would
+  //    mark "published" even if the Reel is still being transcoded or was
+  //    rejected by Meta's content pipeline.
+  const FB_VERIFY_DEADLINE = Date.now() + 180_000; // 3 minutes
+  const FB_VERIFY_INTERVAL = 10_000; // 10 seconds between polls
+  let verifiedPermalink: string | null = null;
+  let verifiedStatus: any = null;
+  let verifiedCreatedTime: string | null = null;
+  let lastPollBody: any = null;
+
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} starting post-publish verification (video_id=${videoId})...`);
+
+  while (Date.now() < FB_VERIFY_DEADLINE) {
+    await new Promise((r) => setTimeout(r, FB_VERIFY_INTERVAL));
+
+    const verifyRes = await fetch(
+      `https://graph.facebook.com/v23.0/${videoId}?fields=id,status,permalink_url,created_time,description&access_token=${pageAccessToken}`,
+      { method: 'GET' }
+    );
+    const verifyData: any = await verifyRes.json().catch(() => ({}));
+    lastPollBody = verifyData;
+
+    if (verifyData.error) {
+      // Transient errors are expected while video is still processing
+      console.warn(
+        `[PUBLISH] [FacebookReels] ${item.id} verify poll error: ` +
+        `code=${verifyData.error.code || 'unknown'}, message=${verifyData.error.message || 'unknown'}`
+      );
+      continue;
+    }
+
+    const videoStatus = verifyData?.status?.video_status;
+    const processingPhase = verifyData?.status?.processing_phase;
+    const permalink = verifyData?.permalink_url;
+    const createdTime = verifyData?.created_time;
+
+    console.log(
+      `[PUBLISH] [FacebookReels] ${item.id} verify poll: ` +
+      `video_status=${videoStatus || 'unknown'}, ` +
+      `processing_phase=${processingPhase || 'unknown'}, ` +
+      `permalink_url=${permalink || 'none'}, ` +
+      `created_time=${createdTime || 'none'}`
+    );
+
+    // Meta reports video_status as "ready" once fully processed.
+    // Some videos also show "complete" or "published" depending on the edge.
+    // We accept any of these as confirmation, BUT only if permalink_url is present.
+    const isReady = (
+      videoStatus === 'ready' ||
+      videoStatus === 'complete' ||
+      videoStatus === 'published'
+    );
+
+    if (isReady && permalink) {
+      verifiedPermalink = permalink;
+      verifiedStatus = verifyData.status;
+      verifiedCreatedTime = createdTime || null;
+      break;
+    }
+
+    // If we have a permalink even without a recognized status, accept it
+    if (permalink) {
+      verifiedPermalink = permalink;
+      verifiedStatus = verifyData.status;
+      verifiedCreatedTime = createdTime || null;
+      console.log(
+        `[PUBLISH] [FacebookReels] ${item.id} permalink present (status=${videoStatus}), accepting as live`
+      );
+      break;
+    }
+
+    // If video_status indicates a terminal failure, bail early
+    if (videoStatus === 'error' || videoStatus === 'failed') {
+      const statusMsg = JSON.stringify(verifyData.status || {});
+      console.error(
+        `[PUBLISH] [FacebookReels] ${item.id} video processing failed: ${statusMsg}`
+      );
+      throw new Error(
+        `Facebook Reels processing failed (video_status=${videoStatus}). ` +
+        `Meta may have rejected the video content.`
+      );
+    }
+  }
+
+  // 9. Final verification result
+  if (verifiedPermalink) {
+    console.log(
+      `[PUBLISH] [FacebookReels] ${item.id} VERIFIED LIVE:\n` +
+      `  video_id=${videoId}\n` +
+      `  permalink_url=${verifiedPermalink}\n` +
+      `  created_time=${verifiedCreatedTime || 'unknown'}\n` +
+      `  video_status=${JSON.stringify(verifiedStatus || {})}`
+    );
+    return {
+      videoId,
+      pageId,
+      permalink_url: verifiedPermalink,
+      created_time: verifiedCreatedTime,
+      status: 'PUBLISHED',
+      note: 'Verified live on Facebook Page Reels tab',
+    };
+  }
+
+  // Verification timed out — the Reel may still be processing but we refuse
+  // to mark it as published without a permalink.
+  const lastStatusStr = JSON.stringify(lastPollBody?.status || lastPollBody || {}).slice(0, 500);
+  console.warn(
+    `[PUBLISH] [FacebookReels] ${item.id} verification timed out after 180s:\n` +
+    `  video_id=${videoId}\n` +
+    `  last_poll_status=${lastStatusStr}`
+  );
+  throw new Error(
+    `Facebook accepted the Reel upload but did not return a live permalink yet. ` +
+    `video_id=${videoId}. Re-run Publish Now to recheck.`
+  );
 }
 
 // --- Scheduler Interval ---
