@@ -5,15 +5,15 @@
 
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { 
-  Plus, 
-  Youtube, 
-  Music, 
-  Instagram, 
+import {
+  Plus,
+  Youtube,
+  Music,
+  Instagram,
   Facebook,
-  MoreVertical, 
-  ShieldCheck, 
-  RefreshCw, 
+  MoreVertical,
+  ShieldCheck,
+  RefreshCw,
   Power,
   ExternalLink,
   AlertTriangle
@@ -26,7 +26,14 @@ import toast from 'react-hot-toast';
 import FacebookPageSelectionModal from '../components/FacebookPageSelectionModal';
 
 export default function ConnectedAccounts() {
-  const { accounts, connectAccount, disconnectAccount, fetchYouTubeAccount, fetchInitialData, isBackendOnline } = useStore();
+  const {
+    accounts,
+    connectAccount,
+    disconnectAccount,
+    fetchYouTubeAccount,
+    fetchInitialData,
+    isBackendOnline,
+  } = useStore();
   const [isLinking, setIsLinking] = useState(false);
   const [ytChannelInfo, setYtChannelInfo] = useState<Record<string, any>>({});
   const [searchParams, setSearchParams] = useSearchParams();
@@ -102,12 +109,8 @@ export default function ConnectedAccounts() {
     setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams, fetchInitialData]);
 
-export default function ConnectedAccounts() {
-  const { accounts, connectAccount, disconnectAccount, fetchYouTubeAccount, isBackendOnline } = useStore();
-  const [isLinking, setIsLinking] = useState(false);
-  const [ytChannelInfo, setYtChannelInfo] = useState<Record<string, any>>({});
-
-  React.useEffect(() => {
+  // Lazy-load YouTube channel metadata for any connected YouTube account.
+  useEffect(() => {
     accounts.forEach(async (account) => {
       if (account.platform === 'youtube' && !ytChannelInfo[account.id]) {
         try {
@@ -127,7 +130,7 @@ export default function ConnectedAccounts() {
       toast.error(`Backend server is offline. Connection is unavailable.`);
       return;
     }
-    
+
     setIsLinking(true);
     try {
       await connectAccount(platform);
