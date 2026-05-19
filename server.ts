@@ -359,6 +359,16 @@ async function publishContent(uploadItem: any) {
       last_error: null
     }).eq("id", uploadItem.id);
 
+    // Debug: log persisted publish_result for Facebook Reels / Instagram
+    // so operators can verify permalink_url propagation in Railway logs.
+    if (uploadItem.platform === 'facebook_reels' || uploadItem.platform === 'instagram') {
+      const persistedUrl = result?.permalink_url || result?.permalink || '(none)';
+      console.log(
+        `[PUBLISH] [${uploadItem.platform}] ${uploadItem.id} persisted publish_result -> ` +
+        `permalink_url=${persistedUrl}, keys=${Object.keys(result || {}).join(',')}`
+      );
+    }
+
     // 3. Update main contents record if it exists
     if (uploadItem.content_id) {
       await supabase.from("contents").update({ status: "posted" }).eq("id", uploadItem.content_id);
