@@ -25,7 +25,7 @@ export interface ScheduledUpload {
   createdAt: string;
 }
 
-export type DataStatus = 'real' | 'mock' | 'partial' | 'cached' | 'not-connected';
+export type DataStatus = 'real' | 'mock' | 'partial' | 'cached' | 'not-connected' | 'needs-permission' | 'not-supported-yet' | 'expired' | 'quota_limited' | 'rate_limited';
 
 export interface AnalyticsSnapshot {
   id: string;
