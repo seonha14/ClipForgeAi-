@@ -2029,6 +2029,256 @@ async function fetchFacebookReelsAnalytics(account: any): Promise<{ success: boo
     }
 }
 
+// --- TikTok Analytics Fetch Helper ---
+// Uses TikTok Creator Tools API to fetch real TikTok analytics
+// Note: TikTok's Creator Tools API has restricted analytics for unaudited apps
+async function fetchTikTokAnalytics(account: any): Promise<{ success: boolean; error?: string; dataStatus?: string }> {
+    if (!supabase) {
+        return { success: false, error: 'Supabase offline', dataStatus: 'not-connected' };
+    }
+
+    const accessToken = account.access_token;
+    const openId = account.external_id; // The TikTok open_id
+
+    if (!accessToken || !openId) {
+        console.warn(`[TikTok] Missing credentials for account ${account.id}`);
+        return { success: false, error: 'Missing access token or open_id', dataStatus: 'not-connected' };
+    }
+
+    console.log(`[TikTok] Analytics fetch started for account ${account.id}, platform=tiktok`);
+
+    try {
+        // Step 1: Fetch user info including follower_count (requires user.info.stats scope)
+        const userInfoUrl = `https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,display_name,avatar_url,follower_count`;
+        const userInfoRes = await fetch(userInfoUrl, {
+            method: 'GET',
+            headers: {
+                'Authorization': `Bearer ${accessToken}`,
+                'Content-Type': 'application/json'
+            }
+        });
+        const userInfoData = await userInfoRes.json() as any;
+
+        console.log(`[TikTok] User info response status=${userInfoRes.status}`);
+
+        // Check for TikTok API errors
+        if (userInfoData.error) {
+            const errorCode = userInfoData.error.code || '';
+            const errorMessage = userInfoData.error.message || 'Unknown error';
+            console.error(`[TikTok] API error for account ${account.id}: code=${errorCode}, message=${errorMessage}`);
+
+            // Handle unaudited app access restriction
+            if (errorCode === 'unaudited_client_can_not_access_api' || errorMessage.includes('unaudited')) {
+                console.warn(`[TikTok] Unaudited app restriction for account ${account.id} - analytics not available yet`);
+                await supabase.from("platform_analytics_snapshots").insert({
+                    platform: 'tiktok',
+                    account_id: account.id,
+                    total_views: 0,
+                    total_followers: 0,
+                    data_status: 'not-supported-yet'
+                });
+                return { success: true, dataStatus: 'not-supported-yet' };
+            }
+
+            // Handle scope not authorized
+            if (errorCode === 'scope_not_authorized' || errorMessage.includes('scope')) {
+                console.warn(`[TikTok] Scope not authorized for account ${account.id}`);
+                await supabase.from("platform_analytics_snapshots").insert({
+                    platform: 'tiktok',
+                    account_id: account.id,
+                    total_views: 0,
+                    total_followers: 0,
+                    data_status: 'needs-permission'
+                });
+                return { success: true, dataStatus: 'needs-permission' };
+            }
+
+            // Handle expired/invalid token
+            if (errorCode === 'access_token_invalid' || errorMessage.includes('expired') || errorMessage.includes('invalid')) {
+                await supabase.from("platform_analytics_snapshots").insert({
+                    platform: 'tiktok',
+                    account_id: account.id,
+                    total_views: 0,
+                    total_followers: 0,
+                    data_status: 'expired'
+                });
+                return { success: false, error: errorMessage, dataStatus: 'expired' };
+            }
+
+            // Generic error
+            await supabase.from("platform_analytics_snapshots").insert({
+                platform: 'tiktok',
+                account_id: account.id,
+                total_views: 0,
+                total_followers: 0,
+                data_status: 'expired'
+            });
+            return { success: false, error: errorMessage, dataStatus: 'expired' };
+        }
+
+        // Extract user data from response
+        const userData = userInfoData.data?.user || {};
+        const followerCount = userData.follower_count;
+        const hasFollowerCount = followerCount !== undefined && followerCount !== null;
+
+        console.log(`[TikTok] User info: hasFollowerCount=${hasFollowerCount}, display_name=${userData.display_name || 'unknown'}`);
+
+        // Insert snapshot - if follower_count is available, it's real data; otherwise needs-permission
+        if (hasFollowerCount) {
+            await supabase.from("platform_analytics_snapshots").insert({
+                platform: 'tiktok',
+                account_id: account.id,
+                total_followers: followerCount,
+                total_views: 0,
+                data_status: 'real'
+            });
+            console.log(`[TikTok] Account snapshot inserted: followers=${followerCount}`);
+        } else {
+            // follower_count not returned - user.info.stats scope may not be authorized
+            console.warn(`[TikTok] follower_count not available for account ${account.id} - user.info.stats scope may be required`);
+            await supabase.from("platform_analytics_snapshots").insert({
+                platform: 'tiktok',
+                account_id: account.id,
+                total_followers: 0,
+                total_views: 0,
+                data_status: 'needs-permission'
+            });
+        }
+
+        // Step 2: Attempt to fetch video list (requires video.list scope)
+        let videoListData: any = null;
+        try {
+            const videoListUrl = `https://open.tiktokapis.com/v2/video/list/?fields=id,title,cover_image_url,create_time,video_description`;
+            const videoListRes = await fetch(videoListUrl, {
+                method: 'POST', // TikTok video/list uses POST
+                headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    max_count: 20
+                })
+            });
+            videoListData = await videoListRes.json() as any;
+
+            console.log(`[TikTok] Video list response status=${videoListRes.status}, hasData=${!!videoListData.data?.videos}`);
+
+            // Check for unaudited app error on video list
+            if (videoListData.error) {
+                const vErrorCode = videoListData.error.code || '';
+                const vErrorMessage = videoListData.error.message || '';
+                console.warn(`[TikTok] Video list error: code=${vErrorCode}, message=${vErrorMessage}`);
+
+                if (vErrorCode === 'unaudited_client_can_not_access_api' || vErrorMessage.includes('unaudited')) {
+                    // Video list not available for unaudited apps - this is expected
+                    console.warn(`[TikTok] Video list restricted for unaudited app - content analytics not available`);
+                    videoListData = null;
+                } else if (vErrorCode === 'scope_not_authorized') {
+                    console.warn(`[TikTok] video.list scope not authorized for account ${account.id}`);
+                    videoListData = null;
+                }
+            }
+        } catch (videoListErr: any) {
+            console.warn(`[TikTok] Video list fetch exception: ${videoListErr.message || 'Unknown error'}`);
+            videoListData = null;
+        }
+
+        // Step 3: Process videos if available
+        if (videoListData?.data?.videos && Array.isArray(videoListData.data.videos)) {
+            const videos = videoListData.data.videos;
+            let contentUpsertCount = 0;
+
+            console.log(`[TikTok] Processing ${videos.length} videos for content analytics`);
+
+            for (const video of videos) {
+                let views = 0;
+                let likes = 0;
+                let comments = 0;
+                let shares = 0;
+                let contentDataStatus = 'real';
+
+                // Step 4: Attempt to fetch video metrics (may require additional scopes)
+                try {
+                    const videoQueryUrl = `https://open.tiktokapis.com/v2/video/query/?fields=id,title,view_count,like_count,comment_count,share_count`;
+                    const videoQueryRes = await fetch(videoQueryUrl, {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${accessToken}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            filters: {
+                                video_ids: [video.id]
+                            }
+                        })
+                    });
+                    const videoQueryData = await videoQueryRes.json() as any;
+
+                    if (videoQueryData.data?.videos?.[0]) {
+                        const videoMetrics = videoQueryData.data.videos[0];
+                        views = videoMetrics.view_count || 0;
+                        likes = videoMetrics.like_count || 0;
+                        comments = videoMetrics.comment_count || 0;
+                        shares = videoMetrics.share_count || 0;
+                    } else if (videoQueryData.error) {
+                        // Metrics not available - mark as partial
+                        contentDataStatus = 'partial';
+                    }
+                } catch (metricsErr) {
+                    // Metrics fetch failed - still insert with basic info
+                    contentDataStatus = 'partial';
+                }
+
+                // Use title if available, otherwise truncate description
+                const title = video.title || (video.video_description ? video.video_description.substring(0, 100) : null);
+
+                // Convert create_time (unix timestamp) to ISO string if present
+                let postedAt = null;
+                if (video.create_time) {
+                    postedAt = new Date(video.create_time * 1000).toISOString();
+                }
+
+                // Upsert content analytics
+                const { error: upsertError } = await supabase.from("content_platform_analytics").upsert({
+                    platform: 'tiktok',
+                    account_id: account.id,
+                    external_content_id: video.id,
+                    title: title,
+                    thumbnail_url: video.cover_image_url || null,
+                    posted_at: postedAt,
+                    views: views,
+                    likes: likes,
+                    comments: comments,
+                    data_status: contentDataStatus
+                }, { onConflict: 'account_id,external_content_id' });
+
+                if (!upsertError) {
+                    contentUpsertCount++;
+                }
+            }
+
+            console.log(`[TikTok] Content analytics upserted: ${contentUpsertCount}/${videos.length} items for account ${account.id}`);
+        }
+
+        return { success: true, dataStatus: hasFollowerCount ? 'real' : 'needs-permission' };
+
+    } catch (e: any) {
+        const errorMsg = e.message || 'Unknown exception';
+        console.error(`[TikTok] Exception during analytics fetch for account ${account.id}: ${errorMsg}`);
+
+        // Insert snapshot with error status
+        await supabase.from("platform_analytics_snapshots").insert({
+            platform: 'tiktok',
+            account_id: account.id,
+            total_views: 0,
+            total_followers: 0,
+            data_status: 'expired'
+        });
+
+        return { success: false, error: errorMsg, dataStatus: 'expired' };
+    }
+}
+
 app.post("/api/analytics/refresh", async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
@@ -2160,6 +2410,15 @@ app.post("/api/analytics/refresh", async (req, res) => {
                     refreshCount++;
                 } else if (result.error) {
                     errors.push(`Facebook Reels Error: ${result.error}`);
+                }
+            } else if (account.platform === 'tiktok') {
+                // TikTok: Use TikTok Creator Tools API for real analytics
+                // Note: Limited analytics available for unaudited apps
+                const result = await fetchTikTokAnalytics(account);
+                if (result.success) {
+                    refreshCount++;
+                } else if (result.error) {
+                    errors.push(`TikTok Error: ${result.error}`);
                 }
             } else {
                 await supabase.from("platform_analytics_snapshots").insert({
