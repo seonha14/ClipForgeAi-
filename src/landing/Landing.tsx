@@ -16,21 +16,16 @@ import React, { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
-  Sparkles,
+  Upload,
   Wand2,
   CalendarClock,
   Send,
   Layers,
   TrendingUp,
   LineChart,
-  Bot,
   Link2,
   Zap,
-  Flame,
-  Target,
-  Hash,
   CheckCircle2,
-  Clock,
   Play,
   Plus,
   Eye,
@@ -47,6 +42,7 @@ import type { Platform } from '../types';
 
 const APP_HREF = '/app';
 const ALL_PLATFORMS: Platform[] = ['tiktok', 'youtube', 'instagram', 'facebook_reels'];
+
 
 
 // ─── IntersectionObserver hook for fade-in on scroll ──────────────────
@@ -91,6 +87,7 @@ function FadeSection({
 }
 
 
+
 // ─── Page composition ─────────────────────────────────────────────────
 export default function Landing() {
   return (
@@ -103,8 +100,6 @@ export default function Landing() {
         <Features />
         <DashboardShowcase />
         <Publish />
-        <Trends />
-        <Automation />
         <Testimonials />
         <FinalCTA />
       </main>
@@ -112,6 +107,8 @@ export default function Landing() {
     </div>
   );
 }
+
+
 
 // ─── Section primitives ───────────────────────────────────────────────
 function Section({
@@ -160,6 +157,7 @@ function SectionSub({ children, className = '' }: { children: React.ReactNode; c
 }
 
 
+
 // ─── 1. Nav ───────────────────────────────────────────────────────────
 function Nav() {
   return (
@@ -173,7 +171,6 @@ function Nav() {
           <a href="#workflow" className="hover:text-neo-text transition-colors">Workflow</a>
           <a href="#features" className="hover:text-neo-text transition-colors">Features</a>
           <a href="#dashboard" className="hover:text-neo-text transition-colors">Dashboard</a>
-          <a href="#trends" className="hover:text-neo-text transition-colors">Trends</a>
         </nav>
 
         <div className="flex items-center gap-2 md:gap-3">
@@ -195,6 +192,7 @@ function Nav() {
     </header>
   );
 }
+
 
 
 // ─── 2. Hero ──────────────────────────────────────────────────────────
@@ -220,10 +218,6 @@ function Hero() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           {/* Left — copy */}
           <div className="lg:col-span-7 landing-rise">
-            <Tag variant="yellow" icon={<Zap size={11} className="fill-neo-text" strokeWidth={2.5} />}>
-              The Creator OS for short-form
-            </Tag>
-
             <h1
               className="mt-6 font-black tracking-tight text-neo-text leading-[0.95] text-5xl sm:text-6xl md:text-7xl lg:text-8xl"
               style={{ letterSpacing: '-0.04em' }}
@@ -232,11 +226,11 @@ function Hero() {
               <br />
               Post <span className="text-brand-purple">everywhere</span>.
               <br />
-              Trend <span className="italic">always</span>.
+              <span className="italic">Effortless</span>.
             </h1>
 
             <p className="mt-7 text-lg md:text-xl text-neo-text/75 font-medium max-w-xl leading-relaxed">
-              Drop a clip. <strong className="text-neo-text">Upload in</strong> publishes it to TikTok, YouTube Shorts, Instagram Reels, and Facebook Reels — with AI agents handling captions, hashtags, scheduling, and trends.
+              One workspace to publish your short-form clips to TikTok, YouTube Shorts, Instagram Reels, and Facebook Reels. Schedule, manage, and track — all from one place.
             </p>
 
             <div className="mt-9 flex flex-col sm:flex-row gap-3">
@@ -255,10 +249,6 @@ function Hero() {
                 See it in action
               </a>
             </div>
-
-            <p className="mt-5 text-xs font-bold uppercase tracking-[0.2em] text-neo-text/55">
-              No signup. Instant demo. Connect platforms when you're ready.
-            </p>
           </div>
 
           {/* Right — dashboard preview stack */}
@@ -272,6 +262,7 @@ function Hero() {
 }
 
 
+
 /** Stylized dashboard preview — pure HTML/CSS, no screenshot needed. */
 function HeroPreview() {
   return (
@@ -283,15 +274,6 @@ function HeroPreview() {
       >
         <CheckCircle2 size={14} strokeWidth={2.75} />
         <span className="font-mono text-[10px] font-bold uppercase tracking-[0.15em]">Shipped to 4</span>
-      </div>
-
-      {/* Floating "Trend" sticker — right */}
-      <div
-        className="hidden sm:flex absolute -top-2 -right-4 z-20 flex-col items-start gap-1 px-3 py-2.5 bg-brand-pink border-3 border-neo-border rounded-lg"
-        style={{ boxShadow: '4px 4px 0px 0px #1a1a1a', transform: 'rotate(6deg)' }}
-      >
-        <span className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-neo-text/70">Trend</span>
-        <span className="font-black text-sm leading-none">+312%</span>
       </div>
 
       {/* Main card — stylized dashboard */}
@@ -332,6 +314,7 @@ function HeroPreview() {
             <MiniStat label="Engage" value="14.2%" tint="bg-brand-lime/30" />
           </div>
 
+
           {/* Queue items */}
           <div className="space-y-2">
             <QueueRow title="Morning routine hook" status="live" platforms={['tiktok', 'instagram']} />
@@ -340,18 +323,10 @@ function HeroPreview() {
           </div>
         </div>
       </div>
-
-      {/* Floating "AI agent" chip — bottom */}
-      <div
-        className="hidden md:flex absolute -bottom-4 left-8 z-20 items-center gap-2 px-3 py-2 bg-brand-purple border-3 border-neo-border rounded-lg text-white"
-        style={{ boxShadow: '4px 4px 0px 0px #1a1a1a', transform: 'rotate(-3deg)' }}
-      >
-        <Sparkles size={14} strokeWidth={2.75} />
-        <span className="font-mono text-[10px] font-bold uppercase tracking-[0.15em]">Agent active</span>
-      </div>
     </div>
   );
 }
+
 
 
 function MiniStat({ label, value, tint }: { label: string; value: string; tint: string }) {
@@ -393,6 +368,7 @@ function QueueRow({ title, status, platforms }: { title: string; status: 'live' 
 }
 
 
+
 // ─── 3. Platform Marquee ──────────────────────────────────────────────
 function PlatformMarquee() {
   const items = [
@@ -429,22 +405,23 @@ function PlatformMarquee() {
 }
 
 
+
 // ─── 4. Workflow ──────────────────────────────────────────────────────
 function Workflow() {
   const steps = [
-    { n: '01', tint: 'bg-brand-yellow',  icon: <Sparkles size={22} strokeWidth={2.5} />,      title: 'Find the trend',           body: 'AI scans platforms for what\'s exploding in your niche, today.' },
-    { n: '02', tint: 'bg-brand-pink',    icon: <Wand2 size={22} strokeWidth={2.5} />,         title: 'Generate the content',     body: 'Hooks, captions, hashtags, CTAs — written per platform, on tone.' },
-    { n: '03', tint: 'bg-brand-cyan',    icon: <CalendarClock size={22} strokeWidth={2.5} />, title: 'Schedule the drop',        body: 'Pick a slot or let the agent pick the best one for your audience.' },
-    { n: '04', tint: 'bg-brand-lime',    icon: <Send size={22} strokeWidth={2.5} />,          title: 'Publish everywhere',       body: 'Native upload to all four platforms — formats, captions, scheduling handled.' },
+    { n: '01', tint: 'bg-brand-yellow',  icon: <Upload size={22} strokeWidth={2.5} />,         title: 'Upload your clip',         body: 'Drop your video file. We handle format detection and platform requirements automatically.' },
+    { n: '02', tint: 'bg-brand-pink',    icon: <Wand2 size={22} strokeWidth={2.5} />,          title: 'Set your captions',        body: 'Write once or customize per platform. Hashtags, descriptions, CTAs — all in one editor.' },
+    { n: '03', tint: 'bg-brand-cyan',    icon: <CalendarClock size={22} strokeWidth={2.5} />,  title: 'Schedule the drop',        body: 'Pick a date and time, or let the system suggest optimal posting windows.' },
+    { n: '04', tint: 'bg-brand-lime',    icon: <Send size={22} strokeWidth={2.5} />,           title: 'Publish everywhere',       body: 'One click sends your clip to all connected platforms simultaneously.' },
   ];
   return (
     <Section id="workflow">
       <FadeSection>
         <SectionEyebrow variant="purple">[ The Workflow ]</SectionEyebrow>
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 md:gap-12">
-          <SectionTitle>From trend to&nbsp;published<br className="hidden md:inline" />in <span className="text-brand-purple">under 60 seconds.</span></SectionTitle>
+          <SectionTitle>Four steps.<br className="hidden md:inline" /><span className="text-brand-purple">One workflow.</span></SectionTitle>
           <SectionSub className="md:max-w-md">
-            Four steps. One workspace. AI does the boring half so you ship more clips and think less about logistics.
+            Upload, format, schedule, publish. A streamlined pipeline for creators who ship daily.
           </SectionSub>
         </div>
       </FadeSection>
@@ -480,6 +457,7 @@ function Workflow() {
 }
 
 
+
 // ─── 5. Features (bento) ──────────────────────────────────────────────
 function Features() {
   return (
@@ -487,16 +465,16 @@ function Features() {
       <FadeSection>
         <SectionEyebrow variant="cyan">[ Features ]</SectionEyebrow>
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6">
-          <SectionTitle>One workspace.<br /><span className="italic">Six</span> tools you can finally close.</SectionTitle>
+          <SectionTitle>One workspace.<br /><span className="italic">Four</span> tools you can finally close.</SectionTitle>
           <SectionSub className="md:max-w-md">
-            Replace TikTok Studio, YouTube Studio, Reels Manager, your scheduler, your trend doc, and your analytics tabs.
+            Replace your multi-platform upload routine with one focused workspace.
           </SectionSub>
         </div>
       </FadeSection>
 
-      <div className="mt-12 md:mt-16 grid grid-cols-1 md:grid-cols-6 gap-5 md:gap-6 auto-rows-[minmax(0,1fr)]">
-        {/* Card 1 — Multi-platform publish (large) */}
-        <FadeSection className="md:col-span-4 md:row-span-2">
+      <div className="mt-12 md:mt-16 grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6">
+        {/* Card 1 — Multi-platform publish (full width) */}
+        <FadeSection className="md:col-span-2">
           <FeatureCard
             className="h-full"
             tint="bg-brand-yellow"
@@ -519,19 +497,8 @@ function Features() {
           </FeatureCard>
         </FadeSection>
 
-        {/* Card 2 — Trends */}
-        <FadeSection className="md:col-span-2">
-          <FeatureCard
-            className="h-full"
-            tint="bg-brand-pink"
-            icon={<TrendingUp size={22} strokeWidth={2.5} />}
-            title="AI Trend Analyzer"
-            body="Hooks, angles, hashtags, posting times. Tomorrow's trends, today."
-          />
-        </FadeSection>
-
-        {/* Card 3 — Schedule */}
-        <FadeSection className="md:col-span-2">
+        {/* Card 2 — Schedule */}
+        <FadeSection>
           <FeatureCard
             className="h-full"
             tint="bg-brand-cyan"
@@ -541,8 +508,8 @@ function Features() {
           />
         </FadeSection>
 
-        {/* Card 4 — Analytics */}
-        <FadeSection className="md:col-span-3">
+        {/* Card 3 — Analytics */}
+        <FadeSection>
           <FeatureCard
             className="h-full"
             tint="bg-brand-lime"
@@ -552,21 +519,8 @@ function Features() {
           />
         </FadeSection>
 
-        {/* Card 5 — Agents */}
-        <FadeSection className="md:col-span-3">
-          <FeatureCard
-            className="h-full"
-            tint="bg-brand-purple text-white"
-            iconBgClass="bg-white/95"
-            icon={<Bot size={22} strokeWidth={2.5} className="text-neo-text" />}
-            title="AI agents on tap"
-            body="Tell an agent your goal. It writes captions, builds the schedule, and queues the drops."
-            dark
-          />
-        </FadeSection>
-
-        {/* Card 6 — Connected accounts */}
-        <FadeSection className="md:col-span-6">
+        {/* Card 4 — Connected accounts (full width) */}
+        <FadeSection className="md:col-span-2">
           <FeatureCard
             className="h-full"
             tint="bg-brand-orange"
@@ -579,6 +533,7 @@ function Features() {
     </Section>
   );
 }
+
 
 
 function FeatureCard({
@@ -621,6 +576,7 @@ function FeatureCard({
 }
 
 
+
 // ─── 6. Dashboard Showcase ────────────────────────────────────────────
 function DashboardShowcase() {
   return (
@@ -636,7 +592,7 @@ function DashboardShowcase() {
             <span className="text-brand-orange">Every platform.</span>
           </h2>
           <p className="mt-6 text-lg md:text-xl text-neo-text/70 font-medium">
-            Stats update live. Content moves through the queue. Trends pile up. Everything is one click away — across YouTube, TikTok, Instagram, and Facebook.
+            Stats update live. Content moves through the queue. Everything is one click away — across YouTube, TikTok, Instagram, and Facebook.
           </p>
         </div>
       </FadeSection>
@@ -653,7 +609,7 @@ function DashboardShowcase() {
           className="hidden lg:flex absolute top-1/4 -right-4 z-30 items-center gap-2 px-3 py-2 bg-brand-pink border-3 border-neo-border rounded-lg"
           style={{ boxShadow: '4px 4px 0px 0px #1a1a1a', transform: 'rotate(4deg)' }}
         >
-          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.15em]">Trends pile</span>
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.15em]">Queue view</span>
         </div>
         <div
           className="hidden lg:flex absolute -bottom-4 left-1/4 z-30 items-center gap-2 px-3 py-2 bg-brand-cyan border-3 border-neo-border rounded-lg"
@@ -661,6 +617,7 @@ function DashboardShowcase() {
         >
           <span className="font-mono text-[10px] font-bold uppercase tracking-[0.15em]">All platforms</span>
         </div>
+
 
         {/* Browser frame mock */}
         <div
@@ -687,7 +644,6 @@ function DashboardShowcase() {
                   { label: 'Upload Center', active: false },
                   { label: 'Distribution Queue', active: false },
                   { label: 'Content Calendar', active: false },
-                  { label: 'Trend Analyzer', active: false },
                   { label: 'Analytics', active: false },
                   { label: 'Connected Accounts', active: false },
                   { label: 'Content Library', active: false },
@@ -726,16 +682,15 @@ function DashboardShowcase() {
 
               {/* Stats */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-                <BigStat label="Views"        value="248.6K" delta="+12.4%" tint="bg-brand-cyan/20"   icon={<Eye size={14} strokeWidth={2.5} />} />
-                <BigStat label="Likes"        value="32.1K"  delta="+8.2%"  tint="bg-brand-pink/25"   icon={<Heart size={14} strokeWidth={2.5} />} />
-                <BigStat label="Engagement"   value="14.6%"  delta="+1.1%"  tint="bg-brand-lime/30"   icon={<TrendingUp size={14} strokeWidth={2.5} />} />
-                <BigStat label="Posted"       value="46"     delta="this week" tint="bg-brand-yellow/40" icon={<Send size={14} strokeWidth={2.5} />} mono />
+                <BigStat label="Views" value="248.6K" delta="+12.4%" tint="bg-brand-cyan/20" icon={<Eye size={14} strokeWidth={2.5} />} />
+                <BigStat label="Likes" value="31.2K" delta="+8.7%" tint="bg-brand-pink/25" icon={<Heart size={14} strokeWidth={2.5} />} />
+                <BigStat label="Engagement" value="14.6%" delta="+1.1%" tint="bg-brand-lime/30" icon={<TrendingUp size={14} strokeWidth={2.5} />} />
+                <BigStat label="Posted" value="46" delta="this week" tint="bg-brand-yellow/40" icon={<Send size={14} strokeWidth={2.5} />} mono />
               </div>
 
-              {/* Two-column lower row */}
-              <div className="mt-5 grid grid-cols-1 lg:grid-cols-5 gap-4">
-                {/* Queue */}
-                <div className="lg:col-span-3 bg-neo-bg border-3 border-neo-border rounded-xl p-4" style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}>
+              {/* Queue */}
+              <div className="mt-5">
+                <div className="bg-neo-bg border-3 border-neo-border rounded-xl p-4" style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}>
                   <div className="flex items-center justify-between mb-3">
                     <p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-neo-text/55">Distribution queue</p>
                     <span className="font-mono text-[10px] font-bold text-neo-text/50">3 active</span>
@@ -744,28 +699,6 @@ function DashboardShowcase() {
                     <QueueRow title="Productivity hack #34" status="live" platforms={['tiktok', 'instagram']} />
                     <QueueRow title="What I learned this year" status="scheduled" platforms={['youtube', 'tiktok', 'instagram', 'facebook_reels']} />
                     <QueueRow title="Behind the scenes vlog" status="draft" platforms={['youtube']} />
-                  </div>
-                </div>
-
-                {/* Trend pile */}
-                <div className="lg:col-span-2 bg-neo-bg border-3 border-neo-border rounded-xl p-4" style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}>
-                  <div className="flex items-center justify-between mb-3">
-                    <p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-neo-text/55">Trends</p>
-                    <Flame size={14} strokeWidth={2.5} className="text-brand-orange" />
-                  </div>
-                  <div className="space-y-2">
-                    {[
-                      { kw: '5am routines',  score: 'HIGH', color: 'bg-brand-orange' },
-                      { kw: 'AI workflows',  score: 'HIGH', color: 'bg-brand-pink'   },
-                      { kw: 'Solo vlogging', score: 'MED',  color: 'bg-brand-yellow' },
-                    ].map((t) => (
-                      <div key={t.kw} className="flex items-center justify-between p-2 bg-neo-surface border-2 border-neo-border rounded-md">
-                        <span className="font-bold text-xs">{t.kw}</span>
-                        <span className={`font-mono text-[9px] font-bold tracking-[0.15em] px-1.5 py-0.5 ${t.color} border border-neo-border rounded`}>
-                          {t.score}
-                        </span>
-                      </div>
-                    ))}
                   </div>
                 </div>
               </div>
@@ -785,6 +718,7 @@ function DashboardShowcase() {
 }
 
 
+
 function BigStat({
   label, value, delta, tint, icon, mono = false,
 }: { label: string; value: string; delta: string; tint: string; icon: React.ReactNode; mono?: boolean }) {
@@ -799,6 +733,7 @@ function BigStat({
     </div>
   );
 }
+
 
 
 // ─── 7. Multi-Platform Publishing ─────────────────────────────────────
@@ -826,10 +761,31 @@ function Publish() {
               className="relative bg-neo-bg text-neo-text border-3 border-neo-bg rounded-2xl p-5"
               style={{ boxShadow: '8px 8px 0px 0px #facc15', transform: 'rotate(-2deg)' }}
             >
-              <div className="aspect-[9/12] bg-brand-yellow/40 border-3 border-neo-border rounded-lg flex items-center justify-center relative overflow-hidden">
-                <Play size={48} strokeWidth={2.5} className="fill-neo-text" />
+              <div className="aspect-[9/12] bg-brand-yellow/40 border-3 border-neo-border rounded-lg flex flex-col items-center justify-center relative overflow-hidden">
+                {/* Waveform-like pattern */}
+                <div className="flex items-center gap-0.5 mb-3">
+                  {[3, 5, 8, 12, 7, 10, 6, 9, 4, 7, 11, 5, 8, 6].map((h, i) => (
+                    <div
+                      key={i}
+                      className="w-1 bg-neo-text/60 rounded-full"
+                      style={{ height: `${h * 2}px` }}
+                    />
+                  ))}
+                </div>
+                {/* Playing indicator */}
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-brand-orange animate-pulse" />
+                  <span className="font-mono text-[9px] font-bold uppercase tracking-[0.15em] text-neo-text/70">Playing</span>
+                </div>
                 <div className="absolute top-2 left-2 flex items-center gap-1 px-2 py-1 bg-neo-bg border-2 border-neo-border rounded text-[9px] font-mono font-bold uppercase tracking-[0.15em]">
                   Source
+                </div>
+                {/* Progress bar */}
+                <div className="absolute bottom-0 left-0 right-0 h-1 bg-neo-border/30 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-brand-orange rounded-full"
+                    style={{ animation: 'landing-progress 8s linear infinite' }}
+                  />
                 </div>
               </div>
               <div className="mt-3">
@@ -838,6 +794,7 @@ function Publish() {
               </div>
             </div>
           </FadeSection>
+
 
           {/* Connector + targets */}
           <div className="lg:col-span-8 relative">
@@ -857,7 +814,6 @@ function Publish() {
     </Section>
   );
 }
-
 
 function PlatformTarget({ platform, index }: { platform: Platform; index: number }) {
   const tints = ['bg-brand-cyan', 'bg-brand-orange', 'bg-brand-pink', 'bg-brand-purple'];
@@ -890,231 +846,12 @@ function PlatformTarget({ platform, index }: { platform: Platform; index: number
 }
 
 
-// ─── 8. AI Trend Analytics ────────────────────────────────────────────
-function Trends() {
-  const trends = [
-    {
-      keyword: '5 AM productivity',
-      score: 'HIGH', scoreTint: 'bg-brand-orange',
-      competition: 'Medium', compTint: 'bg-brand-yellow',
-      hook: '"You don\'t need to wake up at 5. You need to do this instead."',
-      hashtags: ['#5amclub', '#productivity', '#routine', '#deepwork'],
-      time: 'Tue \u00b7 7:30 AM',
-      tint: 'bg-neo-surface',
-    },
-    {
-      keyword: 'AI workflows',
-      score: 'HIGH', scoreTint: 'bg-brand-pink',
-      competition: 'Hard', compTint: 'bg-brand-orange',
-      hook: '"I replaced 6 SaaS tools with 3 AI agents \u2014 here\'s the stack."',
-      hashtags: ['#aitools', '#workflow', '#productivity', '#solopreneur'],
-      time: 'Wed \u00b7 12:15 PM',
-      tint: 'bg-brand-purple/15',
-    },
-    {
-      keyword: 'Solo vlogging',
-      score: 'MED', scoreTint: 'bg-brand-lime',
-      competition: 'Easy', compTint: 'bg-brand-cyan',
-      hook: '"POV: a normal Tuesday as a content creator who works alone."',
-      hashtags: ['#sololife', '#vlog', '#dayinmylife', '#creatorlife'],
-      time: 'Sat \u00b7 9:00 AM',
-      tint: 'bg-brand-pink/15',
-    },
-  ];
 
-  return (
-    <Section id="trends">
-      <FadeSection>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-end">
-          <div className="lg:col-span-7">
-            <Tag variant="pink">[ Trend Analyzer ]</Tag>
-            <h2 className="mt-6 font-black tracking-tight text-neo-text text-4xl md:text-5xl lg:text-6xl leading-[1.02]" style={{ letterSpacing: '-0.025em' }}>
-              Tomorrow's trends. <span className="text-brand-pink">Today's queue.</span>
-            </h2>
-          </div>
-          <SectionSub className="lg:col-span-5 lg:max-w-md">
-            Tell the agent your niche. Get hooks, angles, hashtags, and posting times — generated from real-time platform signals.
-          </SectionSub>
-        </div>
-      </FadeSection>
-
-      <div className="mt-12 md:mt-16 grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-6">
-        {trends.map((t, i) => (
-          <FadeSection key={t.keyword}>
-            <div
-              className={`hover-lift relative ${t.tint} border-3 border-neo-border rounded-xl p-5 md:p-6 flex flex-col h-full`}
-              style={{ boxShadow: '4px 4px 0px 0px #1a1a1a', transform: i === 1 ? 'translateY(-12px)' : '' }}
-            >
-              {/* Top row: keyword + score */}
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="inline-flex w-9 h-9 bg-brand-yellow border-2 border-neo-border rounded-md items-center justify-center shrink-0" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                    <Hash size={14} strokeWidth={2.75} />
-                  </span>
-                  <p className="font-black text-base text-neo-text truncate">{t.keyword}</p>
-                </div>
-                <span className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 ${t.scoreTint} border-2 border-neo-border rounded-md font-mono text-[9px] font-bold uppercase tracking-[0.15em]`}>
-                  <Flame size={10} strokeWidth={3} />
-                  {t.score}
-                </span>
-              </div>
-
-              {/* Hook */}
-              <p className="mt-5 text-base font-bold text-neo-text leading-snug italic">{t.hook}</p>
-
-              {/* Meta */}
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                <span className={`inline-flex items-center gap-1 px-2 py-1 ${t.compTint} border-2 border-neo-border rounded-md font-mono text-[9px] font-bold uppercase tracking-[0.15em]`}>
-                  <Target size={10} strokeWidth={3} /> {t.competition}
-                </span>
-                <span className="inline-flex items-center gap-1 px-2 py-1 bg-neo-bg border-2 border-neo-border rounded-md font-mono text-[9px] font-bold uppercase tracking-[0.15em]">
-                  <Clock size={10} strokeWidth={3} /> {t.time}
-                </span>
-              </div>
-
-              {/* Hashtags */}
-              <div className="mt-4 flex flex-wrap gap-1.5">
-                {t.hashtags.map((h) => (
-                  <span key={h} className="font-mono text-[10px] font-bold text-neo-text/65 px-2 py-0.5 bg-neo-bg border border-neo-border/30 rounded">
-                    {h}
-                  </span>
-                ))}
-              </div>
-
-              {/* Spacer + CTA pill */}
-              <div className="mt-auto pt-5">
-                <div className="flex items-center gap-2 px-3 py-2 bg-neo-text text-neo-bg rounded-lg border-2 border-neo-border w-fit">
-                  <Send size={12} strokeWidth={2.75} />
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.15em]">Schedule it</span>
-                </div>
-              </div>
-            </div>
-          </FadeSection>
-        ))}
-      </div>
-    </Section>
-  );
-}
-
-
-// ─── 9. Automation ────────────────────────────────────────────────────
-function Automation() {
-  return (
-    <Section id="automation" className="bg-neo-surface border-y-3 border-neo-border">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
-        {/* Left — copy */}
-        <FadeSection className="lg:col-span-5">
-          <Tag variant="purple">[ Agent workflows ]</Tag>
-          <h2 className="mt-6 font-black tracking-tight text-neo-text text-4xl md:text-5xl lg:text-6xl leading-[1.02]" style={{ letterSpacing: '-0.025em' }}>
-            Tell the agent.<br />
-            <span className="text-brand-purple">Watch the queue fill.</span>
-          </h2>
-          <p className="mt-6 text-lg text-neo-text/70 font-medium leading-relaxed max-w-md">
-            Describe what you want. The agent writes the captions, picks the hashtags, schedules the drops — and explains every decision.
-          </p>
-
-          <ul className="mt-7 space-y-3">
-            {[
-              'Draft 7 days of clips from one prompt',
-              'Auto-tune captions per platform tone',
-              'Re-schedule misses without losing context',
-              'Review every action before it ships',
-            ].map((item) => (
-              <li key={item} className="flex items-start gap-3">
-                <span className="inline-flex w-6 h-6 bg-brand-lime border-2 border-neo-border rounded-md items-center justify-center shrink-0 mt-0.5" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                  <CheckCircle2 size={12} strokeWidth={3} />
-                </span>
-                <span className="text-base font-bold text-neo-text">{item}</span>
-              </li>
-            ))}
-          </ul>
-        </FadeSection>
-
-        {/* Right — agent dialog mock */}
-        <FadeSection className="lg:col-span-7 relative">
-          <div
-            className="bg-neo-bg border-3 border-neo-border rounded-2xl p-5 md:p-6"
-            style={{ boxShadow: '6px 6px 0px 0px #1a1a1a' }}
-          >
-            <div className="flex items-center justify-between mb-4 pb-4 border-b-3 border-neo-border">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex w-9 h-9 bg-brand-purple border-3 border-neo-border rounded-md items-center justify-center text-white" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                  <Bot size={16} strokeWidth={2.5} />
-                </span>
-                <div>
-                  <p className="font-black text-sm leading-none">Schedule Agent</p>
-                  <p className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-neo-text/55 mt-1">Online &bull; Gemini AI</p>
-                </div>
-              </div>
-              <span className="flex items-center gap-1.5 px-2 py-1 bg-brand-lime border-2 border-neo-border rounded-md font-mono text-[9px] font-bold uppercase tracking-[0.15em]">
-                <span className="w-1.5 h-1.5 rounded-full bg-neo-text animate-pulse" /> ACTIVE
-              </span>
-            </div>
-
-            {/* Dialog */}
-            <div className="space-y-3">
-              <ChatBubble who="user">
-                Plan my next 7 days. 5am routine niche. 3 clips per day across all platforms.
-              </ChatBubble>
-              <ChatBubble who="agent">
-                Built a 21-clip schedule across TikTok, Reels, Shorts, and Facebook.
-                Hooks tuned per platform. Best posting windows in your timezone.
-                <span className="block mt-2 font-mono text-[10px] uppercase tracking-[0.15em] text-neo-text/55">3 trends pulled &bull; 21 captions written &bull; 21 slots booked</span>
-              </ChatBubble>
-              <ChatBubble who="agent" tint="bg-brand-lime/30">
-                Ready to ship. Review the queue before I publish?
-              </ChatBubble>
-            </div>
-
-            {/* Action row */}
-            <div className="mt-5 pt-5 border-t-3 border-neo-border flex items-center gap-2">
-              <button className="btn-primary press-scale text-xs">Review queue</button>
-              <button className="btn-neo press-scale text-xs bg-neo-surface">Edit prompt</button>
-              <span className="ml-auto font-mono text-[10px] font-bold uppercase tracking-[0.15em] text-neo-text/55">21 actions queued</span>
-            </div>
-          </div>
-
-          {/* Floating "+21" sticker */}
-          <div
-            className="hidden md:flex absolute -bottom-5 -right-3 z-10 flex-col items-center px-4 py-3 bg-brand-orange border-3 border-neo-border rounded-xl"
-            style={{ boxShadow: '5px 5px 0px 0px #1a1a1a', transform: 'rotate(6deg)' }}
-          >
-            <span className="font-mono text-[9px] font-bold uppercase tracking-[0.2em]">Drops queued</span>
-            <span className="font-black text-3xl leading-none mt-1 tabular-nums">+21</span>
-          </div>
-        </FadeSection>
-      </div>
-    </Section>
-  );
-}
-
-
-function ChatBubble({ who, children, tint }: { who: 'user' | 'agent'; children: React.ReactNode; tint?: string }) {
-  const isUser = who === 'user';
-  return (
-    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-      <div
-        className={`max-w-[85%] px-4 py-3 border-3 border-neo-border rounded-xl text-sm font-medium leading-snug ${
-          isUser ? 'bg-brand-yellow text-neo-text' : tint ?? 'bg-neo-surface text-neo-text'
-        }`}
-        style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
-      >
-        <p className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-neo-text/55 mb-1">
-          {isUser ? 'You' : 'Agent'}
-        </p>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-
-// ─── 10. Testimonials ─────────────────────────────────────────────────
+// ─── 8. Testimonials ─────────────────────────────────────────────────
 function Testimonials() {
   const stats = [
     { value: '12K+',   label: 'Creators' },
     { value: '4',      label: 'Platforms' },
-    { value: '60s',    label: 'Avg time-to-publish' },
     { value: '99.97%', label: 'Uptime' },
   ];
   const quotes = [
@@ -1133,11 +870,11 @@ function Testimonials() {
       sticker: 'AGENCY',
     },
     {
-      quote: 'The Trend Analyzer pays for itself in a week. Hooks, hashtags, posting time \u2014 done.',
+      quote: 'Schedule once, publish everywhere. Saves me at least an hour every single day.',
       name: 'Priya R.',
       role: 'Newsletter creator',
       tint: 'bg-brand-cyan/25',
-      sticker: 'TRENDING',
+      sticker: 'DAILY',
     },
   ];
 
@@ -1145,7 +882,7 @@ function Testimonials() {
     <Section>
       {/* Stat strip */}
       <FadeSection>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-5 mb-16 md:mb-24">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-5 mb-16 md:mb-24">
           {stats.map((s) => (
             <div
               key={s.label}
@@ -1160,6 +897,7 @@ function Testimonials() {
           ))}
         </div>
       </FadeSection>
+
 
       <FadeSection>
         <div className="text-center max-w-2xl mx-auto mb-12 md:mb-14">
@@ -1208,7 +946,8 @@ function Testimonials() {
 }
 
 
-// ─── 11. Final CTA ────────────────────────────────────────────────────
+
+// ─── 9. Final CTA ────────────────────────────────────────────────────
 function FinalCTA() {
   return (
     <section className="relative bg-brand-yellow border-y-3 border-neo-border overflow-hidden">
@@ -1252,7 +991,8 @@ function FinalCTA() {
 }
 
 
-// ─── 12. Footer ───────────────────────────────────────────────────────
+
+// ─── 10. Footer ───────────────────────────────────────────────────────
 function Footer() {
   const cols: Array<{ title: string; links: Array<{ label: string; href: string; external?: boolean }> }> = [
     {
@@ -1261,7 +1001,6 @@ function Footer() {
         { label: 'Workflow', href: '#workflow' },
         { label: 'Features', href: '#features' },
         { label: 'Dashboard', href: '#dashboard' },
-        { label: 'Trend Analyzer', href: '#trends' },
         { label: 'Try the demo', href: APP_HREF },
       ],
     },
@@ -1312,13 +1051,14 @@ function Footer() {
         </div>
       </div>
 
+
       <div className="max-w-7xl mx-auto px-5 md:px-8 py-14 md:py-20">
         <div className="grid grid-cols-2 md:grid-cols-12 gap-10">
           {/* Brand col */}
           <div className="col-span-2 md:col-span-4">
             <Logo size="md" />
             <p className="mt-5 text-sm font-medium text-neo-text/65 max-w-xs leading-relaxed">
-              The creator OS for short-form. One drop. Four platforms. AI on autopilot.
+              The creator workspace for short-form. One drop. Four platforms. Effortless.
             </p>
             <div className="mt-6 flex items-center gap-2">
               <a href="#" aria-label="Twitter" className="hover-lift inline-flex w-10 h-10 bg-neo-bg border-3 border-neo-border rounded-md items-center justify-center" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
