@@ -114,7 +114,7 @@ export default function ContentCalendar() {
   // cell, we forward that ISO date so UploadCenter can prefill it; the
   // hand-off is best-effort and UploadCenter is free to ignore it.
   const handleNewPost = (prefillDate?: string) => {
-    navigate('/upload', prefillDate ? { state: { prefillDate } } : undefined);
+    navigate('/app/upload', prefillDate ? { state: { prefillDate } } : undefined);
     toast.success('Opening Upload Center...', { id: 'calendar-new-post', duration: 1500 });
   };
 
@@ -157,7 +157,7 @@ export default function ContentCalendar() {
     } else if (item.title) {
       params.set('focusTitle', item.title);
     }
-    navigate(`/queue?${params.toString()}`);
+    navigate(`/app/queue?${params.toString()}`);
   };
 
   // Decide which inline pill to show on the right-hand side of a list row.

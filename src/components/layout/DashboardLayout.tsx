@@ -56,16 +56,16 @@ function PageLoader() {
 }
 
 const PAGE_TITLES: Record<string, string> = {
-  '/': 'Overview Dashboard',
-  '/upload': 'Upload Center',
-  '/calendar': 'Content Calendar',
-  '/trends': 'Trend Analyzer',
-  '/analytics': 'Channel Analytics',
-  '/accounts': 'Connected Accounts',
-  '/library': 'Content Library',
-  '/queue': 'Distribution Queue',
-  '/settings': 'Settings',
-  '/health': 'System Health',
+  '/app': 'Overview Dashboard',
+  '/app/upload': 'Upload Center',
+  '/app/calendar': 'Content Calendar',
+  '/app/trends': 'Trend Analyzer',
+  '/app/analytics': 'Channel Analytics',
+  '/app/accounts': 'Connected Accounts',
+  '/app/library': 'Content Library',
+  '/app/queue': 'Distribution Queue',
+  '/app/settings': 'Settings',
+  '/app/health': 'System Health',
 };
 
 export default function DashboardLayout() {
@@ -114,7 +114,7 @@ export default function DashboardLayout() {
           
           <div className="flex items-center gap-3 lg:gap-6 shrink-0">
             <button 
-              onClick={() => navigate('/upload')}
+              onClick={() => navigate('/app/upload')}
               className="btn-primary cta-glow press-scale flex items-center gap-2"
             >
               <Zap size={14} className="fill-neo-text" />
@@ -157,7 +157,7 @@ export default function DashboardLayout() {
               <Route path="/queue" element={<UploadQueue />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/health" element={<ErrorBoundary><SystemHealth /></ErrorBoundary>} />
-              <Route path="*" element={<Navigate to="/" replace />} />
+              <Route path="*" element={<Navigate to="/app" replace />} />
             </Routes>
           </motion.div>
         </div>

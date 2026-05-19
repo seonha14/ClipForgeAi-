@@ -134,7 +134,7 @@ export default function Dashboard() {
     const params = new URLSearchParams();
     params.set('filter', statusToQueueFilter(item.status));
     if (item.id) params.set('focus', item.id);
-    navigate(`/queue?${params.toString()}`);
+    navigate(`/app/queue?${params.toString()}`);
   };
 
   const getStatusColor = (status: string) => {
@@ -454,7 +454,7 @@ export default function Dashboard() {
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-black text-neo-text uppercase tracking-widest">Active Queue</h3>
               <button 
-                onClick={() => navigate('/queue')}
+                onClick={() => navigate('/app/queue')}
                 className="text-xs text-brand-purple font-black hover:underline transition-all"
               >
                 Queue Manager
@@ -617,7 +617,7 @@ export default function Dashboard() {
 
             <div 
               className="p-6 rounded-lg bg-neo-surface border-3 border-neo-border group cursor-pointer hover:bg-brand-lime/10 transition-all"
-              onClick={() => navigate('/health')}
+              onClick={() => navigate('/app/health')}
               style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
             >
               <h5 className="text-brand-purple text-[10px] font-black mb-2 uppercase tracking-widest">System Health</h5>
