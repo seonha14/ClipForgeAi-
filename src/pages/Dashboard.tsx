@@ -33,7 +33,7 @@ import { useStore } from '../store/useStore';
 import { QuotaMonitor } from '../components/QuotaMonitor';
 import { formatNumber, cn } from '../lib/utils';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
-import type { Content, ScheduledUpload, ContentStatus } from '../types';
+import type { Content, ScheduledUpload, ContentStatus, Platform } from '../types';
 import { 
   AreaChart, 
   Area, 
@@ -101,7 +101,6 @@ export default function Dashboard() {
     stats, 
     contents, 
     trends, 
-    analytics, 
     uploadLogs, 
     scheduledQueue,
     isLoading: storeLoading, 
@@ -127,6 +126,78 @@ export default function Dashboard() {
   // and don't fight for the same backdrop.
   const [selectedQueueItem, setSelectedQueueItem] = useState<ScheduledUpload | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<ScheduledUpload | null>(null);
+
+  // ─── Real metrics: platform-filtered overview + trends ──────────────
+  const filteredOverview = React.useMemo(() => {
+    if (!unifiedAnalytics) return null;
+    const overview = unifiedAnalytics.overview;
+    const platforms = unifiedAnalytics.platforms;
+    // If all active, return the aggregate overview
+    const allPlatforms: Platform[] = ['youtube', 'tiktok', 'instagram', 'facebook_reels'];
+    const isAll = allPlatforms.every(p => activePlatforms.includes(p)) || activePlatforms.length === 0;
+    if (isAll) return overview;
+
+    // Otherwise sum only the selected platform snapshots
+    let totalViews = 0, totalLikes = 0, totalSubscribers = 0, totalComments = 0;
+    let contentCount = 0;
+    for (const p of activePlatforms) {
+      const snap = platforms[p];
+      if (snap) {
+        totalViews += snap.totalViews ?? 0;
+        totalLikes += snap.totalLikes ?? 0;
+        totalSubscribers += snap.totalSubscribers ?? 0;
+        totalComments += snap.totalComments ?? 0;
+      }
+    }
+    // Also count content from the filtered platforms
+    const filteredContent = unifiedAnalytics.content.filter(c => activePlatforms.includes(c.platform));
+    contentCount = filteredContent.length;
+    const engagementRate = totalViews > 0 ? ((totalLikes + totalComments) / totalViews) * 100 : 0;
+
+    return { ...overview, totalViews, totalLikes, totalSubscribers, engagementRate, contentCount };
+  }, [unifiedAnalytics, activePlatforms]);
+
+  const hasRealData = !!unifiedAnalytics && (
+    (unifiedAnalytics.overview.totalViews > 0) ||
+    (unifiedAnalytics.content.length > 0)
+  );
+
+  // Compute real trends from content postedAt dates (current 7d vs previous 7d)
+  const viewsTrend = React.useMemo(() => {
+    if (!unifiedAnalytics?.content || unifiedAnalytics.content.length === 0) return null;
+    const content = unifiedAnalytics.content.filter(c => activePlatforms.includes(c.platform));
+    const now = Date.now();
+    const sevenDays = 7 * 24 * 60 * 60 * 1000;
+    const current = content.filter(c => (now - new Date(c.postedAt).getTime()) < sevenDays);
+    const prev = content.filter(c => {
+      const age = now - new Date(c.postedAt).getTime();
+      return age >= sevenDays && age < sevenDays * 2;
+    });
+    const currentViews = current.reduce((s, c) => s + c.views, 0);
+    const prevViews = prev.reduce((s, c) => s + c.views, 0);
+    if (prevViews === 0 && currentViews === 0) return null;
+    if (prevViews === 0) return { value: 100, isPositive: true };
+    const change = ((currentViews - prevViews) / prevViews) * 100;
+    return { value: Math.round(Math.abs(change) * 10) / 10, isPositive: change >= 0 };
+  }, [unifiedAnalytics, activePlatforms]);
+
+  const likesTrend = React.useMemo(() => {
+    if (!unifiedAnalytics?.content || unifiedAnalytics.content.length === 0) return null;
+    const content = unifiedAnalytics.content.filter(c => activePlatforms.includes(c.platform));
+    const now = Date.now();
+    const sevenDays = 7 * 24 * 60 * 60 * 1000;
+    const current = content.filter(c => (now - new Date(c.postedAt).getTime()) < sevenDays);
+    const prev = content.filter(c => {
+      const age = now - new Date(c.postedAt).getTime();
+      return age >= sevenDays && age < sevenDays * 2;
+    });
+    const currentLikes = current.reduce((s, c) => s + c.likes, 0);
+    const prevLikes = prev.reduce((s, c) => s + c.likes, 0);
+    if (prevLikes === 0 && currentLikes === 0) return null;
+    if (prevLikes === 0) return { value: 100, isPositive: true };
+    const change = ((currentLikes - prevLikes) / prevLikes) * 100;
+    return { value: Math.round(Math.abs(change) * 10) / 10, isPositive: change >= 0 };
+  }, [unifiedAnalytics, activePlatforms]);
 
   // Navigate to the Distribution Queue with filter + focus params so the
   // queue page's existing scroll/highlight flow (PR #21) takes over.
@@ -202,6 +273,7 @@ export default function Dashboard() {
 
   const getChartData = () => {
     if (unifiedAnalytics && unifiedAnalytics.content.length > 0) {
+      const filteredContent = unifiedAnalytics.content.filter(c => activePlatforms.includes(c.platform));
       const days = Array.from({ length: 7 }).map((_, i) => {
         const d = new Date();
         d.setDate(d.getDate() - (6 - i));
@@ -209,7 +281,7 @@ export default function Dashboard() {
       });
 
       return days.map(day => {
-        const entry = unifiedAnalytics.content.filter(v => v.postedAt.startsWith(day));
+        const entry = filteredContent.filter(v => v.postedAt.startsWith(day));
         const views = entry.reduce((acc, curr) => acc + curr.views, 0);
         return {
           name: new Date(day).toLocaleDateString([], { weekday: 'short' }),
@@ -218,26 +290,13 @@ export default function Dashboard() {
       });
     }
 
-    if (!analytics || analytics.length === 0) {
-      return Array.from({ length: 7 }).map((_, i) => ({ name: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i], views: 0 }));
-    }
-
-    return analytics.slice(-7).map((an, i) => {
-      let name = an.id;
-      if (name.includes('-')) {
-        const date = new Date(name);
-        name = date.toLocaleDateString([], { weekday: 'short' });
-      }
-      return {
-        name,
-        views: an.views,
-        engagement: an.engagementRate * 100
-      };
-    });
+    return Array.from({ length: 7 }).map((_, i) => ({ name: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i], views: 0 }));
   };
 
   const currentChartData = getChartData();
-  const topContent = [...(unifiedAnalytics?.content || [])].sort((a, b) => b.views - a.views).slice(0, 3);
+  const topContent = [...(unifiedAnalytics?.content || [])]
+    .filter(c => activePlatforms.includes(c.platform))
+    .sort((a, b) => b.views - a.views).slice(0, 3);
   const latestTrend = trends[0];
   const processingCount = contents.filter(c => c.status === 'processing').length;
 
@@ -361,11 +420,36 @@ export default function Dashboard() {
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <StatCard label="Total Views" value={formatNumber(unifiedAnalytics?.overview.totalViews ?? stats.totalViews)} icon={Eye} trend={{ value: 12.5, isPositive: true }} />
-        <StatCard label="Total Likes" value={formatNumber(unifiedAnalytics?.overview.totalLikes ?? stats.totalLikes)} icon={Heart} trend={{ value: 8.2, isPositive: true }} />
-        <StatCard label="Followers" value={formatNumber(unifiedAnalytics?.overview.totalSubscribers ?? stats.subscribers)} icon={Users} trend={{ value: 5.4, isPositive: true }} />
-        <StatCard label="Avg Engagement" value={`${(unifiedAnalytics?.overview.engagementRate ?? stats.engagementRate).toFixed(1)}%`} icon={Percent} trend={{ value: 1.2, isPositive: true }} />
+        <StatCard
+          label="Total Views"
+          value={hasRealData ? formatNumber(filteredOverview?.totalViews ?? 0) : '--'}
+          icon={Eye}
+          trend={viewsTrend ?? undefined}
+        />
+        <StatCard
+          label="Total Likes"
+          value={hasRealData ? formatNumber(filteredOverview?.totalLikes ?? 0) : '--'}
+          icon={Heart}
+          trend={likesTrend ?? undefined}
+        />
+        <StatCard
+          label="Followers"
+          value={hasRealData ? formatNumber(filteredOverview?.totalSubscribers ?? 0) : '--'}
+          icon={Users}
+        />
+        <StatCard
+          label="Avg Engagement"
+          value={hasRealData ? `${(filteredOverview?.engagementRate ?? 0).toFixed(1)}%` : '--'}
+          icon={Percent}
+        />
       </div>
+      {!hasRealData && unifiedAnalytics === null && !storeLoading && (
+        <div className="text-center py-2">
+          <p className="text-[10px] font-bold text-neo-text/40 uppercase tracking-widest">
+            Connect platforms and sync to see real performance data
+          </p>
+        </div>
+      )}
 
       {/* Top Performing Content */}
       {topContent.length > 0 && (
@@ -421,14 +505,20 @@ export default function Dashboard() {
             <div className="flex items-center justify-between mb-10">
               <div>
                 <h3 className="text-xl font-black text-neo-text">Performance Statistics</h3>
-                <p className="text-xs text-neo-text/50 font-bold">Video accumulation over time</p>
+                <p className="text-xs text-neo-text/50 font-bold">Views over the last 7 days</p>
               </div>
               <div className="flex gap-2">
                  <Badge variant="info">Views</Badge>
-                 <Badge className="opacity-50">Engagement</Badge>
               </div>
             </div>
             <div className="flex-1 w-full">
+              {currentChartData.every(d => d.views === 0) ? (
+                <div className="h-full flex flex-col items-center justify-center border-3 border-dashed border-neo-border rounded-lg gap-3">
+                  <Activity size={32} className="text-neo-text/20" />
+                  <p className="text-neo-text/50 text-sm font-bold">No view data yet</p>
+                  <p className="text-neo-text/30 text-xs font-medium">Publish content and sync to see performance here.</p>
+                </div>
+              ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={currentChartData}>
                   <defs>
@@ -447,6 +537,7 @@ export default function Dashboard() {
                   <Area type="monotone" dataKey="views" stroke="#06b6d4" strokeWidth={3} fillOpacity={1} fill="url(#colorViews)" />
                 </AreaChart>
               </ResponsiveContainer>
+              )}
             </div>
           </GlassCard>
 
