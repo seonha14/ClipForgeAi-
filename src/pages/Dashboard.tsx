@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { 
   Video, 
   Clock, 
@@ -33,7 +33,7 @@ import { useStore } from '../store/useStore';
 import { QuotaMonitor } from '../components/QuotaMonitor';
 import { formatNumber, cn } from '../lib/utils';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
-import type { Content, ScheduledUpload, ContentStatus, Platform } from '../types';
+import type { Content, ScheduledUpload, ContentStatus, Platform, UnifiedAnalytics, ConnectedAccount } from '../types';
 import { 
   AreaChart, 
   Area, 
@@ -93,6 +93,137 @@ function queueItemToContent(q: ScheduledUpload): Content {
     status: q.status,
     createdAt: q.createdAt,
   };
+}
+
+// Analytics display state type - represents what to show for each metric
+type AnalyticsDisplayState = 
+  | 'real'            // Show real number
+  | 'loading'         // Still loading
+  | 'not-connected'   // No accounts connected for active platforms
+  | 'needs-permission' // Account connected but API needs additional permissions
+  | 'not-supported-yet' // Platform API doesn't support analytics (e.g., TikTok unaudited apps)
+  | 'expired'         // Token expired, needs reconnection
+  | 'quota_limited'   // API quota reached (e.g., YouTube)
+  | 'empty'           // Connected but no content/data yet
+  | 'partial';        // Some data available but incomplete
+
+// Helper function to determine what display state to show for a platform
+function getAnalyticsDisplayState(
+  platform: Platform,
+  unifiedAnalytics: UnifiedAnalytics | null,
+  accounts: ConnectedAccount[]
+): AnalyticsDisplayState {
+  // Check if any accounts exist for this platform
+  const platformAccounts = accounts.filter(a => a.platform === platform && a.status === 'connected');
+  if (platformAccounts.length === 0) {
+    return 'not-connected';
+  }
+
+  // Check if we have analytics data
+  if (!unifiedAnalytics) {
+    return 'loading';
+  }
+
+  const platformSnapshot = unifiedAnalytics.platforms[platform];
+  if (!platformSnapshot) {
+    return 'empty';
+  }
+
+  // Check data status from the snapshot
+  const dataStatus = platformSnapshot.dataStatus;
+  if (dataStatus === 'needs-permission') return 'needs-permission';
+  if (dataStatus === 'not-supported-yet') return 'not-supported-yet';
+  if (dataStatus === 'expired') return 'expired';
+  if (dataStatus === 'quota_limited') return 'quota_limited';
+  if (dataStatus === 'partial') return 'partial';
+  if (dataStatus === 'real' || dataStatus === 'cached') return 'real';
+
+  return 'empty';
+}
+
+// Helper to get combined display state across active platforms
+function getCombinedDisplayState(
+  activePlatforms: Platform[],
+  unifiedAnalytics: UnifiedAnalytics | null,
+  accounts: ConnectedAccount[]
+): { state: AnalyticsDisplayState; issues: { platform: Platform; state: AnalyticsDisplayState }[] } {
+  const platformsToCheck = activePlatforms.length > 0 ? activePlatforms : (['youtube', 'tiktok', 'instagram', 'facebook_reels'] as Platform[]);
+  
+  const platformStates = platformsToCheck.map(p => ({
+    platform: p,
+    state: getAnalyticsDisplayState(p, unifiedAnalytics, accounts)
+  }));
+
+  // Collect platforms with issues
+  const issues = platformStates.filter(ps => 
+    ps.state === 'needs-permission' || 
+    ps.state === 'not-supported-yet' || 
+    ps.state === 'expired' ||
+    ps.state === 'quota_limited'
+  );
+
+  // Determine overall state
+  const allNotConnected = platformStates.every(ps => ps.state === 'not-connected');
+  if (allNotConnected) return { state: 'not-connected', issues };
+
+  const hasRealData = platformStates.some(ps => ps.state === 'real');
+  if (hasRealData) return { state: 'real', issues };
+
+  const hasLoading = platformStates.some(ps => ps.state === 'loading');
+  if (hasLoading) return { state: 'loading', issues };
+
+  // Return the most relevant non-connected state
+  if (issues.length > 0) return { state: issues[0].state, issues };
+
+  return { state: 'empty', issues };
+}
+
+// Get user-friendly display value for stats
+function getStatDisplayValue(
+  state: AnalyticsDisplayState,
+  realValue: string
+): { value: string; subtext?: string } {
+  switch (state) {
+    case 'real':
+      return { value: realValue };
+    case 'loading':
+      return { value: '...' };
+    case 'not-connected':
+      return { value: 'Not connected', subtext: 'Connect accounts to see data' };
+    case 'needs-permission':
+      return { value: 'Needs permission', subtext: 'Reconnect to grant access' };
+    case 'not-supported-yet':
+      return { value: 'Not available', subtext: 'API access limited' };
+    case 'expired':
+      return { value: 'Expired', subtext: 'Reconnect account' };
+    case 'quota_limited':
+      return { value: 'Quota limited', subtext: 'Using cached data' };
+    case 'empty':
+      return { value: '0', subtext: 'Publish content to see stats' };
+    case 'partial':
+      return { value: realValue, subtext: 'Some data unavailable' };
+    default:
+      return { value: '--' };
+  }
+}
+
+// Get message explaining a platform's status issue
+function getPlatformStatusMessage(platform: Platform, state: AnalyticsDisplayState): string {
+  const platformName = platform === 'facebook_reels' ? 'Facebook Reels' : 
+                       platform.charAt(0).toUpperCase() + platform.slice(1);
+  
+  switch (state) {
+    case 'needs-permission':
+      return `${platformName} needs additional permissions. Reconnect your account.`;
+    case 'not-supported-yet':
+      return `${platformName} analytics not yet available for unaudited apps.`;
+    case 'expired':
+      return `${platformName} connection expired. Please reconnect.`;
+    case 'quota_limited':
+      return `${platformName} API quota reached. Using cached data.`;
+    default:
+      return '';
+  }
 }
 
 export default function Dashboard() {
@@ -214,9 +345,19 @@ export default function Dashboard() {
       case 'stale': return 'bg-amber-200 text-amber-800 border-neo-border';
       case 'mock': return 'bg-cyan-200 text-cyan-800 border-neo-border';
       case 'quota_limited': return 'bg-rose-200 text-rose-800 border-neo-border';
+      case 'needs-permission': return 'bg-amber-200 text-amber-800 border-neo-border';
+      case 'not-supported-yet': return 'bg-slate-200 text-slate-800 border-neo-border';
+      case 'expired': return 'bg-rose-200 text-rose-800 border-neo-border';
+      case 'partial': return 'bg-cyan-200 text-cyan-800 border-neo-border';
       default: return 'bg-neo-bg text-neo-text/50 border-neo-border';
     }
   };
+
+  // Get combined analytics display state for the active platforms
+  const combinedDisplayState = React.useMemo(() => 
+    getCombinedDisplayState(activePlatforms, unifiedAnalytics, accounts),
+    [activePlatforms, unifiedAnalytics, accounts]
+  );
 
   useEffect(() => {
     fetchUnifiedAnalytics();
@@ -422,37 +563,102 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatCard
           label="Total Views"
-          value={hasRealData ? formatNumber(filteredOverview?.totalViews ?? 0) : '--'}
+          value={
+            combinedDisplayState.state === 'real' || combinedDisplayState.state === 'partial'
+              ? formatNumber(filteredOverview?.totalViews ?? 0)
+              : getStatDisplayValue(combinedDisplayState.state, formatNumber(filteredOverview?.totalViews ?? 0)).value
+          }
           icon={Eye}
-          trend={viewsTrend ?? undefined}
+          trend={combinedDisplayState.state === 'real' ? viewsTrend ?? undefined : undefined}
         />
         <StatCard
           label="Total Likes"
-          value={hasRealData ? formatNumber(filteredOverview?.totalLikes ?? 0) : '--'}
+          value={
+            combinedDisplayState.state === 'real' || combinedDisplayState.state === 'partial'
+              ? formatNumber(filteredOverview?.totalLikes ?? 0)
+              : getStatDisplayValue(combinedDisplayState.state, formatNumber(filteredOverview?.totalLikes ?? 0)).value
+          }
           icon={Heart}
-          trend={likesTrend ?? undefined}
+          trend={combinedDisplayState.state === 'real' ? likesTrend ?? undefined : undefined}
         />
         <StatCard
           label="Followers"
-          value={hasRealData ? formatNumber(filteredOverview?.totalSubscribers ?? 0) : '--'}
+          value={
+            combinedDisplayState.state === 'real' || combinedDisplayState.state === 'partial'
+              ? formatNumber(filteredOverview?.totalSubscribers ?? 0)
+              : getStatDisplayValue(combinedDisplayState.state, formatNumber(filteredOverview?.totalSubscribers ?? 0)).value
+          }
           icon={Users}
         />
         <StatCard
           label="Avg Engagement"
-          value={hasRealData ? `${(filteredOverview?.engagementRate ?? 0).toFixed(1)}%` : '--'}
+          value={
+            combinedDisplayState.state === 'real' || combinedDisplayState.state === 'partial'
+              ? `${(filteredOverview?.engagementRate ?? 0).toFixed(1)}%`
+              : getStatDisplayValue(combinedDisplayState.state, `${(filteredOverview?.engagementRate ?? 0).toFixed(1)}%`).value
+          }
           icon={Percent}
         />
       </div>
-      {!hasRealData && unifiedAnalytics === null && !storeLoading && (
+
+      {/* Per-platform status indicators when there are issues */}
+      {combinedDisplayState.issues.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {combinedDisplayState.issues.map(({ platform, state }) => (
+            <div 
+              key={platform}
+              className={cn(
+                "flex items-center gap-2 px-3 py-2 border-2 border-neo-border rounded-lg text-[10px] w-fit",
+                state === 'quota_limited' && "bg-rose-200 text-rose-800",
+                state === 'needs-permission' && "bg-amber-200 text-amber-800",
+                state === 'not-supported-yet' && "bg-slate-200 text-slate-700",
+                state === 'expired' && "bg-rose-200 text-rose-800"
+              )}
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            >
+              {platform === 'youtube' && <Youtube size={12} />}
+              {platform === 'tiktok' && <Music size={12} />}
+              {platform === 'instagram' && <Instagram size={12} />}
+              <span className="font-bold">{getPlatformStatusMessage(platform, state)}</span>
+              {(state === 'needs-permission' || state === 'expired') && (
+                <Link 
+                  to="/app/settings" 
+                  className="font-black underline hover:no-underline"
+                >
+                  Reconnect
+                </Link>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Empty state with actionable guidance */}
+      {combinedDisplayState.state === 'not-connected' && !storeLoading && (
+        <div className="text-center py-4">
+          <p className="text-[10px] font-bold text-neo-text/40 uppercase tracking-widest mb-2">
+            No platforms connected
+          </p>
+          <Link 
+            to="/app/settings" 
+            className="inline-flex items-center gap-2 px-4 py-2 bg-brand-cyan/20 text-neo-text text-xs font-black uppercase tracking-wider rounded-lg border-2 border-neo-border hover:bg-brand-cyan/30 transition-all"
+            style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+          >
+            Connect Accounts
+            <ArrowRight size={12} />
+          </Link>
+        </div>
+      )}
+      {combinedDisplayState.state === 'empty' && !storeLoading && (
         <div className="text-center py-2">
           <p className="text-[10px] font-bold text-neo-text/40 uppercase tracking-widest">
-            Connect platforms and sync to see real performance data
+            Accounts connected - publish content and sync to see performance data
           </p>
         </div>
       )}
 
       {/* Top Performing Content */}
-      {topContent.length > 0 && (
+      {topContent.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {topContent.map((item, idx) => (
             <GlassCard key={item.id} className="p-4 group overflow-hidden relative">
@@ -496,6 +702,17 @@ export default function Dashboard() {
             </GlassCard>
           ))}
         </div>
+      ) : unifiedAnalytics && combinedDisplayState.state !== 'not-connected' && !storeLoading && (
+        <GlassCard className="p-8 text-center">
+          <Video className="mx-auto text-neo-text/20 mb-4" size={32} />
+          <h4 className="text-sm font-black text-neo-text mb-2">No content data yet</h4>
+          <p className="text-xs text-neo-text/50 font-medium">
+            {combinedDisplayState.state === 'needs-permission' || combinedDisplayState.state === 'not-supported-yet'
+              ? 'Some platforms have limited API access. Connect supported platforms to see content performance.'
+              : `Publish content to ${activePlatforms.length > 0 ? activePlatforms.join(', ') : 'your connected platforms'} and sync to see your top performers.`
+            }
+          </p>
+        </GlassCard>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -516,7 +733,23 @@ export default function Dashboard() {
                 <div className="h-full flex flex-col items-center justify-center border-3 border-dashed border-neo-border rounded-lg gap-3">
                   <Activity size={32} className="text-neo-text/20" />
                   <p className="text-neo-text/50 text-sm font-bold">No view data yet</p>
-                  <p className="text-neo-text/30 text-xs font-medium">Publish content and sync to see performance here.</p>
+                  <p className="text-neo-text/30 text-xs font-medium text-center max-w-xs">
+                    {combinedDisplayState.state === 'not-connected' 
+                      ? 'Connect accounts and sync to see views'
+                      : combinedDisplayState.state === 'needs-permission' || combinedDisplayState.state === 'not-supported-yet'
+                      ? 'Some platforms have limited API access. Connect supported platforms to see performance.'
+                      : 'Publish content to see performance here.'
+                    }
+                  </p>
+                  {combinedDisplayState.state === 'not-connected' && (
+                    <Link 
+                      to="/app/settings" 
+                      className="mt-2 px-3 py-1.5 bg-brand-cyan/20 text-neo-text text-xs font-black uppercase tracking-wider rounded-lg border-2 border-neo-border hover:bg-brand-cyan/30 transition-all"
+                      style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                    >
+                      Connect Accounts
+                    </Link>
+                  )}
                 </div>
               ) : (
               <ResponsiveContainer width="100%" height="100%">
