@@ -2585,7 +2585,7 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
     const { code, state } = req.query;
     
     if (!code) {
-        return res.redirect("/settings?error=tiktok_auth_failed");
+        return res.redirect("/app/settings?error=tiktok_auth_failed");
     }
 
     try {
@@ -2608,7 +2608,7 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
 
         if (tokenData.error || !tokenData.access_token) {
             console.error("TikTok Token Error:", tokenData);
-            return res.redirect("/settings?error=tiktok_token_failed");
+            return res.redirect("/app/settings?error=tiktok_token_failed");
         }
 
         // Get TikTok profile info (v2 requires explicit `fields` query param)
@@ -2626,12 +2626,12 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
         const user = userData?.data?.user;
         if (!user || !user.open_id) {
             console.error("TikTok Profile Fetch Failed:", userData);
-            return res.redirect("/settings?error=tiktok_profile_failed");
+            return res.redirect("/app/settings?error=tiktok_profile_failed");
         }
 
         if (!supabase) {
             console.error("TikTok save skipped: supabase client not initialized");
-            return res.redirect("/settings?error=tiktok_save_failed");
+            return res.redirect("/app/settings?error=tiktok_save_failed");
         }
 
         // Clean up bad TikTok rows from previous schema/test data
@@ -2661,14 +2661,14 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
 
         if (upsertResult.error) {
             console.error("TikTok Supabase save failed:", upsertResult.error);
-            return res.redirect("/settings?error=tiktok_save_failed");
+            return res.redirect("/app/settings?error=tiktok_save_failed");
         }
         console.log("TikTok Supabase upsert result:", upsertResult);
 
-        res.redirect("/settings?success=tiktok_connected");
+        res.redirect("/app/settings?success=tiktok_connected");
     } catch (e) {
         console.error("TikTok Auth Error:", e);
-        res.redirect("/settings?error=tiktok_exception");
+        res.redirect("/app/settings?error=tiktok_exception");
     }
 });
 
@@ -2677,7 +2677,7 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
 app.get("/api/auth/instagram", (req, res) => {
     if (!META_APP_ID || !INSTAGRAM_REDIRECT_URI) {
         console.error("[Instagram] OAuth not configured: META_APP_ID or INSTAGRAM_REDIRECT_URI missing");
-        return res.redirect("/settings?error=instagram_not_configured");
+        return res.redirect("/app/settings?error=instagram_not_configured");
     }
 
     // Instagram OAuth uses the Facebook/Meta authorization dialog
@@ -2701,12 +2701,12 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
 
     if (oauthError || !code) {
         console.error("[Instagram] OAuth denied or no code:", oauthError, error_description);
-        return res.redirect(`/settings?error=instagram_auth_denied&detail=${encodeURIComponent(String(error_description || oauthError || 'unknown'))}`);
+        return res.redirect(`/app/settings?error=instagram_auth_denied&detail=${encodeURIComponent(String(error_description || oauthError || 'unknown'))}`);
     }
 
     if (!META_APP_ID || !META_APP_SECRET || !INSTAGRAM_REDIRECT_URI) {
         console.error("[Instagram] Missing env vars for token exchange");
-        return res.redirect("/settings?error=instagram_not_configured");
+        return res.redirect("/app/settings?error=instagram_not_configured");
     }
 
     try {
@@ -2724,7 +2724,7 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
 
         if (tokenData.error || !tokenData.access_token) {
             console.error("[Instagram] Token exchange failed:", tokenData.error || tokenData);
-            return res.redirect(`/settings?error=instagram_token_failed&detail=${encodeURIComponent(tokenData.error?.message || 'Token exchange failed')}`);
+            return res.redirect(`/app/settings?error=instagram_token_failed&detail=${encodeURIComponent(tokenData.error?.message || 'Token exchange failed')}`);
         }
 
         const shortLivedToken = tokenData.access_token;
@@ -2762,7 +2762,7 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
 
         if (!pagesData.data || pagesData.data.length === 0) {
             console.error("[Instagram] No Facebook Pages found for this user");
-            return res.redirect("/settings?error=instagram_no_pages&detail=" + encodeURIComponent("No Facebook Pages found. Instagram Business/Creator accounts must be linked to a Facebook Page."));
+            return res.redirect("/app/settings?error=instagram_no_pages&detail=" + encodeURIComponent("No Facebook Pages found. Instagram Business/Creator accounts must be linked to a Facebook Page."));
         }
 
         // 4. Find the Instagram Business/Creator Account linked to Facebook Pages
@@ -2841,7 +2841,7 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
                 : '';
             const detailMessage = `Facebook Pages found (${pageCount}): ${pageNamesList}, but no instagram_business_account or connected_instagram_account was returned by Meta Graph API.${errorSummary}`;
             console.error(`[Instagram] ${detailMessage}`);
-            return res.redirect("/settings?error=instagram_no_business_account&detail=" + encodeURIComponent(detailMessage));
+            return res.redirect("/app/settings?error=instagram_no_business_account&detail=" + encodeURIComponent(detailMessage));
         }
 
         console.log(`[Instagram] Discovery complete: IG account ${igAccountId} found via '${discoveryField}' on page ${linkedPageId}`);
@@ -2873,7 +2873,7 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
         // 6. Save to Supabase
         if (!supabase) {
             console.error("[Instagram] Supabase not initialized, cannot save account");
-            return res.redirect("/settings?error=instagram_save_failed");
+            return res.redirect("/app/settings?error=instagram_save_failed");
         }
 
         // Clean up any placeholder rows
@@ -2908,14 +2908,14 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
             console.error("[Instagram]   details:", upsertResult.error.details || 'none');
             console.error("[Instagram]   hint:", upsertResult.error.hint || 'none');
             console.error("[Instagram]   payload keys sent:", Object.keys(upsertPayload).join(', '));
-            return res.redirect("/settings?error=instagram_save_failed&detail=" + encodeURIComponent(upsertResult.error.message));
+            return res.redirect("/app/settings?error=instagram_save_failed&detail=" + encodeURIComponent(upsertResult.error.message));
         }
 
         console.log("[Instagram] Account saved successfully");
-        res.redirect("/settings?success=instagram_connected");
+        res.redirect("/app/settings?success=instagram_connected");
     } catch (e: any) {
         console.error("[Instagram] Auth Error:", e);
-        res.redirect(`/settings?error=instagram_exception&detail=${encodeURIComponent(e.message || 'Unknown error')}`);
+        res.redirect(`/app/settings?error=instagram_exception&detail=${encodeURIComponent(e.message || 'Unknown error')}`);
     }
 });
 
@@ -3003,7 +3003,7 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
 //   - 2+ Pages         -> stash the user token + Pages list in
 //                         pendingFacebookPageSelections under a short-lived
 //                         selection token, redirect the browser to
-//                         /settings?facebook_reels_select_page=<token>, and
+//                         /app/settings?facebook_reels_select_page=<token>, and
 //                         let the frontend's FacebookPageSelectionModal call
 //                         /api/auth/facebook-reels/finalize once the user
 //                         picks a Page.
@@ -3101,7 +3101,7 @@ async function saveFacebookReelsAccount(
 app.get("/api/auth/facebook-reels", (req, res) => {
     if (!META_APP_ID || !INSTAGRAM_REDIRECT_URI) {
         console.error("[FacebookReels] OAuth not configured: META_APP_ID missing");
-        return res.redirect("/settings?error=facebook_reels_not_configured");
+        return res.redirect("/app/settings?error=facebook_reels_not_configured");
     }
 
     // We reuse the same Meta app but with a dedicated redirect URI path
@@ -3133,11 +3133,11 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
 
     if (oauthError || !code) {
         console.error("[FacebookReels] OAuth denied or no code:", oauthError, error_description);
-        return res.redirect(`/settings?error=facebook_reels_auth_denied`);
+        return res.redirect(`/app/settings?error=facebook_reels_auth_denied`);
     }
 
     if (!META_APP_ID || !META_APP_SECRET) {
-        return res.redirect("/settings?error=facebook_reels_not_configured");
+        return res.redirect("/app/settings?error=facebook_reels_not_configured");
     }
 
     const protocol = req.headers["x-forwarded-proto"] || "https";
@@ -3160,7 +3160,7 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
 
         if (tokenData.error || !tokenData.access_token) {
             console.error("[FacebookReels] Token exchange failed:", tokenData.error || tokenData);
-            return res.redirect(`/settings?error=facebook_reels_token_failed`);
+            return res.redirect(`/app/settings?error=facebook_reels_token_failed`);
         }
 
         const userAccessToken = tokenData.access_token;
@@ -3176,7 +3176,7 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
 
         if (!pagesData.data || pagesData.data.length === 0) {
             console.error("[FacebookReels] No Facebook Pages found");
-            return res.redirect("/settings?error=facebook_reels_no_pages");
+            return res.redirect("/app/settings?error=facebook_reels_no_pages");
         }
 
         const pagesCount = pagesData.data.length;
@@ -3199,13 +3199,13 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
                     `[FacebookReels] Auto-selected (only Page available): ` +
                     `${saved.pageName} (${saved.pageId}) [auto=true]`
                 );
-                return res.redirect("/settings?success=facebook_reels_connected");
+                return res.redirect("/app/settings?success=facebook_reels_connected");
             } catch (saveErr: any) {
                 console.error(
                     "[FacebookReels] Save failed during auto-connect:",
                     saveErr?.message || saveErr
                 );
-                return res.redirect("/settings?error=facebook_reels_save_failed");
+                return res.redirect("/app/settings?error=facebook_reels_save_failed");
             }
         }
 
@@ -3235,11 +3235,11 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
             }`
         );
         return res.redirect(
-            `/settings?facebook_reels_select_page=${selectionToken}`
+            `/app/settings?facebook_reels_select_page=${selectionToken}`
         );
     } catch (e: any) {
         console.error("[FacebookReels] Auth Error:", e);
-        res.redirect(`/settings?error=facebook_reels_exception`);
+        res.redirect(`/app/settings?error=facebook_reels_exception`);
     }
 });
 
