@@ -1225,8 +1225,14 @@ async function publishToInstagram(item: any) {
 //
 // Facebook Reels use the video_reels edge on Pages. The flow is:
 //   1. Start upload session: POST /{page-id}/video_reels?upload_phase=start
-//   2. Upload binary: PUT to the upload_url returned by step 1
-//   3. Finish/publish: POST /{page-id}/video_reels?upload_phase=finish
+//   2. Upload binary:        POST to the upload_url returned by step 1, with
+//                            headers Authorization: OAuth <token>, offset: 0,
+//                            file_size: <bytes>, body = raw video bytes
+//   3. Finish/publish:       POST /{page-id}/video_reels?upload_phase=finish
+//
+// The binary phase MUST be POST (Meta's resumable rupload host returns
+// HTTP 404 for PUT), and authentication is via the `Authorization: OAuth`
+// header, NOT a query string token.
 //
 // This is independent from Instagram Reels. The connected_accounts row uses
 // platform='facebook_reels', external_id=Facebook Page ID, and the Page
@@ -1330,26 +1336,84 @@ async function publishToFacebookReels(item: any) {
   }
   console.log(`[PUBLISH] [FacebookReels] ${item.id} upload session started -> video_id=${videoId}`);
 
-  // 6. Upload video binary to the upload_url
-  console.log(`[PUBLISH] [FacebookReels] ${item.id} uploading ${videoBuffer.length} bytes to Meta...`);
+  // 6. Upload video binary to the upload_url returned by the start phase.
+  //
+  //    Per Meta's Resumable Upload API (used by /video_reels):
+  //      - HTTP method:   POST   (NOT PUT — PUT yields HTTP 404 from rupload)
+  //      - Required headers:
+  //          Authorization: OAuth <page_access_token>
+  //          offset:        0           (start byte for this chunk)
+  //          file_size:     <total>     (total file size in bytes)
+  //      - Body: raw video bytes (application/octet-stream)
+  //    On success Meta responds with {"success": true}.
+  //
+  //    We log host/path only (never the token), the HTTP method, the
+  //    response status, and the response body so any failure surfaces the
+  //    actual Graph API error instead of a bare "HTTP 404".
+  let uploadHostPath = '(unparseable)';
+  try {
+    const parsed = new URL(uploadUrl);
+    uploadHostPath = `${parsed.host}${parsed.pathname}`;
+  } catch {
+    /* ignore parse errors, fall back to placeholder */
+  }
+  console.log(
+    `[PUBLISH] [FacebookReels] ${item.id} POST ${uploadHostPath} ` +
+    `bytes=${videoBuffer.length} (Meta resumable upload)`
+  );
+
   const uploadRes = await fetch(uploadUrl, {
-    method: 'PUT',
+    method: 'POST',
     headers: {
-      'Content-Type': 'video/mp4',
-      'Content-Length': String(videoBuffer.length),
       'Authorization': `OAuth ${pageAccessToken}`,
       'offset': '0',
       'file_size': String(videoBuffer.length),
+      'Content-Type': 'application/octet-stream',
     },
     body: videoBuffer,
   });
 
-  if (!uploadRes.ok) {
-    const uploadErr = await uploadRes.text().catch(() => '');
-    console.error(`[PUBLISH] [FacebookReels] ${item.id} binary upload failed: HTTP ${uploadRes.status} ${uploadErr}`);
-    throw new Error(`Facebook Reels video upload failed: HTTP ${uploadRes.status}`);
+  const uploadBodyText = await uploadRes.text().catch(() => '');
+  let uploadBodyJson: any = null;
+  try {
+    uploadBodyJson = uploadBodyText ? JSON.parse(uploadBodyText) : null;
+  } catch {
+    /* response body is not JSON, keep raw text */
   }
-  console.log(`[PUBLISH] [FacebookReels] ${item.id} binary upload complete`);
+
+  if (!uploadRes.ok || uploadBodyJson?.error) {
+    const metaErr = uploadBodyJson?.error;
+    const metaMsg = metaErr?.message || uploadBodyText || '(empty body)';
+    const metaCode = metaErr?.code ?? 'unknown';
+    const metaSubcode = metaErr?.error_subcode ?? 'unknown';
+    const metaType = metaErr?.type ?? 'unknown';
+    console.error(
+      `[PUBLISH] [FacebookReels] ${item.id} binary upload failed:\n` +
+      `  method=POST host=${uploadHostPath}\n` +
+      `  status=${uploadRes.status}\n` +
+      `  size=${videoBuffer.length} bytes\n` +
+      `  meta_error_type=${metaType}\n` +
+      `  meta_error_code=${metaCode}\n` +
+      `  meta_error_subcode=${metaSubcode}\n` +
+      `  meta_error_message=${metaMsg}\n` +
+      `  raw_body=${uploadBodyText.slice(0, 1000)}`
+    );
+    throw new Error(
+      `Facebook Reels video upload failed: HTTP ${uploadRes.status} ` +
+      `(code=${metaCode}, type=${metaType}): ${metaMsg}`
+    );
+  }
+
+  if (uploadBodyJson && uploadBodyJson.success !== true) {
+    console.warn(
+      `[PUBLISH] [FacebookReels] ${item.id} upload 2xx but unexpected body: ` +
+      uploadBodyText.slice(0, 500)
+    );
+  }
+  console.log(
+    `[PUBLISH] [FacebookReels] ${item.id} binary upload complete ` +
+    `(status=${uploadRes.status}, body=${uploadBodyText.slice(0, 200) || '(empty)'})`
+  );
 
   // 7. Finish/publish the Reel
   //    POST /{page-id}/video_reels?upload_phase=finish
