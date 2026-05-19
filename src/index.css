@@ -385,10 +385,51 @@
   }
 }
 
+/* ─── Scroll-triggered fade-in animation ────────────────────────────── */
+/* Elements with .fade-section start invisible and slide up 20px.
+   When IntersectionObserver adds .is-visible they animate into view. */
+@layer utilities {
+  .fade-section {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0);
+    transition: opacity 0.7s cubic-bezier(0.23, 1, 0.32, 1),
+                transform 0.7s cubic-bezier(0.23, 1, 0.32, 1);
+    will-change: opacity, transform;
+  }
+  .fade-section.is-visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+
+  /* Staggered children inside a visible parent */
+  .fade-section.is-visible .fade-child {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  .fade-child {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+    transition: opacity 0.5s cubic-bezier(0.23, 1, 0.32, 1),
+                transform 0.5s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .fade-child:nth-child(1) { transition-delay: 0.05s; }
+  .fade-child:nth-child(2) { transition-delay: 0.12s; }
+  .fade-child:nth-child(3) { transition-delay: 0.19s; }
+  .fade-child:nth-child(4) { transition-delay: 0.26s; }
+  .fade-child:nth-child(5) { transition-delay: 0.33s; }
+  .fade-child:nth-child(6) { transition-delay: 0.40s; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .landing-marquee-track,
   .landing-dash,
   .landing-rise {
     animation: none !important;
+  }
+  .fade-section,
+  .fade-child {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
   }
 }
