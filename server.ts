@@ -1733,6 +1733,151 @@ app.get("/api/analytics/top-content", async (req, res) => {
     }
 });
 
+// --- Instagram Analytics Fetch Helper ---
+// Uses Facebook Graph API to fetch real Instagram analytics
+async function fetchInstagramAnalytics(account: any): Promise<{ success: boolean; error?: string; dataStatus?: string }> {
+    if (!supabase) {
+        return { success: false, error: 'Supabase offline', dataStatus: 'not-connected' };
+    }
+
+    const accessToken = account.access_token;
+    const igUserId = account.external_id; // The Instagram Business/Creator account ID
+
+    if (!accessToken || !igUserId) {
+        console.warn(`[Instagram] Missing credentials for account ${account.id}`);
+        return { success: false, error: 'Missing access token or user ID', dataStatus: 'not-connected' };
+    }
+
+    console.log(`[Instagram] Analytics fetch started for account ${account.id}, platform=instagram`);
+
+    try {
+        // Step 1: Fetch account-level metrics (followers_count, media_count)
+        const accountUrl = `https://graph.facebook.com/v23.0/${igUserId}?fields=followers_count,media_count&access_token=${accessToken}`;
+        const accountRes = await fetch(accountUrl);
+        const accountData = await accountRes.json() as any;
+
+        console.log(`[Instagram] Account metrics response status=${accountRes.status}, hasFollowers=${!!accountData.followers_count}`);
+
+        if (accountData.error) {
+            const errorCode = accountData.error.code;
+            const errorMessage = accountData.error.message || 'Unknown error';
+            console.error(`[Instagram] API error for account ${account.id}: code=${errorCode}, message=${errorMessage}`);
+
+            // Determine data status based on error type
+            let dataStatus = 'expired';
+            if (errorCode === 190 || errorMessage.includes('expired') || errorMessage.includes('invalid')) {
+                dataStatus = 'expired';
+            } else if (errorCode === 10 || errorCode === 200 || errorMessage.includes('permission')) {
+                dataStatus = 'needs-permission';
+            } else if (errorCode === 4 || errorMessage.includes('rate') || errorMessage.includes('limit')) {
+                dataStatus = 'rate_limited';
+            }
+
+            // Insert snapshot with error status
+            await supabase.from("platform_analytics_snapshots").insert({
+                platform: 'instagram',
+                account_id: account.id,
+                total_views: 0,
+                total_followers: 0,
+                data_status: dataStatus
+            });
+
+            return { success: false, error: errorMessage, dataStatus };
+        }
+
+        // Insert successful account-level snapshot
+        await supabase.from("platform_analytics_snapshots").insert({
+            platform: 'instagram',
+            account_id: account.id,
+            total_followers: accountData.followers_count || 0,
+            total_views: 0, // Instagram doesn't provide total views at account level
+            data_status: 'real'
+        });
+
+        console.log(`[Instagram] Account snapshot inserted: followers=${accountData.followers_count}, media_count=${accountData.media_count}`);
+
+        // Step 2: Fetch recent media content
+        const mediaUrl = `https://graph.facebook.com/v23.0/${igUserId}/media?fields=id,media_type,timestamp,caption,thumbnail_url,permalink,like_count,comments_count&limit=25&access_token=${accessToken}`;
+        const mediaRes = await fetch(mediaUrl);
+        const mediaData = await mediaRes.json() as any;
+
+        console.log(`[Instagram] Media fetch response status=${mediaRes.status}, itemCount=${mediaData.data?.length || 0}`);
+
+        if (mediaData.error) {
+            console.warn(`[Instagram] Media fetch error: ${mediaData.error.message}`);
+            // Account snapshot was successful, media fetch failed - still partial success
+            return { success: true, dataStatus: 'real' };
+        }
+
+        const mediaItems = mediaData.data || [];
+        let contentUpsertCount = 0;
+
+        for (const media of mediaItems) {
+            let views = 0;
+
+            // Step 3: For REELS or VIDEO, fetch insights for play count
+            if (media.media_type === 'REELS' || media.media_type === 'VIDEO') {
+                try {
+                    const insightsUrl = `https://graph.facebook.com/v23.0/${media.id}/insights?metric=plays,reach&access_token=${accessToken}`;
+                    const insightsRes = await fetch(insightsUrl);
+                    const insightsData = await insightsRes.json() as any;
+
+                    if (insightsData.data && Array.isArray(insightsData.data)) {
+                        for (const insight of insightsData.data) {
+                            if (insight.name === 'plays' && insight.values?.[0]?.value !== undefined) {
+                                views = insight.values[0].value;
+                            }
+                        }
+                    }
+                    // Don't log insight fetch failures per-item to avoid noise
+                } catch (insightErr) {
+                    // Some media types don't support all metrics, continue without views
+                }
+            }
+
+            // Truncate caption for title (first 100 chars)
+            const title = media.caption ? media.caption.substring(0, 100) : null;
+
+            // Upsert content analytics
+            const { error: upsertError } = await supabase.from("content_platform_analytics").upsert({
+                platform: 'instagram',
+                account_id: account.id,
+                external_content_id: media.id,
+                title: title,
+                thumbnail_url: media.thumbnail_url || null,
+                posted_at: media.timestamp,
+                views: views,
+                likes: media.like_count || 0,
+                comments: media.comments_count || 0,
+                data_status: 'real'
+            }, { onConflict: 'account_id,external_content_id' });
+
+            if (!upsertError) {
+                contentUpsertCount++;
+            }
+        }
+
+        console.log(`[Instagram] Content analytics upserted: ${contentUpsertCount}/${mediaItems.length} items for account ${account.id}`);
+
+        return { success: true, dataStatus: 'real' };
+
+    } catch (e: any) {
+        const errorMsg = e.message || 'Unknown exception';
+        console.error(`[Instagram] Exception during analytics fetch for account ${account.id}: ${errorMsg}`);
+
+        // Insert snapshot with error status
+        await supabase.from("platform_analytics_snapshots").insert({
+            platform: 'instagram',
+            account_id: account.id,
+            total_views: 0,
+            total_followers: 0,
+            data_status: 'expired'
+        });
+
+        return { success: false, error: errorMsg, dataStatus: 'expired' };
+    }
+}
+
 app.post("/api/analytics/refresh", async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
@@ -1743,7 +1888,7 @@ app.post("/api/analytics/refresh", async (req, res) => {
         }
 
         let refreshCount = 0;
-        let errors = [];
+        let errors: string[] = [];
 
         for (const account of accounts) {
                     if (account.platform === 'youtube') {
@@ -1848,6 +1993,14 @@ app.post("/api/analytics/refresh", async (req, res) => {
                     } else {
                         errors.push(`YouTube Error: ${errorMsg}`);
                     }
+                }
+            } else if (account.platform === 'instagram') {
+                // Instagram: Use Facebook Graph API for real analytics
+                const result = await fetchInstagramAnalytics(account);
+                if (result.success) {
+                    refreshCount++;
+                } else if (result.error) {
+                    errors.push(`Instagram Error: ${result.error}`);
                 }
             } else {
                 await supabase.from("platform_analytics_snapshots").insert({
