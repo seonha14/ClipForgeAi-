@@ -35,7 +35,9 @@ export function getPublicLiveUrl(
     result.shareUrl ||
     result.share_url ||
     result.publicUrl ||
-    result.public_url;
+    result.public_url ||
+    result.permalink_url ||
+    result.permalink;
   if (typeof direct === 'string' && /^https?:\/\//i.test(direct)) return direct;
 
   const raw = result.raw;
