@@ -102,11 +102,6 @@ export default function ConnectedAccounts() {
     setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams, fetchInitialData]);
 
-export default function ConnectedAccounts() {
-  const { accounts, connectAccount, disconnectAccount, fetchYouTubeAccount, isBackendOnline } = useStore();
-  const [isLinking, setIsLinking] = useState(false);
-  const [ytChannelInfo, setYtChannelInfo] = useState<Record<string, any>>({});
-
   React.useEffect(() => {
     accounts.forEach(async (account) => {
       if (account.platform === 'youtube' && !ytChannelInfo[account.id]) {
