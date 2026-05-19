@@ -1212,8 +1212,29 @@ async function publishToInstagram(item: any) {
   const mediaId = publishData?.id;
   console.log(`[PUBLISH] [Instagram] ${item.id} published successfully -> media_id=${mediaId || 'unknown'}`);
 
+  // Fetch permalink for the published Reel so the UI can show "View Live".
+  let permalink: string | null = null;
+  if (mediaId) {
+    try {
+      const permalinkRes = await fetch(
+        `https://graph.facebook.com/v23.0/${mediaId}?fields=permalink&access_token=${accessToken}`,
+        { method: 'GET' }
+      );
+      const permalinkData: any = await permalinkRes.json().catch(() => ({}));
+      if (permalinkData.permalink) {
+        permalink = permalinkData.permalink;
+        console.log(`[PUBLISH] [Instagram] ${item.id} permalink resolved: ${permalink}`);
+      } else {
+        console.warn(`[PUBLISH] [Instagram] ${item.id} permalink not returned:`, JSON.stringify(permalinkData));
+      }
+    } catch (e: any) {
+      console.warn(`[PUBLISH] [Instagram] ${item.id} permalink fetch failed (non-fatal):`, e.message || 'unknown');
+    }
+  }
+
   return {
     mediaId: mediaId || null,
+    permalink_url: permalink,
     creationId,
     igUserId,
     status: 'PUBLISHED',
