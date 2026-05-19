@@ -2996,6 +2996,107 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
 // Reuses the same Meta OAuth infrastructure but saves a SEPARATE connected_accounts
 // row with platform='facebook_reels'. The external_id is the Facebook Page ID and
 // the access_token is the Page access token (not the user token).
+//
+// Page selection rules (introduced in PR #40):
+//   - 0 Pages          -> redirect with error
+//   - exactly 1 Page   -> auto-connect, no UI prompt (backwards compatible)
+//   - 2+ Pages         -> stash the user token + Pages list in
+//                         pendingFacebookPageSelections under a short-lived
+//                         selection token, redirect the browser to
+//                         /settings?facebook_reels_select_page=<token>, and
+//                         let the frontend's FacebookPageSelectionModal call
+//                         /api/auth/facebook-reels/finalize once the user
+//                         picks a Page.
+//
+// We deliberately do NOT pick the first Page when there's more than one —
+// that was the bug Pre-#40 (auto-connecting to whatever Page Meta returned
+// first, which was usually the IG-linked Page rather than the operator's
+// intended FB Reels Page).
+
+interface PendingFacebookPage {
+    id: string;
+    name: string;
+    access_token?: string;
+}
+
+interface PendingFacebookSelection {
+    userAccessToken: string;
+    pages: PendingFacebookPage[];
+    expiresAt: number;
+}
+
+const pendingFacebookPageSelections = new Map<string, PendingFacebookSelection>();
+const FB_PAGE_SELECTION_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+// Periodically purge expired entries so the map can't grow unbounded if a
+// user starts an OAuth flow and never finishes it.
+setInterval(() => {
+    const now = Date.now();
+    for (const [token, entry] of pendingFacebookPageSelections.entries()) {
+        if (entry.expiresAt < now) pendingFacebookPageSelections.delete(token);
+    }
+}, 60_000).unref?.();
+
+function generatePageSelectionToken(): string {
+    // Concatenate two Math.random() segments + timestamp for a low-collision,
+    // non-cryptographic token. The selection map is keyed by this string and
+    // single-use, so this is acceptable for the 10-minute window.
+    return (
+        Math.random().toString(36).substring(2) +
+        Math.random().toString(36).substring(2) +
+        Date.now().toString(36)
+    );
+}
+
+/**
+ * Persist a Facebook Reels connected_accounts row using a Page object pulled
+ * from /me/accounts. Used by both the auto-connect (single page) branch of
+ * the OAuth callback AND the user-selected branch via /finalize, so the
+ * persistence shape stays in lockstep across both paths.
+ */
+async function saveFacebookReelsAccount(
+    page: PendingFacebookPage,
+    userAccessTokenFallback: string
+): Promise<{ pageId: string; pageName: string }> {
+    if (!supabase) throw new Error("Supabase is not initialized");
+
+    const pageId = page.id;
+    const pageName = page.name || "Facebook Page";
+    const pageAccessToken = page.access_token || userAccessTokenFallback;
+
+    // Clean up old placeholder rows that never finalized a token. Keeps
+    // the table tidy if the user retries OAuth multiple times.
+    await supabase
+        .from("connected_accounts")
+        .delete()
+        .eq("platform", "facebook_reels")
+        .is("access_token", null);
+
+    const upsertPayload = {
+        platform: "facebook_reels",
+        account_name: pageName,
+        access_token: pageAccessToken,
+        refresh_token: null,
+        // Page tokens issued via /me/accounts are typically long-lived
+        // (~60 days). We surface that as expires_at for parity with other
+        // connected_accounts rows; the publisher refreshes lazily on use.
+        expires_at: new Date(Date.now() + 5184000 * 1000).toISOString(),
+        status: "active",
+        external_id: pageId,
+    };
+
+    const upsertResult = await supabase
+        .from("connected_accounts")
+        .upsert(upsertPayload, { onConflict: "external_id" });
+
+    if (upsertResult.error) {
+        throw new Error(
+            `Supabase upsert failed: ${upsertResult.error.message}`
+        );
+    }
+
+    return { pageId, pageName };
+}
 
 app.get("/api/auth/facebook-reels", (req, res) => {
     if (!META_APP_ID || !INSTAGRAM_REDIRECT_URI) {
@@ -3078,53 +3179,146 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
             return res.redirect("/settings?error=facebook_reels_no_pages");
         }
 
-        // 3. Use the first page (or the one with a page access token)
-        //    For now, we take the first page. Future: let user choose.
-        const page = pagesData.data[0];
-        const pageId = page.id;
-        const pageName = page.name || 'Facebook Page';
-        const pageAccessToken = page.access_token || userAccessToken;
+        const pagesCount = pagesData.data.length;
+        console.log(`[FacebookReels] Pages returned: ${pagesCount}`);
 
-        console.log(`[FacebookReels] Selected page: ${pageName} (${pageId})`);
-
-        // 4. Save to Supabase as facebook_reels platform
-        if (!supabase) {
-            return res.redirect("/settings?error=facebook_reels_save_failed");
+        // 3a. Single-page case: auto-connect (preserves the legacy single-Page UX
+        //     so users with one Page never see a redundant selection prompt).
+        if (pagesCount === 1) {
+            const page = pagesData.data[0];
+            try {
+                const saved = await saveFacebookReelsAccount(
+                    {
+                        id: page.id,
+                        name: page.name,
+                        access_token: page.access_token,
+                    },
+                    userAccessToken
+                );
+                console.log(
+                    `[FacebookReels] Auto-selected (only Page available): ` +
+                    `${saved.pageName} (${saved.pageId}) [auto=true]`
+                );
+                return res.redirect("/settings?success=facebook_reels_connected");
+            } catch (saveErr: any) {
+                console.error(
+                    "[FacebookReels] Save failed during auto-connect:",
+                    saveErr?.message || saveErr
+                );
+                return res.redirect("/settings?error=facebook_reels_save_failed");
+            }
         }
 
-        // Clean up old placeholder rows
-        await supabase
-            .from("connected_accounts")
-            .delete()
-            .eq("platform", "facebook_reels")
-            .is("access_token", null);
-
-        const upsertPayload = {
-            platform: "facebook_reels",
-            account_name: pageName,
-            access_token: pageAccessToken,
-            refresh_token: null,
-            expires_at: new Date(Date.now() + 5184000 * 1000).toISOString(), // ~60 days for page tokens
-            status: "active",
-            external_id: pageId,
-        };
-
-        console.log("[FacebookReels] Upsert payload keys:", Object.keys(upsertPayload).join(', '));
-
-        const upsertResult = await supabase
-            .from("connected_accounts")
-            .upsert(upsertPayload, { onConflict: "external_id" });
-
-        if (upsertResult.error) {
-            console.error("[FacebookReels] Supabase upsert failed:", upsertResult.error.message);
-            return res.redirect("/settings?error=facebook_reels_save_failed");
-        }
-
-        console.log("[FacebookReels] Account saved successfully");
-        res.redirect("/settings?success=facebook_reels_connected");
+        // 3b. Multi-page case: stash a redacted view of the Pages list keyed
+        //     by a short-lived selection token, then redirect the user to the
+        //     Settings page with the token. The frontend's selection modal
+        //     fetches /api/auth/facebook-reels/pending/:token to render the
+        //     list and POSTs /api/auth/facebook-reels/finalize once the user
+        //     picks a Page. We never expose Page access tokens to the
+        //     frontend — those stay server-side and are only used by
+        //     saveFacebookReelsAccount() during /finalize.
+        const selectionToken = generatePageSelectionToken();
+        const stashedPages: PendingFacebookPage[] = pagesData.data.map((p: any) => ({
+            id: String(p.id),
+            name: typeof p.name === "string" && p.name.length > 0 ? p.name : "Facebook Page",
+            access_token: typeof p.access_token === "string" ? p.access_token : undefined,
+        }));
+        pendingFacebookPageSelections.set(selectionToken, {
+            userAccessToken,
+            pages: stashedPages,
+            expiresAt: Date.now() + FB_PAGE_SELECTION_TTL_MS,
+        });
+        console.log(
+            `[FacebookReels] ${pagesCount} Pages returned — awaiting user selection. ` +
+            `tokenPrefix=${selectionToken.slice(0, 6)}... ttlMinutes=${
+                FB_PAGE_SELECTION_TTL_MS / 60_000
+            }`
+        );
+        return res.redirect(
+            `/settings?facebook_reels_select_page=${selectionToken}`
+        );
     } catch (e: any) {
         console.error("[FacebookReels] Auth Error:", e);
         res.redirect(`/settings?error=facebook_reels_exception`);
+    }
+});
+
+// --- Facebook Reels: list Pages awaiting user selection -----------------
+// Returns the pending Pages list (id + name only — never the Page access
+// token). The frontend modal renders this so the user can pick which Page
+// to connect for Facebook Reels publishing.
+app.get("/api/auth/facebook-reels/pending/:token", (req, res) => {
+    const { token } = req.params;
+    const entry = token ? pendingFacebookPageSelections.get(token) : null;
+    if (!entry) {
+        return res.status(404).json({
+            error: "Page selection has expired or was not found. Please reconnect Facebook Reels.",
+        });
+    }
+    if (entry.expiresAt < Date.now()) {
+        pendingFacebookPageSelections.delete(token);
+        return res.status(410).json({
+            error: "Page selection expired. Please reconnect Facebook Reels.",
+        });
+    }
+    res.json({
+        pages: entry.pages.map((p) => ({ id: p.id, name: p.name })),
+        expiresAt: new Date(entry.expiresAt).toISOString(),
+    });
+});
+
+// --- Facebook Reels: finalize manual Page selection ---------------------
+// Body: { token: string, pageId: string }
+// Persists the connected_accounts row using the Page access token already
+// obtained during OAuth and consumes the pending selection (single-use).
+app.post("/api/auth/facebook-reels/finalize", async (req, res) => {
+    const { token, pageId } = req.body || {};
+    if (typeof token !== "string" || typeof pageId !== "string") {
+        return res.status(400).json({ error: "Missing token or pageId" });
+    }
+
+    const entry = pendingFacebookPageSelections.get(token);
+    if (!entry) {
+        return res.status(404).json({
+            error: "Page selection has expired or was not found. Please reconnect Facebook Reels.",
+        });
+    }
+    if (entry.expiresAt < Date.now()) {
+        pendingFacebookPageSelections.delete(token);
+        return res.status(410).json({
+            error: "Page selection expired. Please reconnect Facebook Reels.",
+        });
+    }
+
+    const page = entry.pages.find((p) => p.id === pageId);
+    if (!page) {
+        return res.status(400).json({
+            error: "Selected Page not found in pending selection.",
+        });
+    }
+
+    try {
+        const saved = await saveFacebookReelsAccount(page, entry.userAccessToken);
+        // Single-use: consume the entry whether or not the user reconnects.
+        pendingFacebookPageSelections.delete(token);
+        console.log(
+            `[FacebookReels] User-selected Page saved: ` +
+            `${saved.pageName} (${saved.pageId}) [auto=false] ` +
+            `availablePages=${entry.pages.length}`
+        );
+        return res.json({
+            success: true,
+            pageId: saved.pageId,
+            pageName: saved.pageName,
+        });
+    } catch (saveErr: any) {
+        console.error(
+            "[FacebookReels] Save failed during user-selected finalize:",
+            saveErr?.message || saveErr
+        );
+        return res.status(500).json({
+            error: "Failed to save selected Facebook Page. Please try again.",
+        });
     }
 });
 

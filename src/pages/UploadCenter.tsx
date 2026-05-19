@@ -13,6 +13,7 @@ import {
   Youtube, 
   Instagram, 
   Music, 
+  Facebook,
   Plus, 
   CheckCircle2, 
   Loader2,
@@ -38,7 +39,7 @@ interface UploadFormData {
   description: string;
   caption: string;
   hashtags: string;
-  platforms: ('youtube' | 'tiktok' | 'instagram')[];
+  platforms: ('youtube' | 'tiktok' | 'instagram' | 'facebook_reels')[];
   scheduleDate: string;
   scheduleTime: string;
   visibility: 'public' | 'private' | 'unlisted';
@@ -72,7 +73,7 @@ interface RepurposeState {
   thumbnailUrl?: string;
   existingVideoUrl?: string;
   videoUrl?: string;
-  platforms?: ('youtube' | 'tiktok' | 'instagram')[];
+  platforms?: ('youtube' | 'tiktok' | 'instagram' | 'facebook_reels')[];
   originalPublishedAt?: string;
   originalSourcePlatform?: string;
 }
@@ -146,7 +147,7 @@ export default function UploadCenter() {
     }
   };
 
-  const togglePlatform = (platform: 'youtube' | 'tiktok' | 'instagram') => {
+  const togglePlatform = (platform: 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels') => {
     setFormData(prev => ({
       ...prev,
       platforms: prev.platforms.includes(platform)
@@ -548,18 +549,62 @@ export default function UploadCenter() {
           {/* Platform Selector */}
           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
             <h3 className="font-black text-neo-text mb-6">Select Distribution Platforms</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {['youtube', 'tiktok', 'instagram'].map((platform) => {
-                  const platformAccounts = accounts.filter(a => a.platform === platform);
-                  const isSelected = formData.platforms.includes(platform as any);
-                  const Icon = platform === 'youtube' ? Youtube : platform === 'tiktok' ? Music : Instagram;
-                  const colorClass = platform === 'youtube' ? 'text-rose-600' : platform === 'tiktok' ? 'text-cyan-600' : 'text-purple-600';
-                  const bgClass = platform === 'youtube' ? 'bg-rose-200 border-rose-400' : platform === 'tiktok' ? 'bg-cyan-200 border-cyan-400' : 'bg-purple-200 border-purple-400';
+              <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {(['youtube', 'tiktok', 'instagram', 'facebook_reels'] as const).map((platform) => {
+                  const platformAccounts = accounts.filter(a => {
+                    if (a.platform !== platform) return false;
+                    // Mirror Settings/ConnectedAccounts: TikTok / Instagram /
+                    // Facebook Reels rows must have an actual access_token to
+                    // be selectable here, so half-OAuth placeholder rows
+                    // can't sneak into the platform dropdown.
+                    if (
+                      (platform === 'tiktok' ||
+                        platform === 'instagram' ||
+                        platform === 'facebook_reels') &&
+                      !a.accessToken
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  });
+                  const isSelected = formData.platforms.includes(platform);
+                  const Icon =
+                    platform === 'youtube'
+                      ? Youtube
+                      : platform === 'tiktok'
+                      ? Music
+                      : platform === 'instagram'
+                      ? Instagram
+                      : Facebook;
+                  const colorClass =
+                    platform === 'youtube'
+                      ? 'text-rose-600'
+                      : platform === 'tiktok'
+                      ? 'text-cyan-600'
+                      : platform === 'instagram'
+                      ? 'text-purple-600'
+                      : 'text-blue-600';
+                  const bgClass =
+                    platform === 'youtube'
+                      ? 'bg-rose-200 border-rose-400'
+                      : platform === 'tiktok'
+                      ? 'bg-cyan-200 border-cyan-400'
+                      : platform === 'instagram'
+                      ? 'bg-purple-200 border-purple-400'
+                      : 'bg-blue-200 border-blue-400';
+                  const label =
+                    platform === 'instagram'
+                      ? 'IG Reels'
+                      : platform === 'tiktok'
+                      ? 'TikTok'
+                      : platform === 'facebook_reels'
+                      ? 'FB Reels'
+                      : 'YouTube Shorts';
 
                   return (
                     <div key={platform} className="space-y-2">
                       <button 
-                        onClick={() => togglePlatform(platform as any)}
+                        onClick={() => togglePlatform(platform)}
                         className={cn(
                           "w-full flex items-center gap-3 p-4 rounded-lg border-2 transition-all",
                           isSelected ? `${bgClass} text-neo-text` : "bg-neo-bg border-neo-border text-neo-text/60 hover:bg-brand-lime/20"
@@ -568,7 +613,7 @@ export default function UploadCenter() {
                       >
                         <Icon className={isSelected ? colorClass : ""} />
                         <div className="text-left overflow-hidden">
-                          <p className="text-sm font-bold capitalize">{platform === 'instagram' ? 'IG Reels' : platform === 'tiktok' ? 'TikTok' : 'YouTube Shorts'}</p>
+                          <p className="text-sm font-bold capitalize">{label}</p>
                         </div>
                       </button>
                       

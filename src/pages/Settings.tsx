@@ -24,6 +24,7 @@ import {
   Youtube,
   Music,
   Instagram,
+  Facebook,
   Trash2
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
@@ -31,22 +32,38 @@ import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { useStore } from '../store/useStore';
 import { cn } from '../lib/utils';
+import FacebookPageSelectionModal from '../components/FacebookPageSelectionModal';
 
 export default function Settings() {
-  const { accounts, connectPlatform, disconnectAccount } = useStore();
+  const { accounts, connectPlatform, disconnectAccount, fetchInitialData } = useStore();
   const [dbStatus, setDbStatus] = useState<'testing' | 'connected' | 'error'>('testing');
   const [searchParams, setSearchParams] = useSearchParams();
+  // When the Facebook Reels OAuth callback returns multiple Pages, the
+  // backend redirects with ?facebook_reels_select_page=<token>. We capture
+  // it once into local state and immediately strip the URL so a refresh
+  // doesn't re-open the modal with a token that may already be consumed.
+  const [fbPageSelectionToken, setFbPageSelectionToken] = useState<string | null>(null);
 
   useEffect(() => {
     const success = searchParams.get('success');
     const error = searchParams.get('error');
     const detail = searchParams.get('detail');
-    if (!success && !error) return;
+    const fbSelectToken = searchParams.get('facebook_reels_select_page');
+
+    if (!success && !error && !fbSelectToken) return;
+
+    if (fbSelectToken) {
+      // Open the manual Page selection modal. Stripping the URL afterwards
+      // ensures a refresh doesn't reopen the modal against a consumed token.
+      setFbPageSelectionToken(fbSelectToken);
+    }
 
     if (success === 'tiktok_connected') {
       toast.success('TikTok account connected successfully!', { id: 'tiktok-connected' });
     } else if (success === 'instagram_connected') {
       toast.success('Instagram account connected successfully!', { id: 'instagram-connected' });
+    } else if (success === 'facebook_reels_connected') {
+      toast.success('Facebook Reels account connected successfully!', { id: 'fb-reels-connected' });
     } else if (error === 'tiktok_auth_failed') {
       toast.error('TikTok authorization failed. Please try again.', { id: 'tiktok-auth-failed' });
     } else if (error === 'tiktok_token_failed') {
@@ -69,6 +86,18 @@ export default function Settings() {
       toast.error(`Failed to save Instagram account${detail ? ': ' + detail : ''}`, { id: 'ig-save-failed' });
     } else if (error === 'instagram_exception') {
       toast.error(`Instagram connection error${detail ? ': ' + detail : ''}`, { id: 'ig-exception' });
+    } else if (error === 'facebook_reels_not_configured') {
+      toast.error('Facebook Reels OAuth is not configured on the server.', { id: 'fb-reels-not-configured' });
+    } else if (error === 'facebook_reels_auth_denied') {
+      toast.error('Facebook Reels authorization was denied. Please try again.', { id: 'fb-reels-auth-denied' });
+    } else if (error === 'facebook_reels_token_failed') {
+      toast.error('Facebook Reels token exchange failed. Please try again.', { id: 'fb-reels-token-failed' });
+    } else if (error === 'facebook_reels_no_pages') {
+      toast.error('No Facebook Pages found. Create or admin a Facebook Page first.', { id: 'fb-reels-no-pages', duration: 6000 });
+    } else if (error === 'facebook_reels_save_failed') {
+      toast.error('Failed to save Facebook Reels account. Please try again.', { id: 'fb-reels-save-failed' });
+    } else if (error === 'facebook_reels_exception') {
+      toast.error('Facebook Reels connection error. Please try again.', { id: 'fb-reels-exception' });
     }
 
     setSearchParams({}, { replace: true });
@@ -213,9 +242,33 @@ export default function Settings() {
                    { id: 'youtube', name: 'YouTube', icon: Youtube, color: 'text-rose-600' },
                    { id: 'tiktok', name: 'TikTok', icon: Music, color: 'text-neo-text' },
                    { id: 'instagram', name: 'Instagram', icon: Instagram, color: 'text-pink-600' },
+                   { id: 'facebook_reels', name: 'Facebook Reels', icon: Facebook, color: 'text-blue-600' },
                  ].map((platform) => {
-                   const account = accounts.find(a => a.platform === platform.id);
+                   // Mirror the ConnectedAccounts page rule: TikTok / Instagram /
+                   // Facebook Reels rows must have a real access_token before
+                   // we treat them as connected. A bare placeholder row (which
+                   // can briefly exist mid-OAuth) should still surface "Connect".
+                   const account = accounts.find(a => {
+                     if (a.platform !== platform.id) return false;
+                     if (
+                       (platform.id === 'tiktok' ||
+                         platform.id === 'instagram' ||
+                         platform.id === 'facebook_reels') &&
+                       !a.accessToken
+                     ) {
+                       return false;
+                     }
+                     return true;
+                   });
                    const isConnected = !!account;
+                   // Both 'connected' (legacy) and 'active' (Meta/TikTok) count
+                   // as fully usable for the READY badge.
+                   const isReady =
+                     isConnected &&
+                     (account?.status === 'active' || account?.status === 'connected');
+                   const statusLabel = isReady
+                     ? 'Ready'
+                     : (account?.status ?? 'Pending');
                    
                    return (
                      <div key={platform.id} className="flex items-center justify-between p-4 bg-neo-bg border-2 border-neo-border rounded-lg group hover:border-brand-cyan transition-all">
@@ -233,8 +286,15 @@ export default function Settings() {
                        
                        {isConnected ? (
                          <div className="flex items-center gap-2">
-                            <div className="px-3 py-1 bg-emerald-200 text-emerald-800 rounded-lg border-2 border-emerald-400 text-[10px] font-black uppercase tracking-wider">
-                              Ready
+                            <div
+                              className={cn(
+                                'px-3 py-1 rounded-lg border-2 text-[10px] font-black uppercase tracking-wider',
+                                isReady
+                                  ? 'bg-emerald-200 text-emerald-800 border-emerald-400'
+                                  : 'bg-amber-200 text-amber-800 border-amber-400'
+                              )}
+                            >
+                              {statusLabel}
                             </div>
                             <button 
                               onClick={() => disconnectAccount(account.id, platform.id as any)}
@@ -354,6 +414,23 @@ export default function Settings() {
            </div>
         </div>
       </div>
+
+      {/*
+        * Facebook Reels manual Page selection modal. Only mounted when the
+        * OAuth callback redirected here with ?facebook_reels_select_page=<token>.
+        * On success, refresh accounts so the new connected_accounts row
+        * appears immediately in both the top summary and the lower
+        * Connected Accounts cards.
+        */}
+      <FacebookPageSelectionModal
+        token={fbPageSelectionToken || ''}
+        isOpen={!!fbPageSelectionToken}
+        onClose={() => setFbPageSelectionToken(null)}
+        onConnected={() => {
+          setFbPageSelectionToken(null);
+          fetchInitialData();
+        }}
+      />
     </div>
   );
 }
