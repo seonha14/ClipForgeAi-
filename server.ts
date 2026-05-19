@@ -1878,6 +1878,157 @@ async function fetchInstagramAnalytics(account: any): Promise<{ success: boolean
     }
 }
 
+// --- Facebook Reels Analytics Fetch Helper ---
+// Uses Facebook Graph API to fetch real Facebook Reels analytics from Pages
+async function fetchFacebookReelsAnalytics(account: any): Promise<{ success: boolean; error?: string; dataStatus?: string }> {
+    if (!supabase) {
+        return { success: false, error: 'Supabase offline', dataStatus: 'not-connected' };
+    }
+
+    const accessToken = account.access_token;
+    const pageId = account.external_id; // The Facebook Page ID
+
+    if (!accessToken || !pageId) {
+        console.warn(`[Facebook Reels] Missing credentials for account ${account.id}`);
+        return { success: false, error: 'Missing access token or page ID', dataStatus: 'not-connected' };
+    }
+
+    console.log(`[Facebook Reels] Analytics fetch started for account ${account.id}, platform=facebook_reels`);
+
+    try {
+        // Step 1: Fetch page-level metrics (followers_count)
+        const pageUrl = `https://graph.facebook.com/v23.0/${pageId}?fields=followers_count&access_token=${accessToken}`;
+        const pageRes = await fetch(pageUrl);
+        const pageData = await pageRes.json() as any;
+
+        console.log(`[Facebook Reels] Page metrics response status=${pageRes.status}, hasFollowers=${!!pageData.followers_count}`);
+
+        if (pageData.error) {
+            const errorCode = pageData.error.code;
+            const errorMessage = pageData.error.message || 'Unknown error';
+            console.error(`[Facebook Reels] API error for account ${account.id}: code=${errorCode}, message=${errorMessage}`);
+
+            // Determine data status based on error type
+            let dataStatus = 'expired';
+            if (errorCode === 190 || errorMessage.includes('expired') || errorMessage.includes('invalid')) {
+                dataStatus = 'expired';
+            } else if (errorCode === 10 || errorCode === 200 || errorMessage.includes('permission')) {
+                dataStatus = 'needs-permission';
+            } else if (errorCode === 4 || errorMessage.includes('rate') || errorMessage.includes('limit')) {
+                dataStatus = 'rate_limited';
+            }
+
+            // Insert snapshot with error status
+            await supabase.from("platform_analytics_snapshots").insert({
+                platform: 'facebook_reels',
+                account_id: account.id,
+                total_views: 0,
+                total_followers: 0,
+                data_status: dataStatus
+            });
+
+            return { success: false, error: errorMessage, dataStatus };
+        }
+
+        // Insert successful account-level snapshot
+        await supabase.from("platform_analytics_snapshots").insert({
+            platform: 'facebook_reels',
+            account_id: account.id,
+            total_followers: pageData.followers_count || 0,
+            total_views: 0, // Facebook doesn't provide total views at page level
+            data_status: 'real'
+        });
+
+        console.log(`[Facebook Reels] Page snapshot inserted: followers=${pageData.followers_count}`);
+
+        // Step 2: Fetch Facebook Reels content via video_reels edge
+        const reelsUrl = `https://graph.facebook.com/v23.0/${pageId}/video_reels?fields=id,title,description,created_time,thumbnail_url,length,permalink_url&limit=25&access_token=${accessToken}`;
+        const reelsRes = await fetch(reelsUrl);
+        const reelsData = await reelsRes.json() as any;
+
+        console.log(`[Facebook Reels] Reels fetch response status=${reelsRes.status}, itemCount=${reelsData.data?.length || 0}`);
+
+        if (reelsData.error) {
+            console.warn(`[Facebook Reels] Reels fetch error: ${reelsData.error.message}`);
+            // Page snapshot was successful, reels fetch failed - still partial success
+            return { success: true, dataStatus: 'real' };
+        }
+
+        const reelItems = reelsData.data || [];
+        let contentUpsertCount = 0;
+
+        for (const reel of reelItems) {
+            let views = 0;
+            let likes = 0;
+            let comments = 0;
+
+            // Step 3: Fetch video insights for each reel
+            try {
+                const insightsUrl = `https://graph.facebook.com/v23.0/${reel.id}/video_insights?metric=total_video_views,total_video_reactions,total_video_comments&access_token=${accessToken}`;
+                const insightsRes = await fetch(insightsUrl);
+                const insightsData = await insightsRes.json() as any;
+
+                if (insightsData.data && Array.isArray(insightsData.data)) {
+                    for (const insight of insightsData.data) {
+                        if (insight.name === 'total_video_views' && insight.values?.[0]?.value !== undefined) {
+                            views = insight.values[0].value;
+                        }
+                        if (insight.name === 'total_video_reactions' && insight.values?.[0]?.value !== undefined) {
+                            likes = insight.values[0].value;
+                        }
+                        if (insight.name === 'total_video_comments' && insight.values?.[0]?.value !== undefined) {
+                            comments = insight.values[0].value;
+                        }
+                    }
+                }
+                // Don't log insight fetch failures per-item to avoid noise
+            } catch (insightErr) {
+                // Some videos may not support all metrics, continue without detailed insights
+            }
+
+            // Use title if available, otherwise truncate description (first 100 chars)
+            const title = reel.title || (reel.description ? reel.description.substring(0, 100) : null);
+
+            // Upsert content analytics
+            const { error: upsertError } = await supabase.from("content_platform_analytics").upsert({
+                platform: 'facebook_reels',
+                account_id: account.id,
+                external_content_id: reel.id,
+                title: title,
+                thumbnail_url: reel.thumbnail_url || null,
+                posted_at: reel.created_time,
+                views: views,
+                likes: likes,
+                comments: comments,
+                data_status: 'real'
+            }, { onConflict: 'account_id,external_content_id' });
+
+            if (!upsertError) {
+                contentUpsertCount++;
+            }
+        }
+
+        console.log(`[Facebook Reels] Content analytics upserted: ${contentUpsertCount}/${reelItems.length} items for account ${account.id}`);
+
+        return { success: true, dataStatus: 'real' };
+
+    } catch (e: any) {
+        const errorMsg = e.message || 'Unknown exception';
+        console.error(`[Facebook Reels] Exception during analytics fetch for account ${account.id}: ${errorMsg}`);
+
+        // Insert snapshot with error status
+        await supabase.from("platform_analytics_snapshots").insert({
+            platform: 'facebook_reels',
+            account_id: account.id,
+            total_views: 0,
+            total_followers: 0,
+            data_status: 'expired'
+        });
+
+        return { success: false, error: errorMsg, dataStatus: 'expired' };
+    }
+}
+
 app.post("/api/analytics/refresh", async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
@@ -2001,6 +2152,14 @@ app.post("/api/analytics/refresh", async (req, res) => {
                     refreshCount++;
                 } else if (result.error) {
                     errors.push(`Instagram Error: ${result.error}`);
+                }
+            } else if (account.platform === 'facebook_reels') {
+                // Facebook Reels: Use Facebook Graph API for real analytics
+                const result = await fetchFacebookReelsAnalytics(account);
+                if (result.success) {
+                    refreshCount++;
+                } else if (result.error) {
+                    errors.push(`Facebook Reels Error: ${result.error}`);
                 }
             } else {
                 await supabase.from("platform_analytics_snapshots").insert({
