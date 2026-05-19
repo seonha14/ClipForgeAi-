@@ -31,23 +31,25 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { name: 'Dashboard', id: 'dashboard', path: '/', icon: LayoutDashboard },
-  { name: 'Upload Center', id: 'upload', path: '/upload', icon: Upload },
-  { name: 'Distribution Queue', id: 'queue', path: '/queue', icon: Clock },
-  { name: 'Content Calendar', id: 'calendar', path: '/calendar', icon: Calendar },
-  { name: 'Trend Analyzer', id: 'trends', path: '/trends', icon: TrendingUp },
-  { name: 'Analytics', id: 'analytics', path: '/analytics', icon: BarChart3 },
-  { name: 'Connected Accounts', id: 'accounts', path: '/accounts', icon: Link2 },
-  { name: 'Content Library', id: 'library', path: '/library', icon: Library },
-  { name: 'System Health', id: 'health', path: '/health', icon: Activity },
-  { name: 'Settings', id: 'settings', path: '/settings', icon: Settings },
+  { name: 'Dashboard', id: 'dashboard', path: '/app', icon: LayoutDashboard },
+  { name: 'Upload Center', id: 'upload', path: '/app/upload', icon: Upload },
+  { name: 'Distribution Queue', id: 'queue', path: '/app/queue', icon: Clock },
+  { name: 'Content Calendar', id: 'calendar', path: '/app/calendar', icon: Calendar },
+  { name: 'Trend Analyzer', id: 'trends', path: '/app/trends', icon: TrendingUp },
+  { name: 'Analytics', id: 'analytics', path: '/app/analytics', icon: BarChart3 },
+  { name: 'Connected Accounts', id: 'accounts', path: '/app/accounts', icon: Link2 },
+  { name: 'Content Library', id: 'library', path: '/app/library', icon: Library },
+  { name: 'System Health', id: 'health', path: '/app/health', icon: Activity },
+  { name: 'Settings', id: 'settings', path: '/app/settings', icon: Settings },
 ];
 
 export default function Sidebar() {
   const [isOpen, setIsOpen] = useState(false);
   const pathname = useLocation().pathname;
+  // The dashboard root (/app) should only highlight on exact match — otherwise
+  // it would falsely match every sub-route. All other nav items match by prefix.
   const isActive = (path: string) =>
-    path === '/' ? pathname === '/' : pathname.startsWith(path);
+    path === '/app' ? pathname === '/app' || pathname === '/app/' : pathname.startsWith(path);
 
   return (
     <>
@@ -85,15 +87,21 @@ export default function Sidebar() {
         <div className="flex flex-col h-full">
           {/* Logo */}
           <div className="p-6 mb-4 flex items-center gap-3 border-b-3 border-neo-border" id="sidebar-header">
-            <div 
-              className="w-10 h-10 bg-brand-yellow border-3 border-neo-border rounded-lg flex items-center justify-center"
-              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            <Link
+              to="/"
+              aria-label="Upload in — back to landing"
+              className="flex items-center gap-3 group touch-feedback"
             >
-              <Zap className="text-neo-text fill-neo-text" size={20} />
-            </div>
-            <span className="text-xl font-black tracking-tight text-neo-text">
-              ClipForge <span className="text-brand-purple">AI</span>
-            </span>
+              <div 
+                className="w-10 h-10 bg-brand-yellow border-3 border-neo-border rounded-lg flex items-center justify-center transition-transform group-hover:-translate-y-0.5"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+              >
+                <Zap className="text-neo-text fill-neo-text" size={20} />
+              </div>
+              <span className="text-xl font-black tracking-tight text-neo-text">
+                Upload<span className="text-brand-purple">.in</span>
+              </span>
+            </Link>
           </div>
 
           {/* Navigation */}

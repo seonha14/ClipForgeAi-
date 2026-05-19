@@ -120,7 +120,7 @@ export default function ContentLibrary() {
     } else if (item.title) {
       params.set('focusTitle', item.title);
     }
-    navigate(`/queue?${params.toString()}`);
+    navigate(`/app/queue?${params.toString()}`);
   };
 
   // Hand-off to the Upload Center with the existing media reference and
@@ -129,7 +129,7 @@ export default function ContentLibrary() {
   // numbers, retry counts, or anything platform-published — only the
   // reusable creative payload.
   const continueRepurpose = (item: Content) => {
-    navigate('/upload', {
+    navigate('/app/upload', {
       state: {
         repurpose: {
           source: 'repurpose-library',

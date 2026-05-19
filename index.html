@@ -2,12 +2,84 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>My Google AI Studio App</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#fffbeb" />
+
+    <!-- Primary SEO -->
+    <title>Upload in — One drop. Four platforms. Trend always.</title>
+    <meta
+      name="description"
+      content="The creator OS for short-form. Publish to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels with AI agents handling captions, hashtags, scheduling and trends."
+    />
+    <meta name="keywords" content="creator tools, short-form video, multi-platform publishing, TikTok, YouTube Shorts, Instagram Reels, Facebook Reels, AI agents, content scheduling, trend analyzer, creator OS" />
+    <meta name="author" content="Upload in" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://upload.in/" />
+
+    <!-- OpenGraph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Upload in" />
+    <meta property="og:title" content="Upload in — One drop. Four platforms. Trend always." />
+    <meta
+      property="og:description"
+      content="The creator OS for short-form. Drop a clip. Upload in publishes it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels with AI handling the rest."
+    />
+    <meta property="og:url" content="https://upload.in/" />
+    <meta property="og:image" content="https://upload.in/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Upload in — the creator OS for short-form" />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Upload in — One drop. Four platforms. Trend always." />
+    <meta
+      name="twitter:description"
+      content="The creator OS for short-form. AI agents handle captions, hashtags, scheduling and trends across TikTok, Reels, Shorts and Facebook."
+    />
+    <meta name="twitter:image" content="https://upload.in/og.png" />
+    <meta name="twitter:image:alt" content="Upload in — the creator OS for short-form" />
+
+    <!-- Performance hints — connect to Google Fonts early -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+
+    <!-- Favicon (inline SVG — yellow brutalist square with up-arrow) -->
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='6' fill='%23facc15' stroke='%231a1a1a' stroke-width='3'/%3E%3Cpath d='M16 22V11M11 15.5L16 10.5L21 15.5' stroke='%231a1a1a' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E"
+    />
+
+    <!-- First-paint background so the cream canvas appears instantly,
+         even before TailwindCSS hydrates. Prevents white-flash on slow networks. -->
+    <style>
+      html, body { background: #fffbeb; margin: 0; }
+      body { font-family: "Space Grotesk", ui-sans-serif, system-ui, sans-serif; color: #1a1a1a; }
+    </style>
+
+    <!-- JSON-LD structured data -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Upload in",
+        "description": "The creator OS for short-form. Publish to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels with AI agents handling captions, hashtags, scheduling and trends.",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Web",
+        "url": "https://upload.in/",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD",
+          "availability": "https://schema.org/InStock"
+        }
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

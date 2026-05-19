@@ -9,7 +9,7 @@ export default function Terms() {
       <header className="border-b-3 border-neo-border bg-neo-surface sticky top-0 z-50">
         <div className="max-w-4xl mx-auto px-6 py-4 flex items-center justify-between">
           <Link
-            to="/"
+            to="/app"
             className="flex items-center gap-2 text-neo-text/60 hover:text-neo-text transition-colors text-sm font-bold"
           >
             <ArrowLeft size={16} />
@@ -17,7 +17,7 @@ export default function Terms() {
           </Link>
           <div className="flex items-center gap-2">
             <Shield size={18} className="text-brand-cyan" />
-            <span className="text-sm font-black text-neo-text uppercase tracking-wider">ClipForge AI</span>
+            <span className="text-sm font-black text-neo-text uppercase tracking-wider">Upload in</span>
           </div>
         </div>
       </header>
@@ -135,7 +135,7 @@ export default function Terms() {
         <div className="mt-8 flex items-center justify-center gap-6 text-sm text-neo-text/50">
           <Link to="/privacy" className="hover:text-neo-text transition-colors font-bold">Privacy Policy</Link>
           <span className="text-neo-text/20">|</span>
-          <Link to="/" className="hover:text-neo-text transition-colors font-bold">Back to App</Link>
+          <Link to="/app" className="hover:text-neo-text transition-colors font-bold">Back to App</Link>
         </div>
       </main>
     </div>
