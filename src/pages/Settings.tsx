@@ -4,7 +4,6 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { 
   User, 
   Settings as SettingsIcon, 
@@ -32,76 +31,10 @@ import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { useStore } from '../store/useStore';
 import { cn } from '../lib/utils';
-import FacebookPageSelectionModal from '../components/FacebookPageSelectionModal';
 
 export default function Settings() {
   const { accounts, connectPlatform, disconnectAccount, fetchInitialData } = useStore();
   const [dbStatus, setDbStatus] = useState<'testing' | 'connected' | 'error'>('testing');
-  const [searchParams, setSearchParams] = useSearchParams();
-  // When the Facebook Reels OAuth callback returns multiple Pages, the
-  // backend redirects with ?facebook_reels_select_page=<token>. We capture
-  // it once into local state and immediately strip the URL so a refresh
-  // doesn't re-open the modal with a token that may already be consumed.
-  const [fbPageSelectionToken, setFbPageSelectionToken] = useState<string | null>(null);
-
-  useEffect(() => {
-    const success = searchParams.get('success');
-    const error = searchParams.get('error');
-    const detail = searchParams.get('detail');
-    const fbSelectToken = searchParams.get('facebook_reels_select_page');
-
-    if (!success && !error && !fbSelectToken) return;
-
-    if (fbSelectToken) {
-      // Open the manual Page selection modal. Stripping the URL afterwards
-      // ensures a refresh doesn't reopen the modal against a consumed token.
-      setFbPageSelectionToken(fbSelectToken);
-    }
-
-    if (success === 'tiktok_connected') {
-      toast.success('TikTok account connected successfully!', { id: 'tiktok-connected' });
-    } else if (success === 'instagram_connected') {
-      toast.success('Instagram account connected successfully!', { id: 'instagram-connected' });
-    } else if (success === 'facebook_reels_connected') {
-      toast.success('Facebook Reels account connected successfully!', { id: 'fb-reels-connected' });
-    } else if (error === 'tiktok_auth_failed') {
-      toast.error('TikTok authorization failed. Please try again.', { id: 'tiktok-auth-failed' });
-    } else if (error === 'tiktok_token_failed') {
-      toast.error('TikTok token exchange failed. Please try again.', { id: 'tiktok-token-failed' });
-    } else if (error === 'tiktok_profile_failed') {
-      toast.error('Failed to fetch TikTok profile. Please try again.', { id: 'tiktok-profile-failed' });
-    } else if (error === 'tiktok_exception') {
-      toast.error('TikTok connection error. Please try again.', { id: 'tiktok-exception' });
-    } else if (error === 'instagram_not_configured') {
-      toast.error('Instagram OAuth is not configured on the server.', { id: 'ig-not-configured' });
-    } else if (error === 'instagram_auth_denied') {
-      toast.error(`Instagram authorization denied${detail ? ': ' + detail : ''}`, { id: 'ig-auth-denied' });
-    } else if (error === 'instagram_token_failed') {
-      toast.error(`Instagram token exchange failed${detail ? ': ' + detail : ''}`, { id: 'ig-token-failed' });
-    } else if (error === 'instagram_no_pages') {
-      toast.error(detail || 'No Facebook Pages found. Link your Instagram to a Facebook Page first.', { id: 'ig-no-pages', duration: 6000 });
-    } else if (error === 'instagram_no_business_account') {
-      toast.error(detail || 'No Instagram Business/Creator account found on your Pages.', { id: 'ig-no-business', duration: 6000 });
-    } else if (error === 'instagram_save_failed') {
-      toast.error(`Failed to save Instagram account${detail ? ': ' + detail : ''}`, { id: 'ig-save-failed' });
-    } else if (error === 'instagram_exception') {
-      toast.error(`Instagram connection error${detail ? ': ' + detail : ''}`, { id: 'ig-exception' });
-    } else if (error === 'facebook_reels_not_configured') {
-      toast.error('Facebook Reels OAuth is not configured on the server.', { id: 'fb-reels-not-configured' });
-    } else if (error === 'facebook_reels_auth_denied') {
-      toast.error('Facebook Reels authorization was denied. Please try again.', { id: 'fb-reels-auth-denied' });
-    } else if (error === 'facebook_reels_token_failed') {
-      toast.error('Facebook Reels token exchange failed. Please try again.', { id: 'fb-reels-token-failed' });
-    } else if (error === 'facebook_reels_no_pages') {
-      toast.error('No Facebook Pages found. Create or admin a Facebook Page first.', { id: 'fb-reels-no-pages', duration: 6000 });
-    } else if (error === 'facebook_reels_save_failed') {
-      toast.error('Failed to save Facebook Reels account. Please try again.', { id: 'fb-reels-save-failed' });
-    } else if (error === 'facebook_reels_exception') {
-      toast.error('Facebook Reels connection error. Please try again.', { id: 'fb-reels-exception' });
-    }
-
-    setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     async function checkConnection() {
@@ -414,23 +347,6 @@ export default function Settings() {
            </div>
         </div>
       </div>
-
-      {/*
-        * Facebook Reels manual Page selection modal. Only mounted when the
-        * OAuth callback redirected here with ?facebook_reels_select_page=<token>.
-        * On success, refresh accounts so the new connected_accounts row
-        * appears immediately in both the top summary and the lower
-        * Connected Accounts cards.
-        */}
-      <FacebookPageSelectionModal
-        token={fbPageSelectionToken || ''}
-        isOpen={!!fbPageSelectionToken}
-        onClose={() => setFbPageSelectionToken(null)}
-        onConnected={() => {
-          setFbPageSelectionToken(null);
-          fetchInitialData();
-        }}
-      />
     </div>
   );
 }
