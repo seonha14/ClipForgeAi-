@@ -79,11 +79,15 @@ interface RepurposeState {
 }
 
 export default function UploadCenter() {
-  const { addContent, scheduleUpload, accounts } = useStore();
+  const { addContent, scheduleUpload, linkQueueRowsToContent, accounts } = useStore();
   const location = useLocation();
   const navigate = useNavigate();
   const [formData, setFormData] = useState<UploadFormData>(initialForm);
-  const [selectedAccounts, setSelectedAccounts] = useState<Record<string, string>>({});
+  // Unlimited accounts per platform: selected account IDs per platform.
+  // A platform is "selected" when at least one of its accounts is checked,
+  // so one video can go to several accounts on the same platform at once
+  // (e.g. 2 YouTube channels + 3 TikTok accounts in a single schedule).
+  const [selectedAccounts, setSelectedAccounts] = useState<Record<string, string[]>>({});
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -148,12 +152,63 @@ export default function UploadCenter() {
   };
 
   const togglePlatform = (platform: 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels') => {
+    const platformAccounts = accounts.filter(a => {
+      if (a.platform !== platform) return false;
+      if ((platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels') && !a.hasToken) return false;
+      return true;
+    });
     setFormData(prev => ({
       ...prev,
       platforms: prev.platforms.includes(platform)
         ? prev.platforms.filter(p => p !== platform)
         : [...prev.platforms, platform]
     }));
+    // Turning a platform on selects ALL its connected accounts by default
+    // (post everywhere); turning it off clears the selection. Users can
+    // uncheck individual accounts below to narrow it down.
+    setSelectedAccounts(prev => {
+      const next = { ...prev };
+      if (formData.platforms.includes(platform)) {
+        delete next[platform];
+      } else {
+        next[platform] = platformAccounts.map(a => a.id);
+      }
+      return next;
+    });
+  };
+
+  const toggleAccount = (platform: 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels', accountId: string) => {
+    setSelectedAccounts(prev => {
+      const current = prev[platform] ?? [];
+      const nextIds = current.includes(accountId)
+        ? current.filter(id => id !== accountId)
+        : [...current, accountId];
+      const next = { ...prev, [platform]: nextIds };
+      // Keep formData.platforms in sync: a platform with zero checked
+      // accounts is not a selected platform.
+      setFormData(f => ({
+        ...f,
+        platforms: nextIds.length > 0
+          ? (f.platforms.includes(platform) ? f.platforms : [...f.platforms, platform])
+          : f.platforms.filter(p => p !== platform),
+      }));
+      return next;
+    });
+  };
+
+  // Resolve the accounts a platform will post to: the explicitly checked
+  // ones, or — when nothing was checked yet (e.g. Repurpose prefill, which
+  // only sets platforms) — ALL connected accounts for that platform.
+  const resolveTargetAccountIds = (platform: 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels'): string[] => {
+    const checked = selectedAccounts[platform];
+    if (checked && checked.length > 0) return checked;
+    return accounts
+      .filter(a => {
+        if (a.platform !== platform) return false;
+        if ((platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels') && !a.hasToken) return false;
+        return true;
+      })
+      .map(a => a.id);
   };
 
   // Guard against double-submission (rapid clicks or slow network).
@@ -191,13 +246,13 @@ export default function UploadCenter() {
       }
     }
 
-    // Check that every selected platform has a connected account before
-    // entering the async path — fail fast with an actionable message.
+    // Check that every selected platform has at least one connected
+    // account before entering the async path — fail fast with an
+    // actionable message.
     if (!asDraft) {
       const missingAccounts: string[] = [];
       for (const platform of formData.platforms) {
-        const accountId = selectedAccounts[platform] || accounts.find(a => a.platform === platform)?.id;
-        if (!accountId) missingAccounts.push(platform);
+        if (resolveTargetAccountIds(platform).length === 0) missingAccounts.push(platform);
       }
       if (missingAccounts.length === formData.platforms.length) {
         toast.error(`No connected account for: ${missingAccounts.join(', ')}. Connect an account first.`);
@@ -252,6 +307,7 @@ export default function UploadCenter() {
         await addContent(contentPayload);
         toast.success('Draft saved successfully!');
         setFormData(initialForm);
+        setSelectedAccounts({});
         setVideoFile(null);
         setUploadProgress(0);
         setReusedMediaUrl(null);
@@ -260,34 +316,43 @@ export default function UploadCenter() {
       }
 
       // Non-draft: attempt scheduling FIRST, then only persist to Library
-      // if at least one platform queue row succeeds. This prevents orphan
+      // if at least one account queue row succeeds. This prevents orphan
       // Library items that look successful but have no queue row backing.
-      const schedulingResults: { platform: string; success: boolean; error?: string }[] = [];
+      // One scheduled_uploads row is created PER ACCOUNT (not per platform),
+      // so a single video can go to several accounts on the same platform.
+      const schedulingResults: { platform: string; accountId: string; accountName: string; success: boolean; error?: string }[] = [];
+      // IDs of the queue rows created in this submit, so they can be
+      // linked to the real Library item UUID afterwards (see below).
+      const createdRowIds: string[] = [];
 
       for (const platform of formData.platforms) {
-        const accountId = selectedAccounts[platform] || accounts.find(a => a.platform === platform)?.id;
-        if (!accountId) {
-          schedulingResults.push({ platform, success: false, error: `No connected account for ${platform}` });
+        const targetAccountIds = resolveTargetAccountIds(platform);
+        if (targetAccountIds.length === 0) {
+          schedulingResults.push({ platform, accountId: '', accountName: '', success: false, error: `No connected account for ${platform}` });
           continue;
         }
 
-        try {
-          await scheduleUpload({
-            content_id: contentId,
-            platform,
-            account_id: accountId,
-            title: formData.title,
-            description: formData.description,
-            hashtags: formData.hashtags.split(',').map(h => h.trim()).filter(h => h),
-            video_url: finalVideoUrl,
-            thumbnail_url: finalThumbnailUrl,
-            scheduled_at: sharedScheduledAt,
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
-          });
-          schedulingResults.push({ platform, success: true });
-        } catch (schedErr: any) {
-          const errMsg = schedErr?.message || 'Unknown scheduling error';
-          schedulingResults.push({ platform, success: false, error: errMsg });
+        for (const accountId of targetAccountIds) {
+          const accountName = accounts.find(a => a.id === accountId)?.accountName || accountId;
+          try {
+            const createdRow = await scheduleUpload({
+              content_id: contentId,
+              platform,
+              account_id: accountId,
+              title: formData.title,
+              description: formData.description,
+              hashtags: formData.hashtags.split(',').map(h => h.trim()).filter(h => h),
+              video_url: finalVideoUrl,
+              thumbnail_url: finalThumbnailUrl,
+              scheduled_at: sharedScheduledAt,
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+            });
+            if (createdRow?.id) createdRowIds.push(createdRow.id);
+            schedulingResults.push({ platform, accountId, accountName, success: true });
+          } catch (schedErr: any) {
+            const errMsg = schedErr?.message || 'Unknown scheduling error';
+            schedulingResults.push({ platform, accountId, accountName, success: false, error: errMsg });
+          }
         }
       }
 
@@ -295,31 +360,44 @@ export default function UploadCenter() {
       const failed = schedulingResults.filter(r => !r.success);
 
       if (succeeded.length === 0) {
-        // ALL platforms failed — do NOT create a Library item. Keep user
+        // ALL accounts failed — do NOT create a Library item. Keep user
         // on the form with state intact so they can retry.
-        const reasons = failed.map(f => `${f.platform}: ${f.error}`).join('; ');
+        const reasons = failed.map(f => `${f.accountName || f.platform}: ${f.error}`).join('; ');
         toast.error(`Scheduling failed — ${reasons}`);
         // Don't reset form — let user retry
         return;
       }
 
-      // At least one platform scheduled successfully — now persist to Library.
-      // Only include the platforms that actually succeeded in the queue.
-      await addContent({
+      // At least one account scheduled successfully — now persist to Library.
+      // Only include the platforms that actually succeeded in the queue
+      // (deduped — one platform can have several scheduled accounts).
+      // addContent returns the created row: its id is the REAL contents
+      // UUID, so point the just-created queue rows at it — the short
+      // random contentId sent to scheduleUpload above never matches
+      // contents.id, which is why Library status sync used to break.
+      const libraryItem = await addContent({
         ...contentPayload,
-        platforms: succeeded.map(r => r.platform),
+        platforms: [...new Set(succeeded.map(r => r.platform))],
       });
+      if (libraryItem?.id && createdRowIds.length > 0) {
+        await linkQueueRowsToContent(createdRowIds, libraryItem.id);
+      }
 
+      // Aggregate toasts per account so the user sees exactly which
+      // accounts got the video and which ones failed.
+      const label = (r: { platform: string; accountName: string }) =>
+        r.accountName ? `${r.platform} (${r.accountName})` : r.platform;
       if (failed.length > 0) {
-        // Partial success — inform user which platforms failed.
-        const failedNames = failed.map(f => `${f.platform}: ${f.error}`).join('; ');
+        // Partial success — inform user which accounts failed.
+        const failedNames = failed.map(f => `${label(f)}: ${f.error}`).join('; ');
         toast.error(`Partial failure — ${failedNames}`);
-        toast.success(`Queued on: ${succeeded.map(r => r.platform).join(', ')}`);
+        toast.success(`Queued on: ${succeeded.map(label).join(', ')}`);
       } else {
-        toast.success('Content queued for distribution!');
+        toast.success(`Content queued for distribution on ${succeeded.length} account${succeeded.length > 1 ? 's' : ''}!`);
       }
 
       setFormData(initialForm);
+      setSelectedAccounts({});
       setVideoFile(null);
       setUploadProgress(0);
       // Reset the repurpose hand-off so a subsequent submit doesn't keep
@@ -328,6 +406,8 @@ export default function UploadCenter() {
       setRepurposeMeta(null);
     } catch (error) {
       console.error('Upload error:', error);
+      // Dismiss the loading toast or it spins forever on failure.
+      toast.dismiss('storage-upload');
       const msg = error instanceof Error ? error.message : 'Upload failed';
       toast.error(msg.includes('fetch') || msg.includes('network')
         ? `Network error — please check your connection and retry.`
@@ -548,20 +628,21 @@ export default function UploadCenter() {
 
           {/* Platform Selector */}
           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-            <h3 className="font-black text-neo-text mb-6">Select Distribution Platforms</h3>
+            <h3 className="font-black text-neo-text mb-2">Select Distribution Platforms</h3>
+            <p className="text-xs text-neo-text/50 mb-6">Tick a platform, then tick every account you want it on — one video can go to several accounts on the same platform at once.</p>
               <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {(['youtube', 'tiktok', 'instagram', 'facebook_reels'] as const).map((platform) => {
                   const platformAccounts = accounts.filter(a => {
                     if (a.platform !== platform) return false;
                     // Mirror Settings/ConnectedAccounts: TikTok / Instagram /
-                    // Facebook Reels rows must have an actual access_token to
+                    // Facebook Reels rows must have a real token (server-side hasToken) to
                     // be selectable here, so half-OAuth placeholder rows
                     // can't sneak into the platform dropdown.
                     if (
                       (platform === 'tiktok' ||
                         platform === 'instagram' ||
                         platform === 'facebook_reels') &&
-                      !a.accessToken
+                      !a.hasToken
                     ) {
                       return false;
                     }
@@ -618,15 +699,25 @@ export default function UploadCenter() {
                       </button>
                       
                       {isSelected && platformAccounts.length > 0 && (
-                        <select 
-                          className="w-full bg-neo-bg border-2 border-neo-border rounded-lg px-3 py-2 text-[10px] text-neo-text outline-none focus:border-brand-cyan"
-                          value={selectedAccounts[platform] || platformAccounts[0].id}
-                          onChange={(e) => setSelectedAccounts({...selectedAccounts, [platform]: e.target.value})}
-                        >
-                          {platformAccounts.map(a => (
-                            <option key={a.id} value={a.id}>{a.accountName}</option>
-                          ))}
-                        </select>
+                        <div className="space-y-1">
+                          {platformAccounts.map(a => {
+                            const checked = (selectedAccounts[platform] ?? platformAccounts.map(x => x.id)).includes(a.id);
+                            return (
+                              <label
+                                key={a.id}
+                                className="flex items-center gap-2 w-full bg-neo-bg border-2 border-neo-border rounded-lg px-3 py-2 text-[11px] font-bold text-neo-text cursor-pointer hover:border-brand-cyan"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleAccount(platform, a.id)}
+                                  className="accent-cyan-600 shrink-0"
+                                />
+                                <span className="truncate">{a.accountName}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
                       )}
                       
                       {isSelected && platformAccounts.length === 0 && (

@@ -11,14 +11,13 @@ import {
   Music,
   Instagram,
   Facebook,
-  MoreVertical,
   ShieldCheck,
   RefreshCw,
   Power,
   ExternalLink,
   AlertTriangle
 } from 'lucide-react';
-import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
+import { Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
 import { cn, formatNumber } from '../lib/utils';
 import { ConnectedAccount, Platform } from '../types';
@@ -32,6 +31,7 @@ export default function ConnectedAccounts() {
     disconnectAccount,
     fetchYouTubeAccount,
     fetchInitialData,
+    checkBackendHealth,
     isBackendOnline,
   } = useStore();
   const [isLinking, setIsLinking] = useState(false);
@@ -126,9 +126,15 @@ export default function ConnectedAccounts() {
   }, [accounts, fetchYouTubeAccount]);
 
   const handleConnect = async (platform: Platform) => {
+    // The boot health check can fail once on a slow network and used to
+    // leave every Connect button dead until a full refresh. Re-check live
+    // on tap instead of trusting the stale flag.
     if ((platform === 'youtube' || platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels') && isBackendOnline === false) {
-      toast.error(`Backend server is offline. Connection is unavailable.`);
-      return;
+      const stillOffline = !(await checkBackendHealth());
+      if (stillOffline) {
+        toast.error(`Backend server is offline. Connection is unavailable.`);
+        return;
+      }
     }
 
     setIsLinking(true);
@@ -158,141 +164,181 @@ export default function ConnectedAccounts() {
     facebook_reels: { icon: Facebook, color: 'blue', label: 'Facebook Reels' },
   };
 
-  return (
-    <div className="space-y-8">
-      <SectionHeader 
-        title="Connected Accounts" 
-        description="Manage your social logins and API authorizations. ClipForge AI requires these permissions to auto-post on your behalf."
-      />
+  // Unlimited accounts per platform: list EVERY connected account for the
+  // platform (not just the first .find() match). The backend already stores
+  // one connected_accounts row per external account id, so there is no
+  // count limit here — Connect stays available per platform to add more.
+  const isTokenRequired = (platform: Platform) =>
+    platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels';
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+  return (
+    <div className="space-y-3">
+      {/* Compact header — one short line instead of the 5-line intro so
+          platform cards start near the top of the screen. */}
+      <div>
+        <h1 className="text-lg font-black text-neo-text leading-tight">Connected Accounts</h1>
+        <p className="text-[11px] font-medium text-neo-text/60 leading-tight">Connect accounts to auto-post on your behalf — as many per platform as you like.</p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {Object.entries(platformInfo).map(([key, info]) => {
           const platform = key as Platform;
-          const account = accounts.find(a => {
+          const platformAccounts = accounts.filter(a => {
             if (a.platform !== platform) return false;
-            // TikTok, Instagram, and Facebook Reels must have a real access token to be considered connected
-            if ((platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels') && !a.accessToken) return false;
+            // TikTok, Instagram, and Facebook Reels must have a real token
+            // (server-side, reported as hasToken) to be considered connected
+            if (isTokenRequired(platform) && !a.hasToken) return false;
             return true;
           });
           const Icon = info.icon;
-          const channel = account ? ytChannelInfo[account.id] : null;
+          const backendOffline = isBackendOnline === false;
 
           return (
-            <div 
-              key={platform} 
+            <div
+              key={platform}
               className={cn(
-                "bg-neo-surface border-3 border-neo-border rounded-lg p-8",
-                account ? "opacity-100" : "opacity-60 grayscale hover:grayscale-0"
+                "bg-neo-surface border-3 border-neo-border rounded-lg p-3",
+                platformAccounts.length === 0 && "opacity-80"
               )}
-              style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
             >
-              <div className="flex items-start justify-between mb-8">
+              <div className="flex items-center gap-2.5 mb-2">
                 <div className={cn(
-                    "p-4 rounded-lg border-2 border-neo-border transition-all",
-                    platform === 'youtube' ? 'bg-rose-200 text-rose-700' : 
-                    platform === 'tiktok' ? 'bg-cyan-200 text-cyan-700' :
-                    platform === 'facebook_reels' ? 'bg-blue-200 text-blue-700' :
-                    'bg-purple-200 text-purple-700'
+                  "p-2 rounded-md border-2 border-neo-border transition-all flex-shrink-0",
+                  platform === 'youtube' ? 'bg-rose-200 text-rose-700' :
+                  platform === 'tiktok' ? 'bg-cyan-200 text-cyan-700' :
+                  platform === 'facebook_reels' ? 'bg-blue-200 text-blue-700' :
+                  'bg-purple-200 text-purple-700'
                 )}>
-                  <Icon size={32} />
+                  <Icon size={20} />
                 </div>
-                {account ? (
-                  <Badge variant={account?.status === 'active' || account?.status === 'connected' ? 'success' : 'error'}>
-                    {account?.status ?? 'unknown'}
-                  </Badge>
-                ) : (
-                  <Badge variant="default">Not Linked</Badge>
-                )}
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-sm font-black text-neo-text leading-tight truncate">{info.label}</h3>
+                  <p className="text-[10px] font-bold text-neo-text/60 uppercase tracking-wider leading-tight">
+                    {platformAccounts.length === 0
+                      ? 'Not linked'
+                      : `${platformAccounts.length} account${platformAccounts.length > 1 ? 's' : ''} connected`}
+                  </p>
+                </div>
+                <button
+                  onClick={() => handleConnect(platform)}
+                  disabled={isLinking}
+                  className="py-1.5 px-2 bg-neo-bg hover:bg-brand-lime/20 disabled:opacity-30 disabled:cursor-not-allowed rounded-md text-[11px] font-bold text-neo-text border-2 border-neo-border flex items-center gap-1 transition-all active:translate-y-[1px] flex-shrink-0"
+                  title={`Connect another ${info.label} account`}
+                >
+                  <Plus size={13} /><span className="hidden sm:inline">Add account</span><span className="sm:hidden">Add</span>
+                </button>
               </div>
 
-              <div className="mb-8">
-                <h3 className="text-xl font-black text-neo-text mb-1">{info.label}</h3>
-                {account ? (
-                  <div className="space-y-1">
-                    <p className="text-sm font-bold text-neo-text">{channel?.snippet?.title || account.accountName}</p>
-                    {channel?.id && (
-                        <p className="text-[10px] font-mono text-neo-text/50 truncate">ID: {channel.id}</p>
-                    )}
-                    {channel?.statistics?.subscriberCount && (
-                        <p className="text-[10px] font-bold text-emerald-700 uppercase tracking-widest">{formatNumber(parseInt(channel.statistics.subscriberCount))} Subscribers</p>
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-sm text-neo-text/50">Connect your channel to start automating content.</p>
-                )}
-              </div>
-
-              {account ? (
-                <div className="space-y-3">
-                  <div className="flex items-center gap-3 p-3 bg-neo-bg rounded-lg border-2 border-neo-border">
-                    <ShieldCheck size={16} className="text-emerald-600" />
-                    <span className="text-[10px] font-bold text-neo-text/70 uppercase tracking-widest">API v3 Authorized</span>
-                  </div>
-                  {account?.status === 'expired' && (
-                    <div className="flex items-center gap-3 p-3 bg-rose-100 rounded-lg border-2 border-rose-400">
-                      <AlertTriangle size={16} className="text-rose-600" />
-                      <span className="text-[10px] font-bold text-rose-700 uppercase tracking-widest">Token Expired</span>
-                    </div>
-                  )}
-                  <div className="flex gap-2 pt-2">
-                    <button 
-                      onClick={() => handleConnect(platform)}
-                      className="flex-1 py-3 bg-neo-bg hover:bg-brand-lime/20 rounded-lg text-xs font-bold text-neo-text border-2 border-neo-border flex items-center justify-center gap-2 transition-all active:translate-y-[1px]"
-                    >
-                      <RefreshCw size={14} className={cn(isLinking && "animate-spin")} /> {account?.status === 'expired' ? 'Re-auth' : 'Refresh'}
-                    </button>
-                    <button 
-                      onClick={() => handleDisconnect(account.id, platform)}
-                      className="p-3 bg-rose-200 hover:bg-rose-300 text-rose-700 rounded-lg border-2 border-rose-400 transition-all"
-                    >
-                      <Power size={18} />
-                    </button>
-                  </div>
+              {backendOffline && (
+                <div className="bg-rose-100 border-2 border-rose-400 rounded-lg p-2 flex items-center gap-2 mb-2">
+                  <AlertTriangle className="text-rose-600" size={14} />
+                  <p className="text-[10px] text-rose-700 font-bold uppercase tracking-widest leading-none">Backend Offline</p>
                 </div>
-                  ) : (
-                    <div className="space-y-4">
-                      {(platform === 'youtube' || platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels') && isBackendOnline === false && (
-                        <div className="bg-rose-100 border-2 border-rose-400 rounded-lg p-3 flex items-center gap-2">
-                          <AlertTriangle className="text-rose-600" size={14} />
-                          <p className="text-[10px] text-rose-700 font-bold uppercase tracking-widest leading-none">Backend Offline</p>
-                        </div>
-                      )}
-                      <button 
-                        onClick={() => handleConnect(platform)}
-                        disabled={isLinking || ((platform === 'youtube' || platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels') && isBackendOnline === false)}
-                        className="w-full py-4 bg-neo-bg hover:bg-brand-lime/20 disabled:opacity-30 disabled:cursor-not-allowed rounded-lg text-neo-text font-bold flex items-center justify-center gap-2 border-2 border-neo-border transition-all hover:translate-y-[-1px] active:translate-y-[1px]"
-                        style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+              )}
+
+              {platformAccounts.length === 0 ? (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-neo-text/60">Connect a channel to start automating content.</p>
+                  <button
+                    onClick={() => handleConnect(platform)}
+                    disabled={isLinking}
+                    className="w-full py-2 bg-neo-bg hover:bg-brand-lime/20 disabled:opacity-30 disabled:cursor-not-allowed rounded-lg text-xs text-neo-text font-bold flex items-center justify-center gap-2 border-2 border-neo-border transition-all hover:translate-y-[-1px] active:translate-y-[1px]"
+                    style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                  >
+                    <Plus size={14} /> Connect {info.label}
+                  </button>
+                </div>
+              ) : (
+                <ul className="space-y-2">
+                  {platformAccounts.map((account: ConnectedAccount) => {
+                    const channel = account.platform === 'youtube' ? ytChannelInfo[account.id] : null;
+                    return (
+                      <li
+                        key={account.id}
+                        className="bg-neo-bg rounded-lg border-2 border-neo-border p-2.5"
                       >
-                        <Plus size={18} /> Connect {info.label}
-                      </button>
-                    </div>
-                  )}
+                        {/* Dense row (same pattern as Distribution Queue): name +
+                            one meta line, icon actions at the end — no
+                            full-width buttons or status boxes. */}
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <p className="text-[13px] font-bold text-neo-text truncate">{channel?.snippet?.title || account.accountName}</p>
+                              <Badge
+                                variant={account?.status === 'active' || account?.status === 'connected' ? 'success' : 'error'}
+                                className="text-[9px] px-1.5 py-0 flex-shrink-0"
+                              >
+                                {account?.status ?? 'unknown'}
+                              </Badge>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] leading-tight text-neo-text/60 mt-0.5">
+                              {channel?.id && (
+                                <span className="font-mono truncate max-w-[160px]">ID: {channel.id}</span>
+                              )}
+                              {channel?.statistics?.subscriberCount && (
+                                <span className="font-bold text-emerald-700 uppercase tracking-wider">{formatNumber(parseInt(channel.statistics.subscriberCount))} Subscribers</span>
+                              )}
+                              {account.username && account.username !== account.accountName && (
+                                <span className="font-mono truncate max-w-[120px]">@{account.username}</span>
+                              )}
+                              <span className="flex items-center gap-0.5 font-bold text-emerald-700 uppercase tracking-wider">
+                                <ShieldCheck size={11} className="text-emerald-600" /> API Authorized
+                              </span>
+                              {account?.status === 'expired' && (
+                                <span className="flex items-center gap-0.5 font-bold text-rose-600 uppercase tracking-wider">
+                                  <AlertTriangle size={11} /> Token Expired
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            <button
+                              onClick={() => handleConnect(platform)}
+                              className="p-2 bg-neo-surface hover:bg-brand-lime/20 rounded-md text-neo-text border-2 border-neo-border flex items-center gap-1 transition-all active:translate-y-[1px]"
+                              title={account?.status === 'expired' ? 'Re-auth' : 'Refresh token'}
+                              aria-label={account?.status === 'expired' ? 'Re-auth' : 'Refresh token'}
+                            >
+                              <RefreshCw size={15} className={cn(isLinking && "animate-spin")} />
+                              <span className="hidden sm:inline text-[11px] font-bold">{account?.status === 'expired' ? 'Re-auth' : 'Refresh'}</span>
+                            </button>
+                            <button
+                              onClick={() => handleDisconnect(account.id, platform)}
+                              className="p-2 bg-rose-200 hover:bg-rose-300 text-rose-700 rounded-md border-2 border-rose-400 transition-all"
+                              title={`Disconnect ${account.accountName}`}
+                              aria-label={`Disconnect ${account.accountName}`}
+                            >
+                              <Power size={15} />
+                            </button>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           );
         })}
       </div>
 
-      <div className="bg-purple-100 border-3 border-purple-400 rounded-lg p-10" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-         <div className="flex flex-col md:flex-row gap-10 items-center">
-            <div className="flex-1 space-y-4">
-               <h3 className="text-2xl font-black text-neo-text">OAuth & Security Architecture</h3>
-               <p className="text-neo-text/70 leading-relaxed font-medium">
-                  ClipForge AI uses secure industry-standard OAuth 2.0 protocols. <span className="text-neo-text font-bold">Safety Mode is active:</span> We never delete your published videos, reels, or shorts. Our API permissions are restricted to uploading, reading analytics, and managing local metadata.
+      <div className="bg-purple-100 border-3 border-purple-400 rounded-lg p-3" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
+         <div className="flex flex-col md:flex-row gap-3 items-center">
+            <div className="flex-1 space-y-1">
+               <h3 className="text-sm font-black text-neo-text">OAuth & Security Architecture</h3>
+               <p className="text-[11px] text-neo-text/70 leading-snug font-medium">
+                  ClipForge AI uses secure industry-standard OAuth 2.0 protocols. <span className="text-neo-text font-bold">Safety Mode is active:</span> We never delete your published videos, reels, or shorts.
                </p>
-               <button className="flex items-center gap-2 text-purple-700 font-bold hover:underline">
-                  Read our Security Whitepaper <ExternalLink size={16} />
+               <button className="flex items-center gap-1.5 text-purple-700 text-xs font-bold hover:underline">
+                  Read our Security Whitepaper <ExternalLink size={13} />
                </button>
             </div>
-            <div className="grid grid-cols-2 gap-4 w-full md:w-auto shrink-0">
-               <div className="p-6 bg-neo-surface rounded-lg border-3 border-neo-border text-center" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                  <p className="text-2xl font-black text-neo-text mb-1">AES-256</p>
-                  <p className="text-[10px] text-neo-text/50 uppercase font-black tracking-widest">Encryption</p>
-               </div>
-               <div className="p-6 bg-neo-surface rounded-lg border-3 border-neo-border text-center" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                  <p className="text-2xl font-black text-neo-text mb-1">2FA</p>
-                  <p className="text-[10px] text-neo-text/50 uppercase font-black tracking-widest">Mandatory</p>
-               </div>
-            </div>
+            {/*
+              * P0 (C3): the AES-256 / 2FA badges were deleted — neither
+              * exists in the product (tokens are stored plaintext, there
+              * is no 2FA). Do not re-add security claims without the
+              * feature behind them.
+              */}
          </div>
       </div>
 

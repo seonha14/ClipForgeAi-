@@ -5,16 +5,11 @@
 
 import React, { useState, useEffect } from 'react';
 import { 
-  User, 
   Settings as SettingsIcon, 
-  Bell, 
   Lock, 
-  Code, 
   Upload, 
   HelpCircle, 
   Palette,
-  Shield,
-  CreditCard,
   Languages,
   Clock,
   Database,
@@ -28,7 +23,6 @@ import {
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import toast from 'react-hot-toast';
-import { supabase } from '../lib/supabase';
 import { useStore } from '../store/useStore';
 import { cn } from '../lib/utils';
 
@@ -37,10 +31,13 @@ export default function Settings() {
   const [dbStatus, setDbStatus] = useState<'testing' | 'connected' | 'error'>('testing');
 
   useEffect(() => {
+    // P0: the browser no longer talks to Supabase directly. Connection
+    // health is probed via the server instead (GET /api/health is public
+    // and minimal; a 200 means the server is up).
     async function checkConnection() {
       try {
-        const { error } = await supabase.from('contents').select('id').limit(1);
-        if (error) throw error;
+        const res = await fetch('/api/health');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         setDbStatus('connected');
       } catch (err) {
         console.error('Connection check failed:', err);
@@ -65,21 +62,14 @@ export default function Settings() {
         {/* Settings Navigation */}
         <div className="space-y-2">
            {/*
-             * The Settings submenu is intentionally preserved as the SaaS
-             * navigation skeleton (auth, subs, billing will land here later).
-             * For the current build we only ship the General pane; everything
-             * else is gated behind a "coming soon" toast and tagged inline so
-             * the items feel intentional rather than broken.
+             * Only General and API Keys are shown. The other SaaS tabs
+             * (Profile, Automation, Notifications, Security, Billing,
+             * Database) are hidden until they actually work — the API Keys
+             * tab stays visible as the locked "Future SaaS" placeholder.
              */}
            {(
              [
                { key: 'general',       label: 'General',          icon: SettingsIcon, available: true,  tag: null },
-               { key: 'profile',       label: 'Profile Settings', icon: User,         available: false, tag: 'Planned' },
-               { key: 'automation',    label: 'Automation',       icon: Code,         available: false, tag: 'Beta' },
-               { key: 'notifications', label: 'Notifications',    icon: Bell,         available: false, tag: 'Planned' },
-               { key: 'security',      label: 'Security',         icon: Shield,       available: false, tag: 'Future SaaS' },
-               { key: 'billing',       label: 'Billing & Plan',   icon: CreditCard,   available: false, tag: 'Future SaaS' },
-               { key: 'database',      label: 'Database',         icon: Database,     available: false, tag: 'Beta' },
                { key: 'api',           label: 'API Keys',         icon: Lock,         available: false, tag: 'Future SaaS' },
              ] as ReadonlyArray<{
                key: string;
@@ -160,8 +150,8 @@ export default function Settings() {
                 <div className="mt-4 text-[10px] text-rose-700 bg-rose-100 p-4 rounded-lg border-2 border-rose-300 space-y-2">
                   <p className="font-bold uppercase tracking-wider">Troubleshooting:</p>
                   <ul className="list-disc pl-4 space-y-1">
-                    <li>Add <b>VITE_SUPABASE_URL</b> & <b>VITE_SUPABASE_ANON_KEY</b> in the Settings menu.</li>
-                    <li>Ensure you have run the SQL schema in the Supabase Editor.</li>
+                    <li>Make sure the server is running and you are logged in.</li>
+                    <li>Check the server logs for database errors.</li>
                     <li>Verify your table names match: <i>contents</i>, <i>connected_accounts</i>, etc.</li>
                   </ul>
                 </div>
@@ -178,74 +168,87 @@ export default function Settings() {
                    { id: 'facebook_reels', name: 'Facebook Reels', icon: Facebook, color: 'text-blue-600' },
                  ].map((platform) => {
                    // Mirror the ConnectedAccounts page rule: TikTok / Instagram /
-                   // Facebook Reels rows must have a real access_token before
-                   // we treat them as connected. A bare placeholder row (which
-                   // can briefly exist mid-OAuth) should still surface "Connect".
-                   const account = accounts.find(a => {
-                     if (a.platform !== platform.id) return false;
-                     if (
-                       (platform.id === 'tiktok' ||
-                         platform.id === 'instagram' ||
-                         platform.id === 'facebook_reels') &&
-                       !a.accessToken
-                     ) {
-                       return false;
-                     }
-                     return true;
-                   });
-                   const isConnected = !!account;
-                   // Both 'connected' (legacy) and 'active' (Meta/TikTok) count
-                   // as fully usable for the READY badge.
-                   const isReady =
-                     isConnected &&
-                     (account?.status === 'active' || account?.status === 'connected');
-                   const statusLabel = isReady
-                     ? 'Ready'
-                     : (account?.status ?? 'Pending');
-                   
-                   return (
-                     <div key={platform.id} className="flex items-center justify-between p-4 bg-neo-bg border-2 border-neo-border rounded-lg group hover:border-brand-cyan transition-all">
-                       <div className="flex items-center gap-4">
-                         <div className={cn("p-3 rounded-lg bg-neo-surface border-2 border-neo-border", platform.color)}>
-                           <platform.icon size={24} />
-                         </div>
-                         <div>
-                           <h4 className="font-bold text-neo-text leading-tight">{platform.name}</h4>
-                           <p className="text-xs text-neo-text/50 font-medium">
-                             {isConnected ? `@${account.username || account.accountName || account.platform_account_id}` : 'Not connected'}
-                           </p>
-                         </div>
-                       </div>
-                       
-                       {isConnected ? (
-                         <div className="flex items-center gap-2">
-                            <div
-                              className={cn(
-                                'px-3 py-1 rounded-lg border-2 text-[10px] font-black uppercase tracking-wider',
-                                isReady
-                                  ? 'bg-emerald-200 text-emerald-800 border-emerald-400'
-                                  : 'bg-amber-200 text-amber-800 border-amber-400'
-                              )}
-                            >
-                              {statusLabel}
+                   // Facebook Reels rows must have a real token (server-side,
+                   // reported as hasToken) before we treat them as connected.
+                   // A bare placeholder row (which can briefly exist mid-OAuth)
+                   // should still surface "Connect".
+                  // Mirror the ConnectedAccounts page rule: TikTok / Instagram /
+                  // Facebook Reels rows must have a real token (server-side,
+                  // reported as hasToken) before we treat them as connected.
+                  // A bare placeholder row (which can briefly exist mid-OAuth)
+                  // should still surface "Connect".
+                  // Unlimited accounts per platform: list EVERY account, not
+                  // just the first match.
+                  const platformAccounts = accounts.filter(a => {
+                    if (a.platform !== platform.id) return false;
+                    if (
+                      (platform.id === 'tiktok' ||
+                        platform.id === 'instagram' ||
+                        platform.id === 'facebook_reels') &&
+                      !a.hasToken
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  });
+
+                  return (
+                    <div key={platform.id} className="p-4 bg-neo-bg border-2 border-neo-border rounded-lg group hover:border-brand-cyan transition-all space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-4">
+                          <div className={cn("p-3 rounded-lg bg-neo-surface border-2 border-neo-border", platform.color)}>
+                            <platform.icon size={24} />
+                          </div>
+                          <div>
+                            <h4 className="font-bold text-neo-text leading-tight">{platform.name}</h4>
+                            <p className="text-xs text-neo-text/50 font-medium">
+                              {platformAccounts.length === 0
+                                ? 'Not connected'
+                                : `${platformAccounts.length} account${platformAccounts.length > 1 ? 's' : ''}`}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => connectPlatform(platform.id as any)}
+                          className="px-4 py-2 bg-neo-bg hover:bg-brand-lime/20 text-neo-text text-xs font-bold rounded-lg border-2 border-neo-border transition-all"
+                        >
+                          {platformAccounts.length === 0 ? 'Connect' : 'Add account'}
+                        </button>
+                      </div>
+                      {platformAccounts.map((account) => {
+                        // Both 'connected' (legacy) and 'active' (Meta/TikTok) count
+                        // as fully usable for the READY badge.
+                        const isReady = account?.status === 'active' || account?.status === 'connected';
+                        const statusLabel = isReady ? 'Ready' : (account?.status ?? 'Pending');
+                        return (
+                          <div key={account.id} className="flex items-center justify-between p-3 bg-neo-surface border-2 border-neo-border rounded-lg">
+                            <p className="text-xs text-neo-text font-bold truncate">
+                              @{account.username || account.accountName || account.platform_account_id}
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <div
+                                className={cn(
+                                  'px-3 py-1 rounded-lg border-2 text-[10px] font-black uppercase tracking-wider',
+                                  isReady
+                                    ? 'bg-emerald-200 text-emerald-800 border-emerald-400'
+                                    : 'bg-amber-200 text-amber-800 border-amber-400'
+                                )}
+                              >
+                                {statusLabel}
+                              </div>
+                              <button
+                                onClick={() => disconnectAccount(account.id, platform.id as any)}
+                                className="p-2 text-neo-text/40 hover:text-rose-600 transition-colors"
+                                title={`Disconnect ${account.accountName}`}
+                              >
+                                <Trash2 size={16} />
+                              </button>
                             </div>
-                            <button 
-                              onClick={() => disconnectAccount(account.id, platform.id as any)}
-                              className="p-2 text-neo-text/40 hover:text-rose-600 transition-colors"
-                            >
-                              <Trash2 size={16} />
-                            </button>
-                         </div>
-                       ) : (
-                         <button 
-                           onClick={() => connectPlatform(platform.id as any)}
-                           className="px-4 py-2 bg-neo-bg hover:bg-brand-lime/20 text-neo-text text-xs font-bold rounded-lg border-2 border-neo-border transition-all"
-                         >
-                           Connect
-                         </button>
-                       )}
-                     </div>
-                   );
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
                  })}
               </div>
            </div>

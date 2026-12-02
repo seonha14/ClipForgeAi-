@@ -100,7 +100,6 @@ export default function Dashboard() {
   const { 
     stats, 
     contents, 
-    trends, 
     uploadLogs, 
     scheduledQueue,
     isLoading: storeLoading, 
@@ -161,6 +160,18 @@ export default function Dashboard() {
     (unifiedAnalytics.overview.totalViews > 0) ||
     (unifiedAnalytics.content.length > 0)
   );
+
+  // Honest empty state: when a single platform is selected and that platform
+  // has NO snapshot at all in the platforms map, the stat cards must show
+  // '--' (no data), not 0. hasRealData is aggregate-based, so it stays true
+  // from other platforms' data even when the selected one has nothing.
+  const hasFilteredData = React.useMemo(() => {
+    if (!unifiedAnalytics) return false;
+    const allPlatforms: Platform[] = ['youtube', 'tiktok', 'instagram', 'facebook_reels'];
+    const isAll = allPlatforms.every(p => activePlatforms.includes(p)) || activePlatforms.length === 0;
+    if (isAll) return hasRealData;
+    return activePlatforms.some(p => !!unifiedAnalytics.platforms?.[p]);
+  }, [unifiedAnalytics, activePlatforms, hasRealData]);
 
   // Compute real trends from content postedAt dates (current 7d vs previous 7d)
   const viewsTrend = React.useMemo(() => {
@@ -281,7 +292,7 @@ export default function Dashboard() {
       });
 
       return days.map(day => {
-        const entry = filteredContent.filter(v => v.postedAt.startsWith(day));
+        const entry = filteredContent.filter(v => (v.postedAt || '').startsWith(day));
         const views = entry.reduce((acc, curr) => acc + curr.views, 0);
         return {
           name: new Date(day).toLocaleDateString([], { weekday: 'short' }),
@@ -297,7 +308,6 @@ export default function Dashboard() {
   const topContent = [...(unifiedAnalytics?.content || [])]
     .filter(c => activePlatforms.includes(c.platform))
     .sort((a, b) => b.views - a.views).slice(0, 3);
-  const latestTrend = trends[0];
   const processingCount = contents.filter(c => c.status === 'processing').length;
 
   return (
@@ -422,24 +432,24 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatCard
           label="Total Views"
-          value={hasRealData ? formatNumber(filteredOverview?.totalViews ?? 0) : '--'}
+          value={hasFilteredData ? formatNumber(filteredOverview?.totalViews ?? 0) : '--'}
           icon={Eye}
           trend={viewsTrend ?? undefined}
         />
         <StatCard
           label="Total Likes"
-          value={hasRealData ? formatNumber(filteredOverview?.totalLikes ?? 0) : '--'}
+          value={hasFilteredData ? formatNumber(filteredOverview?.totalLikes ?? 0) : '--'}
           icon={Heart}
           trend={likesTrend ?? undefined}
         />
         <StatCard
           label="Followers"
-          value={hasRealData ? formatNumber(filteredOverview?.totalSubscribers ?? 0) : '--'}
+          value={hasFilteredData ? formatNumber(filteredOverview?.totalSubscribers ?? 0) : '--'}
           icon={Users}
         />
         <StatCard
           label="Avg Engagement"
-          value={hasRealData ? `${(filteredOverview?.engagementRate ?? 0).toFixed(1)}%` : '--'}
+          value={hasFilteredData ? `${(filteredOverview?.engagementRate ?? 0).toFixed(1)}%` : '--'}
           icon={Percent}
         />
       </div>
@@ -676,52 +686,6 @@ export default function Dashboard() {
             </button>
           </GlassCard>
 
-          <div className="space-y-6">
-            <div className="flex items-center gap-2">
-              <Zap className="w-4 h-4 text-brand-orange" fill="currentColor" />
-              <h3 className="text-xs font-black text-neo-text uppercase tracking-widest">AI Trend</h3>
-            </div>
-            
-            {latestTrend ? (
-               <div 
-                 className="p-6 rounded-lg bg-neo-surface border-3 border-neo-border relative overflow-hidden group"
-                 style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
-               >
-                 <div className="absolute top-3 right-3">
-                   <span 
-                     className="bg-brand-orange text-neo-text text-[8px] font-black px-2 py-1 rounded border-2 border-neo-border"
-                     style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-                   >
-                     {latestTrend.trendScore}/10
-                   </span>
-                 </div>
-                 <h5 className="text-brand-purple text-[10px] font-black mb-2 uppercase tracking-widest">Niche: {latestTrend.keyword}</h5>
-                 <p className="text-sm font-bold text-neo-text mb-4 leading-relaxed line-clamp-2">
-                   {latestTrend.title}
-                 </p>
-                 <div className="flex items-center justify-between text-[10px] text-neo-text/50 border-t-2 border-neo-border pt-3 mt-4">
-                   <span className="font-black">Viral Chance: {parseInt(latestTrend.trendScore as any) * 10}%</span>
-                   <button className="text-brand-purple font-black uppercase hover:text-neo-text transition-colors">View Idea</button>
-                 </div>
-               </div>
-            ) : null}
-
-            <div 
-              className="p-6 rounded-lg bg-neo-surface border-3 border-neo-border group cursor-pointer hover:bg-brand-lime/10 transition-all"
-              onClick={() => navigate('/app/health')}
-              style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
-            >
-              <h5 className="text-brand-purple text-[10px] font-black mb-2 uppercase tracking-widest">System Health</h5>
-              <div className="flex items-center justify-between mt-4">
-                <span className="text-xs text-neo-text/70 font-bold">Scheduler</span>
-                <span className="text-[10px] text-emerald-700 font-black">ACTIVE</span>
-              </div>
-              <div className="flex items-center justify-between mt-2">
-                <span className="text-xs text-neo-text/70 font-bold">Auto-Retry</span>
-                <span className="text-[10px] text-emerald-700 font-black">ON</span>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
 

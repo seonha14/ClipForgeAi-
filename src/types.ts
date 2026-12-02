@@ -11,6 +11,10 @@ export interface ScheduledUpload {
   userId?: string;
   platform: Platform;
   accountId: string;
+  // UUID of the linked contents (Library) row. Must be the REAL contents
+  // UUID — a random short id never matches contents.id and silently
+  // breaks Library status sync.
+  contentId?: string;
   title: string;
   description: string;
   hashtags: string[];
@@ -107,8 +111,9 @@ export interface ConnectedAccount {
   platform_account_id?: string;
   avatarUrl?: string;
   status: 'connected' | 'disconnected' | 'expired' | 'active';
-  accessToken?: string;
-  refreshToken?: string;
+  // P0 (C1): OAuth tokens NEVER reach the browser. The server only sends
+  // hasToken (does this row hold a real token server-side?).
+  hasToken?: boolean;
   expiresAt?: string;
   createdAt: string;
 }

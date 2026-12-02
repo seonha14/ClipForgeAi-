@@ -9,6 +9,10 @@ import { createServer as createViteServer } from "vite";
 import { google } from "googleapis";
 import { createClient } from "@supabase/supabase-js";
 import cors from "cors";
+import helmet from "helmet";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import crypto from "crypto";
 import multer from "multer";
 import dotenv from "dotenv";
 import fs from "fs";
@@ -18,7 +22,10 @@ import { classifyPublishError } from "./src/lib/classifyPublishError";
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+// FIX (free Fly.io redeploy): jangan hardcode 3000 — Fly/Railway/Render
+// menyuntik port lewat env PORT dan healthcheck ke port itu. Kalau tetap
+// 3000, healthcheck gagal dan deploy dianggap mati.
+const PORT = Number(process.env.PORT || 3000);
 const upload = multer({ dest: 'uploads/' });
 
 // Supabase Admin Client
@@ -44,8 +51,35 @@ if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
   );
 }
 
-app.use(cors());
-app.use(express.json());
+app.disable("x-powered-by");
+app.use(helmet());
+
+// P0 (C1/M1): CORS same-origin only — origin from env APP_URL
+// (fallback: the Fly production URL), credentials allowed so the
+// httpOnly session cookie is sent. In dev, localhost origins are allowed.
+// Requests without an Origin header (curl, server-to-server bot) pass.
+const APP_ORIGIN = process.env.APP_URL || "https://clipforge-ai.fly.dev";
+app.use(
+  cors({
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      if (origin === APP_ORIGIN) return cb(null, true);
+      if (process.env.NODE_ENV !== "production") {
+        try {
+          const u = new URL(origin);
+          if (u.hostname === "localhost" || u.hostname === "127.0.0.1") {
+            return cb(null, true);
+          }
+        } catch {
+          /* fall through to deny */
+        }
+      }
+      cb(new Error("Not allowed by CORS"));
+    },
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: '1mb' })); // 1mb safety net: captions + small thumbs must never 413
 
 // --- Safety Guard Middleware ---
 const PLATFORM_SAFETY_NOTICE = "Safety mode enabled: ClipForge can publish and analyze content, but cannot delete content from your social accounts.";
@@ -64,6 +98,234 @@ app.use("/api/*", (req, res, next) => {
   next();
 });
 
+// --- Owner auth (P0, C2) ---------------------------------------------------
+// Single-owner email+password login (user decision 2026-12-03 01:42 WIB:
+// email + password only, NO WA, NO OTP). Session = JWT HS256 in an
+// httpOnly cookie (SameSite=Lax, Secure in production, 7 days).
+// AUTH_JWT_SECRET comes from env; if it is empty the auth endpoints and
+// every protected endpoint fail closed with 503 — NEVER generate a random
+// secret at runtime (the Fly trial restarts ~every 5 min and would kill
+// all sessions). Users live in table `app_users` (see supabase-p0-auth.sql);
+// the server reads/writes it with the service-role client (bypasses RLS).
+// OAuth `state` verification is NOT done here — that is P1 (audit H3).
+const AUTH_JWT_SECRET = process.env.AUTH_JWT_SECRET || "";
+const AUTH_COOKIE = "clipforge_session";
+const SESSION_MAX_AGE_S = 7 * 24 * 3600; // 7 days
+const OWNER_EMAIL = (process.env.OWNER_EMAIL || "sanhadsgn@gmail.com").toLowerCase();
+// Dummy hash for constant-time login failure when the user does not exist
+// (avoids user-enumeration via timing). Not a credential.
+const DUMMY_HASH = bcrypt.hashSync("clipforge-dummy-password-never-used", 10);
+
+function parseCookies(req: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  const header = req.headers?.cookie;
+  if (typeof header !== "string") return out;
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+
+function setAuthCookie(res: any, token: string) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader(
+    "Set-Cookie",
+    `${AUTH_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_S}${secure}`
+  );
+}
+
+function clearAuthCookie(res: any) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader(
+    "Set-Cookie",
+    `${AUTH_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`
+  );
+}
+
+function signSession(user: { id: string; email: string }): string {
+  return jwt.sign({ sub: user.id, email: user.email }, AUTH_JWT_SECRET, {
+    algorithm: "HS256",
+    expiresIn: SESSION_MAX_AGE_S,
+  });
+}
+
+function verifySession(token: string): { id: string; email: string } | null {
+  try {
+    const payload: any = jwt.verify(token, AUTH_JWT_SECRET, { algorithms: ["HS256"] });
+    if (!payload || typeof payload.sub !== "string" || typeof payload.email !== "string") {
+      return null;
+    }
+    return { id: payload.sub, email: payload.email };
+  } catch {
+    return null;
+  }
+}
+
+// /api/* paths that do NOT need a session. Everything else under /api/*
+// requires one. /api/v1/* is excluded here because it has its own auth
+// (X-API-Key via requireApiKey, mounted below) — the clipper bot has no
+// cookie and must keep working.
+const PUBLIC_API_PATHS = new Set([
+  "/api/health",
+  "/api/auth/register",
+  "/api/auth/login",
+  "/api/auth/logout",
+  "/api/auth/google/callback",
+  "/api/auth/tiktok/callback",
+  "/api/auth/instagram/callback",
+  "/api/auth/facebook-reels/callback",
+  // Deleted route: let it fall through to the JSON 404 handler so it
+  // answers 404 for everyone instead of leaking (via 401) that auth
+  // would have applied here.
+  "/api/diagnostics",
+]);
+
+function requireAuth(req: any, res: any, next: any) {
+  const p: string = req.path || "";
+  if (!p.startsWith("/api/")) return next();
+  if (p.startsWith("/api/v1/")) return next();
+  if (PUBLIC_API_PATHS.has(p)) return next();
+  if (!AUTH_JWT_SECRET) {
+    return res.status(503).json({ error: "Auth is not configured" });
+  }
+  const session = verifySession(parseCookies(req)[AUTH_COOKIE] || "");
+  if (!session) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  req.user = session;
+  next();
+}
+
+app.use(requireAuth);
+
+// --- Auth endpoints ---------------------------------------------------------
+
+// POST /api/auth/register — first (and only) owner self-registers.
+// Only the OWNER_EMAIL address may register, and only while no owner
+// exists yet. No dummy password, no hardcoded password anywhere.
+app.post("/api/auth/register", async (req, res) => {
+  if (!AUTH_JWT_SECRET) {
+    return res.status(503).json({ error: "Auth is not configured" });
+  }
+  const body: any = req.body || {};
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: "Invalid email address" });
+  }
+  if (password.length < 10 || password.length > 128) {
+    return res.status(400).json({ error: "Password must be 10-128 characters" });
+  }
+  if (email !== OWNER_EMAIL) {
+    return res.status(403).json({ error: "Registration is closed" });
+  }
+  if (!supabase) {
+    return res.status(503).json({ error: "Auth storage unavailable" });
+  }
+  try {
+    const { data: existing, error } = await supabase
+      .from("app_users")
+      .select("id")
+      .limit(1);
+    if (error) throw error;
+    if (existing && existing.length > 0) {
+      return res.status(403).json({ error: "Registration is closed" });
+    }
+    const passwordHash = await bcrypt.hash(password, 12);
+    const { data: created, error: insertError } = await supabase
+      .from("app_users")
+      .insert({ email, password_hash: passwordHash })
+      .select("id, email")
+      .single();
+    if (insertError) throw insertError;
+    setAuthCookie(res, signSession({ id: created.id, email: created.email }));
+    res.status(201).json({ email: created.email });
+  } catch (e: any) {
+    console.error("[auth/register] storage error:", e?.message || e);
+    res.status(503).json({ error: "Auth storage unavailable" });
+  }
+});
+
+// Login rate limit: 5 failed attempts / 15 min per IP+email, then 429.
+// In-memory by design (single owner, single process); resets on success.
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 5;
+const loginFailures = new Map<string, { count: number; firstAt: number }>();
+
+// POST /api/auth/login — email + password, bcrypt compare.
+app.post("/api/auth/login", async (req, res) => {
+  if (!AUTH_JWT_SECRET) {
+    return res.status(503).json({ error: "Auth is not configured" });
+  }
+  const body: any = req.body || {};
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!email || !password) {
+    return res.status(400).json({ error: "Email and password are required" });
+  }
+  const rateKey = `${req.ip || "unknown"}:${email}`;
+  const now = Date.now();
+  const entry = loginFailures.get(rateKey);
+  if (entry && entry.count >= LOGIN_MAX_FAILURES && now - entry.firstAt < LOGIN_WINDOW_MS) {
+    return res.status(429).json({ error: "Too many failed attempts. Try again later." });
+  }
+  if (entry && now - entry.firstAt >= LOGIN_WINDOW_MS) loginFailures.delete(rateKey);
+  const recordFailure = () => {
+    const cur = loginFailures.get(rateKey);
+    if (!cur || now - cur.firstAt >= LOGIN_WINDOW_MS) {
+      loginFailures.set(rateKey, { count: 1, firstAt: now });
+    } else {
+      cur.count += 1;
+    }
+  };
+  if (!supabase) {
+    return res.status(503).json({ error: "Auth storage unavailable" });
+  }
+  try {
+    const { data: user, error } = await supabase
+      .from("app_users")
+      .select("id, email, password_hash")
+      .eq("email", email)
+      .single();
+    // PostgREST "no rows" for .single() is code PGRST116 — that is the
+    // only error that means "unknown user" (→ 401, dummy compare). Any
+    // other error is a storage failure (→ 503, fail closed), never a 401.
+    if (error && error.code !== "PGRST116") throw error;
+    if (error || !user) {
+      await bcrypt.compare(password, DUMMY_HASH);
+      recordFailure();
+      return res.status(401).json({ error: "Invalid email or password" });
+    }
+    const ok = await bcrypt.compare(password, user.password_hash);
+    if (!ok) {
+      recordFailure();
+      return res.status(401).json({ error: "Invalid email or password" });
+    }
+    loginFailures.delete(rateKey);
+    setAuthCookie(res, signSession({ id: user.id, email: user.email }));
+    res.json({ email: user.email });
+  } catch (e: any) {
+    console.error("[auth/login] storage error:", e?.message || e);
+    res.status(503).json({ error: "Auth storage unavailable" });
+  }
+});
+
+// POST /api/auth/logout — clears the session cookie.
+app.post("/api/auth/logout", (_req, res) => {
+  clearAuthCookie(res);
+  res.json({ success: true });
+});
+
+// GET /api/auth/me — session probe for the AppShell route guard.
+// Returns only the email, never the user id or anything else.
+app.get("/api/auth/me", (req: any, res) => {
+  const user = req.user as { email: string } | undefined;
+  if (!user) return res.status(401).json({ error: "Unauthorized" });
+  res.json({ email: user.email });
+});
+
 // --- Scheduler Logic ---
 
 function isValidIsoDate(val: unknown): boolean {
@@ -72,17 +334,218 @@ function isValidIsoDate(val: unknown): boolean {
   return Number.isFinite(d.getTime());
 }
 
+// --- Publish serialization + stuck-row recovery ---------------------------
+// ROOT CAUSE (2026-12-02, Fly logs): Fly.io trial machines stop 5 min after
+// start ("Trial machine stopping. To run for longer than 5m0s, add a credit
+// card"). POST /api/v1/publish mode=now used to fire one publishContent
+// worker per row concurrently — 6 workers for one 40+ MB video — and the
+// machine SIGINT killed them all mid-publish, leaving rows stuck in
+// 'uploading' forever (the scheduler only picks up 'queued' rows).
+//
+// Two guards fix it:
+//   1. enqueuePublish(): every publishContent run goes through one
+//      in-process promise chain, so at most ONE publish runs at a time
+//      (scheduler loop, Publish Now endpoint, API mode=now alike).
+//   2. recoverStuckUploads(): each scheduler tick re-queues orphaned
+//      'uploading' rows so they get another chance inside a fresh
+//      5-minute machine window instead of rotting forever.
+//   3. tryStartPublish() + staggered scheduled_at (user 2026-12-02
+//      15:24 + 15:26 WIB): publishes to different accounts of one video
+//      are spaced STAGGER_MINUTES (10) apart — each lands on its own
+//      machine generation and finishes before the 5-minute kill — and a
+//      publish only starts when the machine still has >= 2 min of life
+//      left (process.uptime() is a proxy for machine age; the server
+//      boots with the machine). mode=now never fires a publish directly
+//      anymore: it creates rows with staggered scheduled_at and the
+//      scheduler fires them through the gate.
+//
+// NOTE on staleness: scheduled_uploads has NO updated_at column, so
+// staleness is judged from scheduled_at. A row still 'uploading' 30+ min
+// after its scheduled time cannot be a live publish: the trial kills the
+// machine <=5 min after it starts, and the 1-min scheduler picks due rows
+// up within ~1 min. The only theoretical overlap is a row publish-now'd
+// long after its scheduled_at — that one is retried manually from the UI.
+
+// One-video test scope (user 2026-12-02): only the designated test video
+// may auto-post/recover. Stuck rows for any other video are LEFT ALONE
+// here — the user deletes them by hand from the queue (mass delete), so
+// recovery must not mark them failed (a failed row cannot be deleted
+// through the API) and must not re-post them either.
+const RECOVERY_DESIGNATED_TITLE = "Bang Upi emang legend!";
+const RECOVERY_STALE_MINUTES = 30;
+const RECOVERY_MAX_RETRIES = 3;
+
+// 10-minute stagger between publish starts (user 2026-12-02 15:26 WIB:
+// "gap must not be tight — 10 minutes is still fine", e.g. FB 10:00,
+// TikTok 10:10, YouTube 10:20). The spacing is enforced in TWO places:
+//   (a) scheduled_at — mode=now inserts rows 10 min apart and recovery
+//       re-queues them 10 min apart. This survives machine restarts
+//       (it lives in Supabase), so it is the primary enforcement.
+//   (b) tryStartPublish() — an in-memory gate for rows that become due
+//       together for other reasons (two videos scheduled at once, a
+//       manual Publish Now). It resets on machine restart, so across a
+//       restart two starts can land ~5.5 min apart — still a fresh
+//       machine generation, which is what the gap is for.
+const STAGGER_MINUTES = 10;
+const STAGGER_MS = STAGGER_MINUTES * 60 * 1000;
+const MACHINE_LIFE_SECONDS = 300; // Fly trial kills the machine at 5 min
+const PUBLISH_MIN_REMAINING_SECONDS = 120; // don't start with <2 min left
+let lastPublishStartedAt = 0; // ms epoch of the last publishContent start
+
+// Returns null when a publish may start now, else the reason it must
+// wait. Never blocks — callers leave the row queued and retry on a
+// later scheduler tick.
+function publishGateReason(): string | null {
+  const now = Date.now();
+  if (lastPublishStartedAt > 0) {
+    const sinceLast = now - lastPublishStartedAt;
+    if (sinceLast < STAGGER_MS) {
+      const waitMin = Math.ceil((STAGGER_MS - sinceLast) / 60000);
+      return `stagger: last publish started ${Math.floor(sinceLast / 60000)}m ago, next slot in ~${waitMin}m`;
+    }
+  }
+  const remaining = MACHINE_LIFE_SECONDS - process.uptime();
+  if (remaining < PUBLISH_MIN_REMAINING_SECONDS) {
+    return `machine-life: ~${Math.max(0, Math.round(remaining))}s of machine life left, need ${PUBLISH_MIN_REMAINING_SECONDS}s — waiting for the next machine`;
+  }
+  return null;
+}
+
+// Start a publish if the stagger/machine-life gate allows it, else return
+// { deferred } (caller leaves the row queued). Sets the stagger clock at
+// START so the 10-minute gap is measured between publish starts.
+function tryStartPublish(uploadItem: any): { run: Promise<void> } | { deferred: string } {
+  const reason = publishGateReason();
+  if (reason !== null) {
+    console.log(`[STAGGER] Deferring ${uploadItem.id} (${uploadItem.platform}): ${reason}.`);
+    return { deferred: reason };
+  }
+  lastPublishStartedAt = Date.now();
+  return { run: enqueuePublish(uploadItem) };
+}
+
+// Shared staleness check for 'uploading' rows (recovery + delete): a row
+// still 'uploading' 30+ min after its scheduled time cannot be a live
+// publish (see the note above recoverStuckUploads). Used to decide
+// whether a stuck row may be re-queued OR deleted. A row inside the
+// window may still be actively publishing — never touch it.
+function isStaleUploadRow(row: { status?: string; scheduled_at?: string }): boolean {
+  if (row.status !== "uploading") return false;
+  if (!isValidIsoDate(row.scheduled_at)) return false;
+  return new Date(row.scheduled_at as string).getTime() < Date.now() - RECOVERY_STALE_MINUTES * 60 * 1000;
+}
+
+let publishChain: Promise<void> = Promise.resolve();
+function enqueuePublish(uploadItem: any): Promise<void> {
+  const run = publishChain.then(() => publishContent(uploadItem));
+  // Keep the chain alive even if this publish throws (publishContent
+  // catches internally, but never let one failure stall the queue).
+  publishChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+async function recoverStuckUploads(): Promise<void> {
+  if (!supabase) return;
+  const cutoff = new Date(Date.now() - RECOVERY_STALE_MINUTES * 60 * 1000).toISOString();
+  const { data: stuck, error } = await supabase
+    .from("scheduled_uploads")
+    .select("id, platform, account_id, title, video_url, status, retry_count, last_error, scheduled_at")
+    .eq("status", "uploading")
+    .lt("scheduled_at", cutoff);
+  if (error) {
+    console.error("[RECOVERY] Stuck-row query failed:", error.message);
+    return;
+  }
+  if (!stuck || stuck.length === 0) return;
+  console.log(`[RECOVERY] Found ${stuck.length} stuck 'uploading' row(s) (scheduled >${RECOVERY_STALE_MINUTES}m ago).`);
+
+  const { data: accounts } = await supabase
+    .from("connected_accounts")
+    .select("id")
+    .eq("status", "active");
+  const activeIds = new Set(((accounts || []) as any[]).map((a: any) => a.id));
+
+  // Deterministic slot order for the re-queue (user's example: FB, then
+  // TikTok, then YouTube). Each re-queued row gets its own 10-minute
+  // slot so the publishes land on separate machine generations.
+  const PLATFORM_ORDER = ["facebook_reels", "tiktok", "youtube", "instagram"];
+  (stuck as any[]).sort(
+    (a: any, b: any) => PLATFORM_ORDER.indexOf(a.platform) - PLATFORM_ORDER.indexOf(b.platform)
+  );
+  let slot = 0;
+
+  for (const row of stuck as any[]) {
+    try {
+      // Not the designated test video: leave it alone. The user deletes
+      // these by hand from the queue (mass delete); recovery neither
+      // re-posts them nor marks them failed, so they stay deletable.
+      if (row.title !== RECOVERY_DESIGNATED_TITLE) {
+        console.log(`[RECOVERY] Leaving ${row.id} (${row.platform} — ${row.title}): not the designated test video.`);
+        continue;
+      }
+      // Designated video, but the account was unbound: fail it, never retry.
+      if (!activeIds.has(row.account_id)) {
+        await supabase.from("scheduled_uploads").update({
+          status: "failed",
+          last_error: "Account unbound — skipped by recovery",
+        }).eq("id", row.id);
+        console.log(`[RECOVERY] Skipped ${row.id} (${row.platform}): account unbound.`);
+        await handleVideoTerminalState(row.video_url).catch(() => {});
+        continue;
+      }
+      // A previous attempt already failed permanently: leave it alone.
+      if (row.last_error) {
+        const classified = classifyPublishError(new Error(row.last_error));
+        if (classified.category === "NON_RETRYABLE") {
+          console.log(`[RECOVERY] Leaving ${row.id}: last error is non-retryable (${classified.reason}).`);
+          continue;
+        }
+      }
+      // Out of attempts: fail it so it stops cycling forever.
+      if ((row.retry_count || 0) >= RECOVERY_MAX_RETRIES) {
+        await supabase.from("scheduled_uploads").update({
+          status: "failed",
+          last_error: `${row.last_error || "Publish timed out (server stopped mid-publish)"} — retries exhausted`,
+        }).eq("id", row.id);
+        console.log(`[RECOVERY] Exhausted ${row.id} (${row.platform}): retries used up, marking failed.`);
+        await handleVideoTerminalState(row.video_url).catch(() => {});
+        continue;
+      }
+      // Recover: back to queued for the scheduler to pick up, in its own
+      // 10-minute slot (slot 0 = now, slot 1 = +10m, slot 2 = +20m...).
+      // retry_count is NOT bumped here — publishContent bumps it when it
+      // actually runs, so the max-retries budget counts real attempts only.
+      const slotAt = new Date(Date.now() + slot * STAGGER_MS).toISOString();
+      slot++;
+      await supabase.from("scheduled_uploads").update({
+        status: "queued",
+        scheduled_at: slotAt,
+      }).eq("id", row.id);
+      console.log(`[RECOVERY] Re-queued ${row.id} (${row.platform} — ${row.title}) for retry at ${slotAt}.`);
+    } catch (e: any) {
+      console.error(`[RECOVERY] Failed on row ${row.id}:`, e?.message || e);
+    }
+  }
+}
+
 async function processScheduledUploads() {
   if (!supabase) return;
 
   console.log(`[SCHEDULER] Checking for queued uploads at ${new Date().toISOString()}...`);
+
+  // Self-heal rows orphaned by a dead machine before picking up new work.
+  // Never throws — a recovery failure must not break the scheduler tick.
+  await recoverStuckUploads().catch((e: any) =>
+    console.error("[RECOVERY] Unexpected error:", e?.message || e)
+  );
 
   try {
     const { data: uploads, error } = await supabase
       .from("scheduled_uploads")
       .select("*")
       .eq("status", "queued")
-      .lte("scheduled_at", new Date().toISOString());
+      .lte("scheduled_at", new Date().toISOString())
+      .order("scheduled_at", { ascending: true });
 
     if (error) {
       if (error.code === '42P01' || error.code === 'PGRST205') { // PostgreSQL error or PostgREST schema cache error
@@ -107,7 +570,14 @@ async function processScheduledUploads() {
     console.log(`[SCHEDULER] Found ${validUploads.length} items to process.`);
 
     for (const upload of validUploads) {
-      await publishContent(upload);
+      // Serialized through the publish mutex — never run two publishes
+      // concurrently on a 5-minute trial machine — and gated by the
+      // 10-minute stagger: if the gate says not yet, stop the tick and
+      // leave the remaining rows queued for a later tick (their
+      // scheduled_at is already in the past, the gate is the clock now).
+      const attempt = tryStartPublish(upload);
+      if ("deferred" in attempt) break;
+      await attempt.run;
     }
   } catch (err: any) {
     console.error("[SCHEDULER] Error in scheduler loop:", err.message || "Unknown error");
@@ -324,7 +794,7 @@ async function publishContent(uploadItem: any) {
     await supabase.from("scheduled_uploads").update({
       status: "failed",
       last_error: "Please upload a real video file first.",
-    }).eq("id", uploadItem.id);
+    }).eq("id", uploadItem.id).in("status", ["queued", "failed"]);
 
     if (uploadItem.content_id) {
       await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
@@ -332,13 +802,34 @@ async function publishContent(uploadItem: any) {
     return;
   }
 
+  // Atomically CLAIM the row before doing any work: only a queued/failed
+  // row can start publishing. If another worker (the other machine's
+  // scheduler, a queued Publish Now, an API mode=now call) already
+  // claimed it, this update touches 0 rows and we bail — the same video
+  // is never published twice to the same account. This also makes the
+  // recovery safe: a row re-queued while a worker is mid-publish cannot
+  // be claimed until that worker finishes.
+  let claimed = false;
   try {
-    // 1. Update status to uploading
-    await supabase.from("scheduled_uploads").update({ 
+    const { data: claimedRows, error: claimError } = await supabase.from("scheduled_uploads").update({
       status: "uploading",
       retry_count: (uploadItem.retry_count || 0) + 1
-    }).eq("id", uploadItem.id);
+    }).eq("id", uploadItem.id).in("status", ["queued", "failed"]).select("id");
+    if (claimError) {
+      console.error(`[PUBLISH] Claim query failed for ${uploadItem.id}:`, claimError.message);
+      return;
+    }
+    claimed = Array.isArray(claimedRows) && claimedRows.length > 0;
+  } catch (e: any) {
+    console.error(`[PUBLISH] Claim failed for ${uploadItem.id}:`, e?.message || e);
+    return;
+  }
+  if (!claimed) {
+    console.log(`[PUBLISH] Skipping ${uploadItem.id}: row already claimed or terminal — not double-publishing.`);
+    return;
+  }
 
+  try {
     let result;
     if (uploadItem.platform === 'youtube') {
       result = await publishToYouTube(uploadItem);
@@ -358,6 +849,13 @@ async function publishContent(uploadItem: any) {
       publish_result: result,
       last_error: null
     }).eq("id", uploadItem.id);
+
+    // Terminal-state handler: one Telegram summary when all sibling rows
+    // are done, plus storage auto-delete when all published. Best effort —
+    // a failure here never fails the publish.
+    await handleVideoTerminalState(uploadItem.video_url).catch((e: any) =>
+      console.error("[PUBLISH] Terminal-state handler failed:", e?.message || e)
+    );
 
     // Debug: log persisted publish_result for Facebook Reels / Instagram
     // so operators can verify permalink_url propagation in Railway logs.
@@ -416,6 +914,14 @@ async function publishContent(uploadItem: any) {
       last_error: err.message,
       retry_count: currentRetries + 1
     }).eq("id", uploadItem.id);
+
+    // A permanently failed row can also be the last one for its video:
+    // send the batched Telegram summary once every sibling row is terminal.
+    if (isPermanentFailure) {
+      await handleVideoTerminalState(uploadItem.video_url).catch((e: any) =>
+        console.error("[PUBLISH] Terminal-state handler failed:", e?.message || e)
+      );
+    }
 
     if (uploadItem.content_id && isPermanentFailure) {
       await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
@@ -717,18 +1223,28 @@ function planTikTokChunks(videoSize: number): TikTokChunkPlan {
 }
 
 /**
- * Download a video from Supabase Storage (or any HTTPS URL) into memory.
- * Returns the full bytes plus the resolved Content-Type. We use this for
- * the FILE_UPLOAD push to TikTok — the server is the only party that ever
- * touches the bytes, so TikTok never resolves the source URL and no domain
- * ownership is ever checked. Fails fast if the response isn't 2xx, isn't
- * a video MIME, exceeds the configured ceiling, or the body is missing.
+ * Download a video from Supabase Storage (or any HTTPS URL) to a temp file
+ * on disk and return the path + size + content type. We deliberately do NOT
+ * buffer the bytes in RAM: on the free 256MB Fly machine a 24MB video held
+ * in a Buffer (plus a second copy inside the uploader) OOM-killed node.
+ * Callers MUST delete the returned filePath when done (finally block).
+ * Used for the FILE_UPLOAD push to TikTok and the resumable upload to
+ * Facebook Reels — the server is the only party that ever touches the
+ * bytes, so TikTok never resolves the source URL and no domain ownership
+ * is ever checked. Fails fast if the URL isn't https, the response isn't
+ * 2xx, isn't a video MIME, exceeds the configured ceiling, or the body is
+ * missing.
  */
-async function downloadVideoBytes(
+async function downloadVideoToDisk(
   url: string,
   itemId: string
-): Promise<{ bytes: Buffer; contentType: string }> {
-  console.log(`[PUBLISH] [TikTok] ${itemId} downloading source bytes from ${url}`);
+): Promise<{ filePath: string; contentType: string; size: number }> {
+  if (typeof url !== 'string' || !url.startsWith('https://')) {
+    throw new Error('Video download requires a public https:// URL');
+  }
+  const safeId = String(itemId).replace(/[^a-zA-Z0-9-_]/g, '');
+  const tmpPath = `uploads/dl-${safeId}-${Date.now()}-${Math.random().toString(36).substring(2, 8)}.tmp`;
+  console.log(`[PUBLISH] ${itemId} downloading source video to disk: ${tmpPath}`);
   const res = await fetch(url);
   if (!res.ok) {
     throw new Error(
@@ -738,17 +1254,28 @@ async function downloadVideoBytes(
   const declaredLen = Number(res.headers.get('content-length') || '0');
   if (declaredLen && declaredLen > TIKTOK_MAX_VIDEO_SIZE) {
     throw new Error(
-      `Video too large for TikTok upload: ${declaredLen} bytes (limit ${TIKTOK_MAX_VIDEO_SIZE}).`
+      `Video too large: ${declaredLen} bytes (limit ${TIKTOK_MAX_VIDEO_SIZE}).`
     );
   }
-  const arrayBuf = await res.arrayBuffer();
-  const bytes = Buffer.from(arrayBuf);
-  if (bytes.length === 0) {
+  if (!res.body) {
+    throw new Error('Fetched video from storage but body was missing');
+  }
+  await new Promise<void>((resolve, reject) => {
+    const ws = fs.createWriteStream(tmpPath);
+    (res.body as any).pipe(ws);
+    ws.on('finish', resolve);
+    ws.on('error', reject);
+    (res.body as any).on('error', reject);
+  });
+  const size = fs.statSync(tmpPath).size;
+  if (size === 0) {
+    try { fs.unlinkSync(tmpPath); } catch { /* best effort */ }
     throw new Error('Fetched video from storage but body was empty');
   }
-  if (bytes.length > TIKTOK_MAX_VIDEO_SIZE) {
+  if (size > TIKTOK_MAX_VIDEO_SIZE) {
+    try { fs.unlinkSync(tmpPath); } catch { /* best effort */ }
     throw new Error(
-      `Video too large for TikTok upload: ${bytes.length} bytes (limit ${TIKTOK_MAX_VIDEO_SIZE}).`
+      `Video too large: ${size} bytes (limit ${TIKTOK_MAX_VIDEO_SIZE}).`
     );
   }
   // TikTok's FILE_UPLOAD requires Content-Type: video/mp4 on each PUT.
@@ -758,21 +1285,22 @@ async function downloadVideoBytes(
   const declared = (res.headers.get('content-type') || '').toLowerCase();
   const contentType = declared.startsWith('video/') ? declared : 'video/mp4';
   console.log(
-    `[PUBLISH] [TikTok] ${itemId} fetched ${bytes.length} bytes (Content-Type: ${contentType})`
+    `[PUBLISH] ${itemId} downloaded ${size} bytes to disk (Content-Type: ${contentType})`
   );
-  return { bytes, contentType };
+  return { filePath: tmpPath, contentType, size };
 }
 
 /**
- * PUT all chunks of the video buffer to TikTok's signed upload_url. Performs
- * a single PUT for total_chunk_count === 1, otherwise iterates per-chunk
- * with the required Content-Range header. Throws on any non-2xx response so
- * the caller surfaces the failure into last_error rather than silently
- * marking the queue row published.
+ * PUT all chunks of the video file to TikTok's signed upload_url, streaming
+ * each chunk straight from disk. Performs a single PUT for
+ * total_chunk_count === 1, otherwise iterates per-chunk with the required
+ * Content-Range header. Throws on any non-2xx response so the caller
+ * surfaces the failure into last_error rather than silently marking the
+ * queue row published. Never loads the file into RAM.
  */
 async function uploadBytesToTikTok(
   uploadUrl: string,
-  bytes: Buffer,
+  filePath: string,
   contentType: string,
   plan: TikTokChunkPlan,
   itemId: string
@@ -791,7 +1319,7 @@ async function uploadBytesToTikTok(
         'Content-Length': String(videoSize),
         'Content-Range': `bytes 0-${videoSize - 1}/${videoSize}`,
       },
-      body: bytes,
+      body: fs.createReadStream(filePath) as any,
     });
     if (!putRes.ok) {
       const text = await putRes.text().catch(() => '');
@@ -809,19 +1337,19 @@ async function uploadBytesToTikTok(
     const isLast = i === totalChunkCount - 1;
     const start = i * chunkSize;
     const end = isLast ? videoSize - 1 : start + chunkSize - 1;
-    const slice = bytes.subarray(start, end + 1);
+    const chunkLen = end - start + 1;
     console.log(
       `[PUBLISH] [TikTok] ${itemId} PUT ${i + 1}/${totalChunkCount} -> ` +
-        `bytes ${start}-${end}/${videoSize} (${slice.length} bytes)`
+        `bytes ${start}-${end}/${videoSize} (${chunkLen} bytes)`
     );
     const putRes = await fetch(uploadUrl, {
       method: 'PUT',
       headers: {
         'Content-Type': contentType,
-        'Content-Length': String(slice.length),
+        'Content-Length': String(chunkLen),
         'Content-Range': `bytes ${start}-${end}/${videoSize}`,
       },
-      body: slice,
+      body: fs.createReadStream(filePath, { start, end }) as any,
     });
     if (!putRes.ok) {
       const text = await putRes.text().catch(() => '');
@@ -887,6 +1415,13 @@ async function publishToTikTok(item: any) {
   // creator_info/query reports as available). We're still pre-audit, so we
   // hardcode SELF_ONLY here — the post is a real Direct Post visible to the
   // creator on their own profile, just not to the public.
+  // NOTE (JANGAN DIUBAH SEMBARANGAN): SELF_ONLY ini SENGAJA, bukan bug.
+  // Sampai aplikasi TikTok lolos audit/review TikTok, video TIDAK BISA
+  // publik — ganti ke PUBLIC_EVERYONE / FOLLOWERS sebelum audit lolos hanya
+  // bikin publish gagal (error unaudited_client_can_only_post_to_private).
+  // Setelah audit lolos, baru longgarkan ke negosiasi `allowed` di bawah.
+  // Sambil menunggu audit, alternatif tanpa audit: pakai mode draft/inbox
+  // (scope video.upload) — lihat FREE_DEPLOY_NOTES.md.
   // We still log creator_info's privacy_level_options for diagnostics, but
   // we deliberately do NOT use them to pick the level. Once the app passes
   // TikTok review, this can be relaxed back to negotiating against `allowed`.
@@ -908,14 +1443,16 @@ async function publishToTikTok(item: any) {
   //    cannot host the TikTok verification signature file).
   const caption = buildTikTokCaption(item);
 
-  // 4a. Pull the bytes from Supabase Storage into memory before we init,
-  //     so we know the exact video_size to declare. Supabase Storage URLs
-  //     are public per PR #12; this is a server-to-server fetch.
-  const { bytes: videoBytes, contentType: videoContentType } = await downloadVideoBytes(
+  // 4a. Download the video to a temp file on disk (NOT into RAM — a 24MB
+  //     video buffered in memory OOM-killed the 256MB server) before we
+  //     init, so we know the exact video_size to declare. Supabase Storage
+  //     URLs are public per PR #12; this is a server-to-server fetch.
+  //     The temp file is deleted right after the PUT in 4b (finally).
+  const { filePath: videoFilePath, contentType: videoContentType, size: videoSize } = await downloadVideoToDisk(
     videoUrl,
     item.id
   );
-  const plan = planTikTokChunks(videoBytes.length);
+  const plan = planTikTokChunks(videoSize);
   console.log(
     `[PUBLISH] [TikTok] ${item.id} chunk plan -> video_size=${plan.videoSize}, ` +
       `chunk_size=${plan.chunkSize}, total_chunk_count=${plan.totalChunkCount}`
@@ -965,6 +1502,13 @@ async function publishToTikTok(item: any) {
     // error code only fires for source=PULL_FROM_URL, which we no longer use.
     const code = initErr?.code || `http_${initRes.status}`;
     const message = initErr?.message || 'Unknown TikTok init error';
+    if (code === 'unaudited_client_can_only_post_to_private_accounts') {
+      throw new Error(
+        `TikTok publish failed: ${code} - App TikTok belum lolos audit dan akun tujuan masih publik. ` +
+        `Solusi: set akun TikTok ke Private sementara (Profile > Settings > Privacy > Private account), lalu Retry — ` +
+        `video ter-post sebagai private dan bisa diubah ke Public di aplikasi TikTok. Atau tunggu audit production lolos.`
+      );
+    }
     throw new Error(`TikTok publish failed: ${code} - ${message}`);
   }
 
@@ -979,14 +1523,18 @@ async function publishToTikTok(item: any) {
 
   // 4b. PUT the bytes directly to TikTok. On any non-2xx, throw — we never
   //     mark the row published if the bytes didn't reach TikTok.
+  //     The temp file is deleted afterwards either way — the status poll
+  //     in step 5 doesn't need the bytes.
   try {
-    await uploadBytesToTikTok(uploadUrl, videoBytes, videoContentType, plan, item.id);
+    await uploadBytesToTikTok(uploadUrl, videoFilePath, videoContentType, plan, item.id);
   } catch (uploadErr: any) {
     console.error(
       `[PUBLISH] [TikTok] ${item.id} FILE_UPLOAD PUT failed (publish_id=${publishId}):`,
       uploadErr?.message || uploadErr
     );
     throw uploadErr;
+  } finally {
+    try { fs.unlinkSync(videoFilePath); } catch { /* best effort */ }
   }
   console.log(
     `[PUBLISH] [TikTok] ${item.id} FILE_UPLOAD complete -> publish_id=${publishId}, ` +
@@ -1324,17 +1872,13 @@ async function publishToFacebookReels(item: any) {
   const captionParts = [title, description, tagLine].filter(Boolean);
   const caption = captionParts.join('\n\n').trim().slice(0, 2200);
 
-  // 4. Download the video bytes from Supabase Storage (or any public URL)
+  // 4. Download the video to a temp file on disk (NOT into RAM — a 24MB
+  //    video buffered in memory OOM-killed the 256MB server). Deleted via
+  //    cleanupVideo() at every exit after this point.
   console.log(`[PUBLISH] [FacebookReels] ${item.id} downloading video from ${videoUrl}`);
-  const videoRes = await fetch(videoUrl);
-  if (!videoRes.ok) {
-    throw new Error(`Failed to fetch video from storage: HTTP ${videoRes.status}`);
-  }
-  const videoBuffer = Buffer.from(await videoRes.arrayBuffer());
-  if (videoBuffer.length === 0) {
-    throw new Error('Fetched video from storage but body was empty');
-  }
-  console.log(`[PUBLISH] [FacebookReels] ${item.id} downloaded ${videoBuffer.length} bytes`);
+  const { filePath: videoFilePath, size: videoSize } = await downloadVideoToDisk(videoUrl, item.id);
+  const cleanupVideo = () => { try { fs.unlinkSync(videoFilePath); } catch { /* best effort */ } };
+  console.log(`[PUBLISH] [FacebookReels] ${item.id} downloaded ${videoSize} bytes to disk`);
 
   // 5. Start upload session
   //    POST /{page-id}/video_reels?upload_phase=start
@@ -1356,6 +1900,7 @@ async function publishToFacebookReels(item: any) {
   if (!startRes.ok || startData.error) {
     const errMsg = startData?.error?.message || `HTTP ${startRes.status}`;
     console.error(`[PUBLISH] [FacebookReels] ${item.id} start upload failed: ${errMsg}`);
+    cleanupVideo();
     throw new Error(`Facebook Reels start upload failed: ${errMsg}`);
   }
 
@@ -1390,7 +1935,7 @@ async function publishToFacebookReels(item: any) {
   }
   console.log(
     `[PUBLISH] [FacebookReels] ${item.id} POST ${uploadHostPath} ` +
-    `bytes=${videoBuffer.length} (Meta resumable upload)`
+    `bytes=${videoSize} (Meta resumable upload)`
   );
 
   const uploadRes = await fetch(uploadUrl, {
@@ -1398,10 +1943,17 @@ async function publishToFacebookReels(item: any) {
     headers: {
       'Authorization': `OAuth ${pageAccessToken}`,
       'offset': '0',
-      'file_size': String(videoBuffer.length),
+      'file_size': String(videoSize),
+      // Meta's rupload validation REQUIRES either (Content-Length AND
+      // X-Entity-Length) or Transfer-Encoding alone. A stream body makes
+      // node-fetch send chunked Transfer-Encoding with NO Content-Length,
+      // which Meta rejects with HTTP 400 "Invalid Header format". Sending
+      // both length headers makes fetch use Content-Length (no chunking).
+      'Content-Length': String(videoSize),
+      'X-Entity-Length': String(videoSize),
       'Content-Type': 'application/octet-stream',
     },
-    body: videoBuffer,
+    body: fs.createReadStream(videoFilePath) as any,
   });
 
   const uploadBodyText = await uploadRes.text().catch(() => '');
@@ -1422,18 +1974,20 @@ async function publishToFacebookReels(item: any) {
       `[PUBLISH] [FacebookReels] ${item.id} binary upload failed:\n` +
       `  method=POST host=${uploadHostPath}\n` +
       `  status=${uploadRes.status}\n` +
-      `  size=${videoBuffer.length} bytes\n` +
+      `  size=${videoSize} bytes\n` +
       `  meta_error_type=${metaType}\n` +
       `  meta_error_code=${metaCode}\n` +
       `  meta_error_subcode=${metaSubcode}\n` +
       `  meta_error_message=${metaMsg}\n` +
       `  raw_body=${uploadBodyText.slice(0, 1000)}`
     );
+    cleanupVideo();
     throw new Error(
       `Facebook Reels video upload failed: HTTP ${uploadRes.status} ` +
       `(code=${metaCode}, type=${metaType}): ${metaMsg}`
     );
   }
+  cleanupVideo();
 
   if (uploadBodyJson && uploadBodyJson.success !== true) {
     console.warn(
@@ -1640,7 +2194,13 @@ app.get("/api/analytics/overview", async (req, res) => {
             }
         });
 
-        const snapshots = Object.values(latestSnapshots);
+        // Only real data ever counts: snapshots written with data_status 'mock'
+        // (invented numbers from the old refresh path) must never be summed
+        // or returned. 'real' and 'quota_limited' (stale real data) are the
+        // only statuses that may feed the Dashboard.
+        const snapshots = Object.values(latestSnapshots).filter(
+            (s: any) => s.data_status === 'real' || s.data_status === 'quota_limited'
+        );
         
         const overview = {
             totalViews: snapshots.reduce((acc, s) => acc + parseInt(s.total_views || '0'), 0),
@@ -1850,14 +2410,11 @@ app.post("/api/analytics/refresh", async (req, res) => {
                     }
                 }
             } else {
-                await supabase.from("platform_analytics_snapshots").insert({
-                    platform: account.platform,
-                    account_id: account.id,
-                    total_views: Math.floor(Math.random() * 50000),
-                    total_followers: Math.floor(Math.random() * 2000),
-                    data_status: 'mock'
-                });
-                refreshCount++;
+                // No real analytics fetch exists for this platform (no extra
+                // OAuth scopes are added for it). Never invent numbers: skip
+                // the account entirely so the Dashboard honestly shows "no
+                // data" instead of fake views. refreshCount is NOT incremented.
+                console.log(`[Analytics] Skipping ${account.platform} (${account.id}): no real fetch available, no snapshot written.`);
             }
         }
 
@@ -1946,8 +2503,189 @@ async function ensureVideoBucket() {
 
 const videoUpload = multer({
   dest: "uploads/",
-  limits: { fileSize: 500 * 1024 * 1024 },
+  // 100MB cap matches the documented limit for the free 256MB Fly machine.
+  limits: { fileSize: 100 * 1024 * 1024 },
 });
+
+// --- Publish completion: Telegram summary + storage auto-delete ------------
+// When ALL scheduled_uploads rows for one video_url reach a terminal state
+// (published or failed), exactly one summary is sent to the user's Telegram
+// DM and — only if every row published — the video file is deleted from
+// the Supabase 'videos' bucket (free tier is 1GB). One shared check covers
+// both, and it runs from publishContent(), so it fires for the 1-minute
+// scheduler AND for Publish Now / API publishes alike. Nothing here can
+// fail the publish: every step logs and continues.
+
+const TELEGRAM_API_BASE = "https://api.telegram.org";
+const notifiedVideoUrls = new Map<string, number>(); // videoUrl -> notifiedAt ms
+let telegramNotConfiguredWarned = false;
+
+// Pick the best public link from a publish_result, or null.
+function publishLinkFor(platform: string, result: any): string | null {
+  if (!result || typeof result !== "object") return null;
+  const direct = typeof result.videoUrl === "string" ? result.videoUrl : null;
+  if (direct && direct.startsWith("http")) return direct; // YouTube shorts link
+  const permalink = result.permalink_url || result.permalink || null;
+  if (typeof permalink === "string" && permalink) {
+    if (permalink.startsWith("http")) return permalink;
+    if (permalink.startsWith("/")) return `https://www.facebook.com${permalink}`; // FB relative permalink
+  }
+  const vid = result.videoId || result.video_id || null;
+  if (typeof vid === "string" && vid && platform === "youtube") {
+    return `https://youtube.com/shorts/${vid}`;
+  }
+  return null; // TikTok SELF_ONLY posts have no public link
+}
+
+async function sendTelegramPublishSummary(rows: any[]): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !chatId) {
+    if (!telegramNotConfiguredWarned) {
+      telegramNotConfiguredWarned = true;
+      console.warn("[TELEGRAM] TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID not set — publish summaries disabled");
+    }
+    return;
+  }
+
+  // Account names for readable lines (cosmetic — failures are ignored).
+  const names = new Map<string, string>();
+  try {
+    const ids = [...new Set(rows.map((r) => r.account_id).filter(Boolean))];
+    if (ids.length > 0) {
+      const { data } = await supabase.from("connected_accounts").select("id, account_name").in("id", ids);
+      for (const a of (data || []) as any[]) names.set(a.id, a.account_name);
+    }
+  } catch { /* ignore */ }
+
+  const title = rows[0]?.title || "Video";
+  const publishedCount = rows.filter((r) => r.status === "published").length;
+  const lines: string[] = [`🎬 ${title}`, `${publishedCount}/${rows.length} published`];
+  for (const r of rows) {
+    const label = `${r.platform} ${names.get(r.account_id) || r.account_id}`;
+    if (r.status === "published") {
+      const link = publishLinkFor(r.platform, r.publish_result);
+      lines.push(`✅ ${label}${link ? ` — ${link}` : ""}`);
+    } else {
+      const err = typeof r.last_error === "string" ? r.last_error.replace(/\s+/g, " ").slice(0, 120) : "failed";
+      lines.push(`❌ ${label} — ${err}`);
+    }
+  }
+
+  const res = await fetch(`${TELEGRAM_API_BASE}/bot${token}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, text: lines.join("\n"), disable_web_page_preview: true }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Telegram sendMessage HTTP ${res.status}: ${body.slice(0, 200)}`);
+  }
+  console.log(`[TELEGRAM] Publish summary sent for "${title}" (${publishedCount}/${rows.length} published)`);
+}
+
+// Delete one video object from bucket 'videos'. Only URLs that start with
+// this project's own Supabase storage URL are ever deleted — external URLs
+// and arbitrary paths are ignored. Orphan objects (no queue rows) are left
+// alone for manual cleanup.
+async function deleteVideoObjectByUrl(videoUrl: string): Promise<void> {
+  if (!supabase) return;
+  const base = (process.env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
+  if (!base) return;
+  const prefix = `${base}/storage/v1/object/public/${VIDEO_BUCKET}/`;
+  if (!videoUrl.startsWith(prefix)) return;
+  const objectPath = videoUrl.slice(prefix.length).split("?")[0].split("#")[0];
+  if (!objectPath || objectPath.startsWith("/") || objectPath.includes("..")) return;
+  const { error } = await supabase.storage.from(VIDEO_BUCKET).remove([objectPath]);
+  if (error) {
+    console.error("[STORAGE] Auto-delete: remove failed for", objectPath, error.message);
+    return;
+  }
+  console.log(`[STORAGE] Auto-delete: removed ${objectPath}`);
+}
+
+// Shared terminal-state handler for one video_url: when every sibling row
+// is published/failed, send one Telegram summary; when every row published,
+// also delete the storage object. Called from publishContent() on both the
+// success path and the permanent-failure path.
+async function handleVideoTerminalState(videoUrl: unknown): Promise<void> {
+  if (!supabase || typeof videoUrl !== "string" || !videoUrl) return;
+  const { data, error } = await supabase
+    .from("scheduled_uploads")
+    .select("id, platform, account_id, title, status, publish_result, last_error")
+    .eq("video_url", videoUrl);
+  if (error) {
+    console.error("[PUBLISH] Terminal-state check failed:", error.message);
+    return;
+  }
+  const rows = (data || []) as any[];
+  if (rows.length === 0) return;
+  const pending = rows.filter((r) => r.status !== "published" && r.status !== "failed");
+  if (pending.length > 0) {
+    console.log(`[PUBLISH] Terminal-state: ${pending.length} of ${rows.length} row(s) not terminal yet — waiting`);
+    return;
+  }
+
+  // One summary per video, even if two rows finish at the same moment.
+  const now = Date.now();
+  const lastNotified = notifiedVideoUrls.get(videoUrl);
+  if (lastNotified && now - lastNotified < 60 * 60 * 1000) return;
+  notifiedVideoUrls.set(videoUrl, now);
+  for (const [url, ts] of notifiedVideoUrls) {
+    if (now - ts > 60 * 60 * 1000) notifiedVideoUrls.delete(url);
+  }
+
+  try {
+    await sendTelegramPublishSummary(rows);
+  } catch (e: any) {
+    console.error("[TELEGRAM] Publish summary failed:", e?.message || e);
+  }
+  if (rows.every((r) => r.status === "published")) {
+    await deleteVideoObjectByUrl(videoUrl);
+  }
+}
+
+// Reusable: stream a multer temp file into the Supabase 'videos' bucket.
+// Extracted from /api/storage/upload so POST /api/v1/publish shares the
+// exact same streaming behaviour — no whole-file RAM buffering on the
+// 256MB Fly machine (readFileSync OOM-killed node on a 24MB upload).
+// The service_role key stays server-side; the browser never sees it.
+// Caller owns the multer temp file and must delete it on every path.
+async function uploadVideoFileToSupabase(file: any): Promise<{ url: string; path: string }> {
+  await ensureVideoBucket();
+
+  const ext = (file.originalname.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
+  const uniqueId = `${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
+  const objectPath = `v/${uniqueId}.${ext}`;
+
+  const fileSize = fs.statSync(file.path).size;
+  const storageRes = await fetch(
+    `${process.env.VITE_SUPABASE_URL}/storage/v1/object/${VIDEO_BUCKET}/${objectPath}`,
+    {
+      method: 'POST',
+      headers: {
+        apikey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+        Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY || ''}`,
+        'Content-Type': file.mimetype || 'video/mp4',
+        'Content-Length': String(fileSize),
+        'x-upsert': 'false',
+      },
+      body: fs.createReadStream(file.path) as any,
+    }
+  );
+  if (!storageRes.ok) {
+    const errText = await storageRes.text().catch(() => '');
+    throw new Error(
+      `Supabase storage upload failed: HTTP ${storageRes.status} ${errText}`.trim()
+    );
+  }
+
+  const { data: pub } = supabase.storage.from(VIDEO_BUCKET).getPublicUrl(objectPath);
+  if (!pub?.publicUrl) {
+    throw new Error("Upload succeeded but public URL was not returned");
+  }
+  return { url: pub.publicUrl, path: objectPath };
+}
 
 app.post("/api/storage/upload", videoUpload.single("video"), async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
@@ -1959,28 +2697,9 @@ app.post("/api/storage/upload", videoUpload.single("video"), async (req, res) =>
   };
 
   try {
-    await ensureVideoBucket();
-
-    const ext = (file.originalname.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
-    const uniqueId = `${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
-    const objectPath = `v/${uniqueId}.${ext}`;
-
-    const buffer = fs.readFileSync(file.path);
-    const { error: uploadError } = await supabase.storage
-      .from(VIDEO_BUCKET)
-      .upload(objectPath, buffer, {
-        contentType: file.mimetype || "video/mp4",
-        upsert: false,
-      });
-    if (uploadError) throw uploadError;
-
-    const { data: pub } = supabase.storage.from(VIDEO_BUCKET).getPublicUrl(objectPath);
+    const { url, path } = await uploadVideoFileToSupabase(file);
     cleanup();
-
-    if (!pub?.publicUrl) {
-      return res.status(500).json({ error: "Upload succeeded but public URL was not returned" });
-    }
-    res.json({ url: pub.publicUrl, path: objectPath });
+    res.json({ url, path });
   } catch (e: any) {
     cleanup();
     console.error("[STORAGE] Upload error:", e?.message || e);
@@ -2012,8 +2731,17 @@ app.post("/api/scheduled-uploads/:id/publish-now", async (req, res) => {
     const { data: upload, error } = await supabase.from("scheduled_uploads").select("*").eq("id", req.params.id).single();
     if (error || !upload) return res.status(404).json({ error: "Upload not found" });
 
-    // Trigger publish immediately in background
-    publishContent(upload).catch(console.error);
+    // Trigger publish immediately in background, serialized through the
+    // publish mutex (never two concurrent publishes on a trial machine)
+    // and gated by the 10-minute stagger: if another publish started
+    // recently (or the machine is about to be killed), refuse with 409
+    // instead of queueing a back-to-back publish — the row stays queued
+    // and the user can tap Publish Now again at the next slot.
+    const attempt = tryStartPublish(upload);
+    if ("deferred" in attempt) {
+      return res.status(409).json({ error: `Publish deferred: ${attempt.deferred}`, code: "STAGGERED" });
+    }
+    attempt.run.catch(console.error);
 
     res.json({ success: true, message: "Publishing started" });
   } catch (e: any) {
@@ -2024,11 +2752,13 @@ app.post("/api/scheduled-uploads/:id/publish-now", async (req, res) => {
 app.delete("/api/scheduled-uploads/:id", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    // Block deletion only while actively uploading to avoid orphaned state.
+    // Block deletion only while ACTIVELY uploading, to avoid orphaned state.
+    // A stale 'uploading' row (orphaned by a dead machine) IS deletable —
+    // that is how the user clears stuck rows from the queue (mass delete).
     // Published/failed/queued rows can be safely removed from the web app
     // queue — this does NOT unpublish anything from YouTube/TikTok/IG.
-    const { data: current } = await supabase.from("scheduled_uploads").select("status").eq("id", req.params.id).single();
-    if (current?.status === 'uploading') {
+    const { data: current } = await supabase.from("scheduled_uploads").select("id, status, scheduled_at").eq("id", req.params.id).single();
+    if (current?.status === 'uploading' && !isStaleUploadRow(current)) {
       return res.status(400).json({ error: "Cannot remove while upload is in progress. Please wait until it completes or fails." });
     }
 
@@ -2040,50 +2770,401 @@ app.delete("/api/scheduled-uploads/:id", async (req, res) => {
   }
 });
 
-// --- API Routes ---
+// --- Publish Now API (v1) ---------------------------------------------------
+// Server-to-server API for the clipper bot (Wahdx-style automation).
+// Auth: one shared key in env CLIPFORGE_API_KEY, sent as header X-API-Key.
+// ONLY /api/v1/* is protected — the web UI, /api/health and every existing
+// endpoint are untouched. The bot uploads a video (or passes a video_url),
+// picks accounts, and polls GET /api/v1/uploads/:id until published/failed.
+// No frontend changes in this task.
 
-// Health check
-app.get("/api/health", (req, res) => {
-  res.json({ 
-    status: "ok", 
-    timestamp: new Date().toISOString(),
-    env: {
-      supabase: !!supabase,
-      google: !!oauth2Client
-    }
-  });
+function timingSafeEqualStr(a: string, b: string): boolean {
+  // Hash both sides with SHA-256 first so timingSafeEqual always compares
+  // equal-length buffers (it throws on different lengths).
+  const ha = crypto.createHash("sha256").update(a).digest();
+  const hb = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function requireApiKey(req: any, res: any, next: any) {
+  const configured = process.env.CLIPFORGE_API_KEY;
+  if (!configured) {
+    return res.status(500).json({ error: "API not configured", code: "API_NOT_CONFIGURED" });
+  }
+  const provided = req.headers["x-api-key"];
+  if (typeof provided !== "string" || !timingSafeEqualStr(provided, configured)) {
+    return res.status(401).json({ error: "Unauthorized", code: "INVALID_API_KEY" });
+  }
+  next();
+}
+
+app.use("/api/v1", requireApiKey);
+
+// Normalize hashtags: JSON array of strings, or a space/comma-separated
+// string (form field). Stored as a TEXT[] column, like the web UI does.
+function normalizeHashtags(input: unknown): string[] {
+  if (Array.isArray(input)) {
+    return input.filter((h) => typeof h === "string" && (h as string).trim()).map((h) => (h as string).trim());
+  }
+  if (typeof input === "string") {
+    return input.split(/[\s,]+/).map((h) => h.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function isHttpsUrl(val: unknown): boolean {
+  if (typeof val !== "string" || !val) return false;
+  try {
+    return new URL(val).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// GET /api/v1/accounts — connected accounts, so the bot can pick account IDs.
+app.get("/api/v1/accounts", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const { data, error } = await supabase
+      .from("connected_accounts")
+      .select("id, platform, account_name, status")
+      .order("platform", { ascending: true });
+    if (error) throw error;
+    res.json(data || []);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-// Diagnostics
-app.get("/api/diagnostics", async (req, res) => {
-  const diagnostics: any = {
-    env: {
-      VITE_SUPABASE_URL: !!process.env.VITE_SUPABASE_URL,
-      SUPABASE_SERVICE_ROLE_KEY: !!process.env.SUPABASE_SERVICE_ROLE_KEY,
-      GOOGLE_CLIENT_ID: !!process.env.GOOGLE_CLIENT_ID,
-      GOOGLE_CLIENT_SECRET: !!process.env.GOOGLE_CLIENT_SECRET,
-      APP_URL: process.env.APP_URL || "NOT_SET",
-      NODE_ENV: process.env.NODE_ENV
-    },
-    tables: {}
-  };
+// POST /api/v1/publish — one video to N accounts.
+// Multipart: video file field `video` (100MB cap, same streaming upload as
+// /api/storage/upload) + form fields. JSON: { video_url } + the same fields.
+// Fields: title, description, hashtags (array or string), accounts (array of
+// account IDs, or "all" = every active account), mode "now" (default) or
+// "schedule" + scheduled_at (ISO), thumbnail_url (optional: small JPEG/PNG
+// data URL <=100KB or https URL — stored on the queue rows AND the Library
+// contents row; the clipper bot extracts a real frame for this).
+// account with scheduled_at staggered 10 minutes apart (row 0 = now, row 1
+// = +10m, row 2 = +20m...) and the 1-minute scheduler fires them through
+// the stagger gate — it never fires publishes directly anymore, so a
+// multi-account publish can no longer start 6 concurrent workers. The
+// caller polls GET /api/v1/uploads/:id for the outcome.
+app.post("/api/v1/publish", videoUpload.single("video"), async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  const body: any = req.body || {};
 
-  if (supabase) {
-    const tablesToCheck = ['contents', 'connected_accounts', 'trend_ideas', 'content_analytics', 'upload_logs', 'scheduled_uploads'];
-    for (const table of tablesToCheck) {
-      try {
-        const { error } = await supabase.from(table).select('*').limit(1);
-        diagnostics.tables[table] = error ? { status: "error", message: error.message } : { status: "ok" };
-      } catch (e: any) {
-        diagnostics.tables[table] = { status: "exception", message: e.message };
-      }
-    }
-  } else {
-    diagnostics.tables = "Supabase not initialized";
+  const mode = (typeof body.mode === "string" ? body.mode : "now").toLowerCase();
+  if (mode !== "now" && mode !== "schedule") {
+    return res.status(400).json({ error: "mode must be 'now' or 'schedule'", code: "INVALID_MODE" });
+  }
+  const scheduledAt = mode === "schedule" ? body.scheduled_at : new Date().toISOString();
+  if (!isValidIsoDate(scheduledAt)) {
+    return res.status(400).json({ error: "Invalid scheduled_at", code: "INVALID_SCHEDULED_AT" });
   }
 
-  res.json(diagnostics);
+  // Resolve target accounts BEFORE touching the video, so a bad accounts
+  // list fails fast without an orphaned upload.
+  let accountsParam: unknown = body.accounts;
+  if (typeof accountsParam === "string" && accountsParam.trim().startsWith("[")) {
+    try { accountsParam = JSON.parse(accountsParam); } catch { /* fall through to string handling */ }
+  }
+  if (typeof accountsParam === "string" && accountsParam.includes(",")) {
+    accountsParam = accountsParam.split(",").map((s: string) => s.trim()).filter(Boolean);
+  }
+
+  let targets: { id: string; platform: string }[] = [];
+  try {
+    if (accountsParam === "all") {
+      const { data, error } = await supabase.from("connected_accounts").select("id, platform").eq("status", "active");
+      if (error) throw error;
+      targets = (data || []) as any;
+    } else if (Array.isArray(accountsParam) && accountsParam.length > 0) {
+      const ids = accountsParam.filter((a) => typeof a === "string" && a.trim()).map((a: string) => a.trim());
+      if (ids.length === 0) {
+        return res.status(400).json({ error: "accounts must be an array of account IDs or 'all'", code: "INVALID_ACCOUNTS" });
+      }
+      const { data, error } = await supabase.from("connected_accounts").select("id, platform, status").in("id", ids);
+      if (error) throw error;
+      const found = new Map(((data || []) as any[]).map((a: any) => [a.id, a]));
+      const missing = ids.filter((id: string) => !found.has(id));
+      if (missing.length > 0) {
+        return res.status(400).json({ error: `Unknown account IDs: ${missing.join(", ")}`, code: "ACCOUNT_NOT_FOUND" });
+      }
+      const inactive = ids.filter((id: string) => found.get(id).status !== "active");
+      if (inactive.length > 0) {
+        return res.status(400).json({ error: `Accounts not active: ${inactive.join(", ")}`, code: "ACCOUNT_NOT_ACTIVE" });
+      }
+      targets = ids.map((id: string) => ({ id, platform: found.get(id).platform }));
+    } else {
+      return res.status(400).json({ error: "accounts is required: array of account IDs or 'all'", code: "INVALID_ACCOUNTS" });
+    }
+  } catch (e: any) {
+    return res.status(500).json({ error: e.message });
+  }
+  if (targets.length === 0) {
+    return res.status(400).json({ error: "No active accounts to publish to", code: "NO_ACCOUNTS" });
+  }
+
+  // Resolve the video: uploaded file wins, else a JSON/form video_url.
+  const file = (req as any).file;
+  const cleanupFile = () => {
+    if (file) { try { fs.unlinkSync(file.path); } catch { /* best effort */ } }
+  };
+  let videoUrl: string;
+  try {
+    if (file) {
+      const up = await uploadVideoFileToSupabase(file);
+      videoUrl = up.url;
+    } else if (isHttpsUrl(body.video_url)) {
+      videoUrl = body.video_url;
+    } else {
+      cleanupFile();
+      return res.status(400).json({ error: "Provide a video file (field 'video') or a video_url (https)", code: "NO_VIDEO" });
+    }
+  } catch (e: any) {
+    cleanupFile();
+    console.error("[API v1] Video resolve error:", e?.message || e);
+    return res.status(500).json({ error: e?.message || "Video upload failed" });
+  }
+  cleanupFile();
+
+  const title = typeof body.title === "string" ? body.title : "";
+  const description = typeof body.description === "string" ? body.description : "";
+  const hashtags = normalizeHashtags(body.hashtags);
+
+  // Thumbnail: the API caller (clipper bot) extracts a real frame from the
+  // video and sends it as a small data URL (<=100KB) or an https URL.
+  // Previously /api/v1/publish never accepted or stored a thumbnail, so
+  // every API-posted video rendered a blank play icon in the Queue and
+  // never appeared in the Content Library at all. Anything oversized or
+  // malformed is ignored (never fails the publish) — the Queue UI falls
+  // back to the video's first frame when a thumbnail is missing.
+  let thumbUrl: string | null = null;
+  if (typeof body.thumbnail_url === "string") {
+    const t = body.thumbnail_url.trim();
+    const isDataThumb =
+      (t.startsWith("data:image/jpeg;base64,") || t.startsWith("data:image/png;base64,")) &&
+      t.length <= 100000;
+    if (isDataThumb || isHttpsUrl(t)) thumbUrl = t;
+  }
+
+  // Library sync: create ONE contents row for this video and link every
+  // queue row to it via content_id. Previously API publishes created no
+  // contents row (and the web UI's content_id was a short random string
+  // that never matched contents.id, a UUID), so the Library stayed empty
+  // while the Queue filled up, and publishContent()'s contents status
+  // updates (posted/failed) matched nothing. Best-effort: a contents
+  // failure must never fail the publish.
+  let contentId: string | null = null;
+  try {
+    const firstSlot = mode === "now" ? new Date().toISOString() : scheduledAt;
+    const platforms = [...new Set(targets.map((t) => t.platform))];
+    const { data: contentRow, error: contentErr } = await supabase
+      .from("contents")
+      .insert({
+        title: title || "Untitled Video",
+        description,
+        caption: description,
+        hashtags,
+        thumbnail_url: thumbUrl,
+        video_url: videoUrl,
+        platforms,
+        status: "scheduled",
+        schedule_date: firstSlot.slice(0, 10),
+        schedule_time: firstSlot.slice(11, 16),
+        visibility: "public",
+      })
+      .select("id")
+      .single();
+    if (contentErr) throw contentErr;
+    contentId = (contentRow as any)?.id ?? null;
+  } catch (e: any) {
+    console.error("[API v1] contents row create failed (continuing without link):", e?.message || e);
+  }
+
+  try {
+    // mode=now: one row per account, scheduled_at staggered 10 minutes
+    // apart (row 0 = now, row 1 = +10m, ...) so each publish lands on
+    // its own machine generation. mode=schedule keeps the caller's time
+    // for all rows (the scheduler's stagger gate still spaces them if
+    // they come due together). Rows are picked up by the 1-minute
+    // scheduler through tryStartPublish() — nothing is fired here.
+    const rows = targets.map((t, idx) => ({
+      account_id: t.id,
+      platform: t.platform,
+      video_url: videoUrl,
+      title,
+      description,
+      hashtags,
+      thumbnail_url: thumbUrl,
+      content_id: contentId,
+      scheduled_at: mode === "now"
+        ? new Date(Date.now() + idx * STAGGER_MS).toISOString()
+        : scheduledAt,
+      timezone: "UTC",
+      status: "queued",
+      retry_count: 0,
+    }));
+    const { data: inserted, error } = await supabase.from("scheduled_uploads").insert(rows).select();
+    if (error) throw error;
+
+    res.json({
+      rows: (inserted as any[]).map((r: any) => ({
+        id: r.id,
+        account_id: r.account_id,
+        platform: r.platform,
+        status: r.status,
+        scheduled_at: r.scheduled_at,
+      })),
+    });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
+
+// GET /api/v1/uploads/:id — poll one queue row until published/failed.
+app.get("/api/v1/uploads/:id", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const { data, error } = await supabase
+      .from("scheduled_uploads")
+      .select("id, platform, account_id, status, retry_count, last_error, publish_result")
+      .eq("id", req.params.id)
+      .single();
+    if (error || !data) return res.status(404).json({ error: "Upload not found" });
+    res.json(data);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// POST /api/v1/uploads/:id/mark-published — operator override: record a
+// row as published WITHOUT calling any platform API. For rows whose publish
+// actually landed but the worker died before recording the result (Fly
+// trial machine stop), so the row must not be re-posted (a re-post would
+// create a DUPLICATE public post). Key-authed like every /api/v1 route.
+// Body: { publish_result?: object, note?: string }.
+app.post("/api/v1/uploads/:id/mark-published", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const { data: current, error: fetchErr } = await supabase
+      .from("scheduled_uploads")
+      .select("id, platform, account_id, status, video_url")
+      .eq("id", req.params.id)
+      .single();
+    if (fetchErr || !current) return res.status(404).json({ error: "Upload not found" });
+    if (current.status === "published") {
+      return res.json({ id: current.id, platform: current.platform, status: "published", already: true });
+    }
+    const body: any = req.body || {};
+    const result: any = { ...(body.publish_result || {}), status: "PUBLISHED", source: "manual-mark" };
+    if (typeof body.note === "string" && body.note) result.note = body.note;
+    const { data, error } = await supabase
+      .from("scheduled_uploads")
+      .update({ status: "published", publish_result: result, last_error: null })
+      .eq("id", req.params.id)
+      .select("id, platform, account_id, status, retry_count, last_error, publish_result")
+      .single();
+    if (error) throw error;
+    console.log(`[API v1] mark-published ${req.params.id} (${current.platform}) — recorded without re-posting.`);
+    // Terminal-state handler (Telegram summary / auto-delete check). For a
+    // manually-marked row the siblings decide whether anything fires.
+    await handleVideoTerminalState(current.video_url).catch((e: any) =>
+      console.error("[API v1] Terminal-state handler failed:", e?.message || e)
+    );
+    res.json(data);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// GET /api/v1/queue — rows not yet published/failed, so the bot can show
+// "job A at X, job B at Y". The queue lives in Supabase (not on the bot's
+// disk) so it survives VM restarts, and it is visible in the web UI too.
+app.get("/api/v1/queue", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const { data, error } = await supabase
+      .from("scheduled_uploads")
+      .select("id, platform, account_id, title, description, scheduled_at, status")
+      .in("status", ["queued", "uploading"])
+      .order("scheduled_at", { ascending: true });
+    if (error) throw error;
+    res.json(data || []);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// PATCH /api/v1/uploads/:id — reschedule a queued row. A row that is
+// already published/failed (or mid-upload) cannot be moved.
+app.patch("/api/v1/uploads/:id", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  if (!isValidIsoDate(req.body?.scheduled_at)) {
+    return res.status(400).json({ error: "Invalid scheduled_at", code: "INVALID_SCHEDULED_AT" });
+  }
+  try {
+    const { data: current, error: fetchErr } = await supabase
+      .from("scheduled_uploads")
+      .select("id, status")
+      .eq("id", req.params.id)
+      .single();
+    if (fetchErr || !current) return res.status(404).json({ error: "Upload not found" });
+    if (current.status !== "queued") {
+      return res.status(400).json({ error: `Cannot reschedule a ${current.status} upload`, code: "ROW_NOT_QUEUED" });
+    }
+    const { data, error } = await supabase
+      .from("scheduled_uploads")
+      .update({ scheduled_at: req.body.scheduled_at })
+      .eq("id", req.params.id)
+      .select("id, platform, account_id, status, retry_count, last_error, publish_result")
+      .single();
+    if (error) throw error;
+    res.json(data);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// DELETE /api/v1/uploads/:id — cancel a queued row. A row that is already
+// published/failed cannot be cancelled from the API. A stale 'uploading'
+// row (orphaned by a dead machine, same rule as the recovery) CAN be
+// deleted — that is how stuck rows are cleared. A row still actively
+// publishing is rejected with ROW_STILL_PUBLISHING.
+app.delete("/api/v1/uploads/:id", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const { data: current, error: fetchErr } = await supabase
+      .from("scheduled_uploads")
+      .select("id, status, scheduled_at")
+      .eq("id", req.params.id)
+      .single();
+    if (fetchErr || !current) return res.status(404).json({ error: "Upload not found" });
+    if (current.status === "uploading" && !isStaleUploadRow(current)) {
+      return res.status(400).json({ error: "Row is still publishing — try again once it settles", code: "ROW_STILL_PUBLISHING" });
+    }
+    if (current.status !== "queued" && current.status !== "uploading") {
+      return res.status(400).json({ error: `Cannot cancel a ${current.status} upload`, code: "ROW_NOT_QUEUED" });
+    }
+    const { error } = await supabase.from("scheduled_uploads").delete().eq("id", req.params.id);
+    if (error) throw error;
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// --- API Routes ---
+
+// Health check — SATU-SATUNYA definisi /api/health.
+// P0 (M3): trimmed to {"status":"ok"} only — no DB/quota/platform/env
+// detail leaks to unauthenticated callers.
+app.get("/api/health", (_req, res) => {
+    res.json({ status: "ok" });
+});
+
+// (P0, M3: GET /api/diagnostics DELETED — it leaked env presence and
+// table status to unauthenticated callers. Do not re-add it.)
 
 // 1. Get Google OAuth URL
 app.get("/api/auth/google/url", (req, res) => {
@@ -2782,7 +3863,7 @@ app.get("/api/auth/tiktok", (req, res) => {
     // profile instead of in the TikTok Inbox / drafts. Existing tokens that
     // were issued before this change won't have it; the publish path detects
     // that and asks the operator to reconnect.
-    url += "&scope=user.info.basic,video.list,video.publish";
+    url += "&scope=user.info.basic,video.upload,video.publish";
     url += "&response_type=code";
     url += `&redirect_uri=${encodeURIComponent(TIKTOK_REDIRECT_URI || "")}`;
     url += `&state=${csrfState}`;
@@ -3531,11 +4612,146 @@ app.post("/api/auth/facebook-reels/finalize", async (req, res) => {
     }
 });
 
+// --- P0 (C1): safe account shape ------------------------------------------
+// connected_accounts rows carry OAuth access/refresh tokens. The browser
+// must NEVER receive them: strip them here and expose only a boolean
+// `hasToken` (used by the UI to tell a real connected row apart from a
+// half-finished OAuth placeholder row). All account reads go through this.
+function toSafeAccount(row: any) {
+  if (!row) return row;
+  const hasToken = !!(row.access_token || row.refresh_token);
+  return {
+    id: row.id,
+    platform: row.platform,
+    account_name: row.account_name,
+    accountName: row.account_name || row.username || "",
+    username: row.username,
+    avatar_url: row.avatar_url,
+    avatarUrl: row.avatar_url,
+    status: row.status,
+    external_id: row.external_id,
+    platform_account_id: row.platform_account_id,
+    expires_at: row.expires_at,
+    token_expires_at: row.token_expires_at,
+    expiresAt: row.expires_at || row.token_expires_at,
+    created_at: row.created_at,
+    createdAt: row.created_at,
+    hasToken,
+    has_token: hasToken,
+  };
+}
+
+// GET /api/app-data — the single authenticated read the frontend needs
+// (replaces all direct Supabase reads from the browser, P0 C1 step 3).
+// Returns raw snake_case rows for contents/trends/analytics/logs plus
+// token-stripped accounts.
+app.get("/api/app-data", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const [contentsRes, accountsRes, trendsRes, analyticsRes, logsRes] = await Promise.all([
+      supabase.from("contents").select("*").order("created_at", { ascending: false }),
+      supabase.from("connected_accounts").select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token"),
+      supabase.from("trend_ideas").select("*").order("created_at", { ascending: false }),
+      supabase.from("content_analytics").select("*"),
+      supabase.from("upload_logs").select("*").order("created_at", { ascending: false }).limit(50),
+    ]);
+    for (const r of [contentsRes, accountsRes, trendsRes, analyticsRes, logsRes]) {
+      if (r.error) throw r.error;
+    }
+    res.json({
+      accounts: (accountsRes.data || []).map(toSafeAccount),
+      contents: contentsRes.data || [],
+      trendIdeas: trendsRes.data || [],
+      contentAnalytics: analyticsRes.data || [],
+      uploadLogs: logsRes.data || [],
+    });
+  } catch (e: any) {
+    console.error("[app-data] load error:", e?.message || e);
+    res.status(500).json({ error: "Failed to load app data" });
+  }
+});
+
+// --- Contents CRUD via server (replaces direct Supabase writes from the
+// browser, P0 C1 step 3). Only whitelisted columns are accepted.
+const CONTENT_WRITE_FIELDS = [
+  "title", "description", "caption", "hashtags", "thumbnail_url", "video_url",
+  "platforms", "platform", "schedule_date", "schedule_time", "visibility", "status",
+];
+
+function pickContentFields(body: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const f of CONTENT_WRITE_FIELDS) {
+    if (body && Object.prototype.hasOwnProperty.call(body, f)) out[f] = body[f];
+  }
+  return out;
+}
+
+app.post("/api/contents", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const payload = pickContentFields(req.body);
+    if (!payload.status) payload.status = "scheduled";
+    const { data, error } = await supabase.from("contents").insert(payload).select().single();
+    if (error) throw error;
+    res.status(201).json(data);
+  } catch (e: any) {
+    console.error("[contents] insert error:", e?.message || e);
+    res.status(500).json({ error: "Failed to create content" });
+  }
+});
+
+app.patch("/api/contents/:id", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const payload = pickContentFields(req.body);
+    const { data, error } = await supabase.from("contents").update(payload).eq("id", req.params.id).select().single();
+    if (error) throw error;
+    res.json(data);
+  } catch (e: any) {
+    console.error("[contents] update error:", e?.message || e);
+    res.status(500).json({ error: "Failed to update content" });
+  }
+});
+
+app.delete("/api/contents/:id", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const { error } = await supabase.from("contents").delete().eq("id", req.params.id);
+    if (error) throw error;
+    res.json({ success: true });
+  } catch (e: any) {
+    console.error("[contents] delete error:", e?.message || e);
+    res.status(500).json({ error: "Failed to delete content" });
+  }
+});
+
+// POST /api/upload-logs — append-only publish log (replaces the direct
+// browser insert in the store's legacy processing flow).
+app.post("/api/upload-logs", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const body: any = req.body || {};
+    const payload: Record<string, any> = {};
+    for (const f of ["content_id", "platform", "status", "message", "uploaded_video_url", "uploaded_video_id"]) {
+      if (Object.prototype.hasOwnProperty.call(body, f)) payload[f] = body[f];
+    }
+    const { data, error } = await supabase.from("upload_logs").insert(payload).select().single();
+    if (error) throw error;
+    res.status(201).json(data);
+  } catch (e: any) {
+    console.error("[upload-logs] insert error:", e?.message || e);
+    res.status(500).json({ error: "Failed to write upload log" });
+  }
+});
+
 app.get("/api/accounts", async (req, res) => {
     try {
         if (!supabase) return res.json([]);
-        const { data } = await supabase.from("connected_accounts").select("*");
-        res.json(data || []);
+        const { data, error } = await supabase
+          .from("connected_accounts")
+          .select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token");
+        if (error) throw error;
+        res.json((data || []).map(toSafeAccount));
     } catch (e) {
         res.status(500).json({ error: "Failed to fetch accounts" });
     }
@@ -3552,57 +4768,16 @@ app.delete("/api/accounts/:id", async (req, res) => {
 });
 
 // --- System Health Monitoring ---
-app.get("/api/health", async (req, res) => {
-    const health: any = {
-        status: "ok",
-        timestamp: new Date().toISOString(),
-        database: { status: "unknown" },
-        youtube: { status: "unknown", quota: null },
-        tiktok: { status: "unknown" },
-        scheduler: { status: "active" },
-        env: {
-            supabase: !!process.env.SUPABASE_URL && !!process.env.SUPABASE_ANON_KEY,
-            youtube: !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET,
-            tiktok: !!process.env.TIKTOK_CLIENT_KEY && !!process.env.TIKTOK_CLIENT_SECRET
-        }
-    };
+// (Dihapus: definisi /api/health kedua. Sudah digabung ke definisi tunggal
+// di atas pada bagian "Health check" — Express hanya menjalankan handler
+// pertama, dan definisi ini memakai nama env yang salah
+// SUPABASE_URL/SUPABASE_ANON_KEY. Jangan tambah /api/health lagi di sini.)
 
-    // Check Supabase
-    try {
-        if (supabase) {
-            const { error } = await supabase.from("connected_accounts").select("count", { count: 'exact', head: true });
-            health.database = { 
-                status: error ? "error" : "connected",
-                error: error?.message 
-            };
-        } else {
-            health.database.status = "uninitialized";
-        }
-    } catch (e: any) {
-        health.database = { status: "error", error: e.message };
-    }
-
-    // Check YouTube Status
-    health.youtube = {
-        status: (process.env.GOOGLE_CLIENT_ID && isQuotaSafe()) ? "ready" : (isQuotaSafe() ? "missing_config" : "quota_limited"),
-        quota: {
-            used: estimatedQuotaUsedToday,
-            limit: QUOTA_LIMIT_DAILY,
-            safeMode: !isQuotaSafe()
-        }
-    };
-
-    // TikTok Readiness (UI only prepared)
-    health.tiktok = {
-        status: !!process.env.TIKTOK_CLIENT_KEY ? "auth_prepared" : "missing_config"
-    };
-
-    // Instagram Readiness
-    health.instagram = {
-        status: !!META_APP_ID && !!META_APP_SECRET ? "auth_prepared" : "missing_config"
-    };
-
-    res.json(health);
+// Unknown /api/* paths return JSON 404 — never the SPA HTML (P0, audit
+// L2). Registered after all API routes and before the SPA catch-all, so
+// it only catches paths no route claimed.
+app.use("/api/*", (_req, res) => {
+  res.status(404).json({ error: "Not found" });
 });
 
 async function startServer() {

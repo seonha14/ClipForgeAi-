@@ -83,7 +83,7 @@ export function SectionHeader({ title, description, badge, activeTab }: { title:
         )}
       </div>
       <h1 className="text-4xl font-black text-neo-text mb-2">{title}</h1>
-      {description && <p className="text-neo-text/60 text-lg font-medium max-w-2xl">{description}</p>}
+      {description && <p className="text-neo-text/80 text-lg font-medium max-w-2xl">{description}</p>}
     </div>
   );
 }

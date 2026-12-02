@@ -70,69 +70,48 @@ function CountdownTimer({ targetDate, status }: { targetDate: string; status?: s
 function QueueCardSkeleton() {
   return (
     <div
-      className="bg-neo-surface border-3 border-neo-border rounded-lg p-5 md:p-7 overflow-hidden"
-      style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+      className="bg-neo-surface border-3 border-neo-border rounded-lg p-2 overflow-hidden"
+      style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
       aria-hidden="true"
     >
-      <div className="flex flex-col md:flex-row gap-5">
-        <div className="w-full md:w-56 h-36 rounded-lg skeleton-shimmer border-2 border-neo-border/30 flex-shrink-0" />
-        <div className="flex-1 min-w-0 space-y-3">
-          <div className="h-5 w-2/3 rounded skeleton-shimmer" />
-          <div className="h-4 w-full rounded skeleton-shimmer" />
-          <div className="h-4 w-1/2 rounded skeleton-shimmer" />
-          <div className="h-3 w-1/3 rounded skeleton-shimmer mt-4" />
+      <div className="flex items-center gap-2 sm:gap-3">
+        <div className="w-16 h-16 rounded-lg skeleton-shimmer border-2 border-neo-border/30 flex-shrink-0" />
+        <div className="flex-1 min-w-0 space-y-2">
+          <div className="h-4 w-2/3 rounded skeleton-shimmer" />
+          <div className="h-3 w-1/2 rounded skeleton-shimmer" />
         </div>
-        <div className="hidden md:flex flex-col gap-3 border-l-2 border-neo-border/30 pl-6 w-36">
-          <div className="h-10 w-full rounded skeleton-shimmer" />
-          <div className="h-10 w-full rounded skeleton-shimmer" />
-        </div>
+        <div className="h-8 w-20 rounded skeleton-shimmer flex-shrink-0" />
       </div>
     </div>
   );
 }
 
-// Inline status badge shown on mobile below the title
-function MobileStatusBadge({ item }: { item: ScheduledUpload }) {
-  if (item.status === 'uploading') {
-    return (
-      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-brand-cyan/10 border border-brand-cyan/30 rounded-md w-fit">
-        <Loader2 size={12} className="text-brand-cyan animate-spin" />
-        <span className="text-[11px] font-bold text-brand-cyan">Publishing now...</span>
-      </div>
-    );
-  }
-  if (item.status === 'queued' && isValidScheduledAt(item.scheduledAt)) {
-    return (
-      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-neo-bg border border-neo-border rounded-md w-fit">
-        <Clock size={12} className="text-neo-text/50" />
-        <CountdownTimer targetDate={item.scheduledAt} status={item.status} />
-      </div>
-    );
-  }
-  if (item.status === 'published') {
-    return (
-      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-emerald-50/80 border border-emerald-200/60 rounded-md w-fit">
-        <CheckCircle2 size={12} className="text-emerald-500" />
-        <span className="text-[11px] font-bold text-emerald-600">Published</span>
-      </div>
-    );
-  }
-  if (item.status === 'failed') {
-    return (
-      <div className="flex md:hidden items-center gap-2 px-3 py-1.5 bg-rose-50/80 border border-rose-200/60 rounded-md w-fit">
-        <AlertCircle size={12} className="text-rose-400" />
-        <span className="text-[11px] font-bold text-rose-500">Failed</span>
-      </div>
-    );
-  }
-  return null;
-}
+// Status is shown inline in the compact row's meta line (see the row below);
+// the old separate MobileStatusBadge pill was removed with the card layout.
 
-type QueueFilter = 'all' | 'queued' | 'published' | 'failed';
-const VALID_FILTERS: ReadonlyArray<QueueFilter> = ['all', 'queued', 'published', 'failed'];
+type QueueFilter = 'all' | 'queued' | 'processing' | 'published' | 'failed';
+const VALID_FILTERS: ReadonlyArray<QueueFilter> = ['all', 'queued', 'processing', 'published', 'failed'];
+
+// One row belongs to exactly one category. In-flight rows ('uploading' /
+// 'processing') are PROCESSING — they used to show in no counter at all
+// (not scheduled, not published), which made active publishes invisible.
+const getQueueCategory = (status: string): Exclude<QueueFilter, 'all'> => {
+  switch (status) {
+    case 'uploading':
+    case 'processing':
+      return 'processing';
+    case 'published':
+    case 'posted':
+      return 'published';
+    case 'failed':
+      return 'failed';
+    default:
+      return 'queued';
+  }
+};
 
 export default function UploadQueue() {
-  const { scheduledQueue, fetchQueue, publishNow, cancelUpload, isQueueLoading } = useStore();
+  const { scheduledQueue, fetchQueue, publishNow, cancelUpload, deleteSelectedUploads, isQueueLoading } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Initial filter is taken from ?filter=... if present and valid, so the
@@ -158,6 +137,13 @@ export default function UploadQueue() {
   // copy of the row instead of just an id so the modal can render the title
   // even after the row is optimistically removed from the list.
   const [pendingRemoval, setPendingRemoval] = useState<ScheduledUpload | null>(null);
+
+  // Mass delete: checkbox selection across the rows in the current view.
+  // Select-all covers the filtered list (not the whole queue), matching
+  // what the user actually sees. Deletion runs through the store and
+  // reports per-row results.
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [pendingMassDelete, setPendingMassDelete] = useState(false);
 
   useEffect(() => {
     fetchQueue();
@@ -223,7 +209,7 @@ export default function UploadQueue() {
 
   const filteredQueue = scheduledQueue.filter(item => {
     if (filter === 'all') return true;
-    return item.status === filter;
+    return getQueueCategory(item.status) === filter;
   });
 
   // Sort queue items by priority: actively processing first, then by recency.
@@ -265,13 +251,34 @@ export default function UploadQueue() {
   });
 
   const stats = {
-    queued: scheduledQueue.filter(i => i.status === 'queued').length,
+    queued: scheduledQueue.filter(i => getQueueCategory(i.status) === 'queued').length,
+    processing: scheduledQueue.filter(i => getQueueCategory(i.status) === 'processing').length,
     published: scheduledQueue.filter(i => i.status === 'published' || i.status === 'posted').length,
     failed: scheduledQueue.filter(i => i.status === 'failed').length,
   };
 
+  // Mass delete: runs the store action for the selected rows, then reports
+  // per-row results. Rows the server refused (still actively publishing)
+  // stay selected so the user can retry them once they settle.
+  const handleMassDelete = async () => {
+    const ids = [...selectedIds];
+    setPendingMassDelete(false);
+    const { deleted, failed } = await deleteSelectedUploads(ids);
+    if (failed.length === 0) {
+      setSelectedIds(new Set());
+      toast.success(`Deleted ${deleted.length} upload${deleted.length === 1 ? '' : 's'} from the queue`);
+      return;
+    }
+    setSelectedIds(new Set(failed.map(f => f.id)));
+    if (deleted.length > 0) {
+      toast.error(`Deleted ${deleted.length}, failed ${failed.length}: ${failed.map(f => f.reason).join('; ')}`);
+    } else {
+      toast.error(`Could not delete: ${failed.map(f => f.reason).join('; ') || 'unknown error'}`);
+    }
+  };
+
   return (
-    <div className="space-y-8 pb-12">
+    <div className="space-y-6 pb-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
         <SectionHeader 
           title="Distribution Queue" 
@@ -281,7 +288,7 @@ export default function UploadQueue() {
           <button 
             onClick={() => fetchQueue()}
             disabled={isQueueLoading}
-            className="p-2.5 bg-neo-bg hover:bg-brand-lime/20 border-2 border-neo-border rounded-lg text-neo-text/60 hover:text-neo-text transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+            className="p-2.5 bg-neo-bg hover:bg-brand-lime/20 border-2 border-neo-border rounded-lg text-neo-text/80 hover:text-neo-text transition-all disabled:opacity-60 disabled:cursor-not-allowed"
             title="Refresh queue"
             style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
           >
@@ -290,42 +297,51 @@ export default function UploadQueue() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 border-l-[6px] border-l-sky-400 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-neo-text/50 uppercase tracking-wider">Scheduled</span>
-            <Clock size={20} className="text-sky-400" />
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-4 border-l-[6px] border-l-sky-400 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-xs font-medium text-neo-text/75 uppercase tracking-wider">Scheduled</span>
+            <Clock size={18} className="text-sky-400" />
           </div>
-          <div className="text-3xl font-black text-neo-text">{stats.queued}</div>
-          <p className="text-[13px] text-neo-text/40 mt-1">Pending distribution</p>
+          <div className="text-2xl font-black text-neo-text">{stats.queued}</div>
+          <p className="text-xs text-neo-text/65 mt-1">Pending distribution</p>
         </div>
 
-        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 border-l-[6px] border-l-emerald-400 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-neo-text/50 uppercase tracking-wider">Published</span>
-            <CheckCircle2 size={20} className="text-emerald-400" />
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-4 border-l-[6px] border-l-cyan-400 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-xs font-medium text-neo-text/75 uppercase tracking-wider">Processing</span>
+            <Loader2 size={18} className="text-cyan-400 animate-spin" />
           </div>
-          <div className="text-3xl font-black text-neo-text">{stats.published}</div>
-          <p className="text-[13px] text-neo-text/40 mt-1">Live on platforms</p>
+          <div className="text-2xl font-black text-neo-text">{stats.processing}</div>
+          <p className="text-xs text-neo-text/65 mt-1">Publishing right now</p>
         </div>
 
-        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 border-l-[6px] border-l-rose-300 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-neo-text/50 uppercase tracking-wider">Issues</span>
-            <AlertCircle size={20} className="text-rose-400" />
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-4 border-l-[6px] border-l-emerald-400 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-xs font-medium text-neo-text/75 uppercase tracking-wider">Published</span>
+            <CheckCircle2 size={18} className="text-emerald-400" />
           </div>
-          <div className="text-3xl font-black text-neo-text">{stats.failed}</div>
-          <p className="text-[13px] text-neo-text/40 mt-1">Requiring action</p>
+          <div className="text-2xl font-black text-neo-text">{stats.published}</div>
+          <p className="text-xs text-neo-text/65 mt-1">Live on platforms</p>
+        </div>
+
+        <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-4 border-l-[6px] border-l-rose-300 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-xs font-medium text-neo-text/75 uppercase tracking-wider">Issues</span>
+            <AlertCircle size={16} className="text-rose-400" />
+          </div>
+          <div className="text-2xl font-black text-neo-text">{stats.failed}</div>
+          <p className="text-xs text-neo-text/65 mt-1">Requiring action</p>
         </div>
       </div>
 
       <div className="flex items-center gap-2 border-b-2 border-neo-border pb-1">
-        {(['all', 'queued', 'published', 'failed'] as const).map((f) => (
+        {(['all', 'queued', 'processing', 'published', 'failed'] as const).map((f) => (
           <button
             key={f}
             onClick={() => setFilter(f)}
-            className={`px-4 py-2.5 text-xs font-black uppercase tracking-[0.15em] transition-all relative touch-feedback ${
-              filter === f ? 'text-neo-text' : 'text-neo-text/40 hover:text-neo-text/70'
+            className={`px-3 py-2 text-xs font-black uppercase tracking-[0.15em] transition-all relative touch-feedback ${
+              filter === f ? 'text-neo-text' : 'text-neo-text/60 hover:text-neo-text/85'
             }`}
           >
             {f}
@@ -339,7 +355,38 @@ export default function UploadQueue() {
         ))}
       </div>
 
-      <div className="space-y-4">
+      <div className="space-y-2">
+        {sortedQueue.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-sm font-bold text-neo-text/85 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={sortedQueue.length > 0 && sortedQueue.every(i => selectedIds.has(i.id))}
+                onChange={() => {
+                  setSelectedIds(prev => {
+                    const next = new Set(prev);
+                    const allSelected = sortedQueue.every(i => next.has(i.id));
+                    if (allSelected) sortedQueue.forEach(i => next.delete(i.id));
+                    else sortedQueue.forEach(i => next.add(i.id));
+                    return next;
+                  });
+                }}
+                className="w-4 h-4 accent-[#FFD600]"
+              />
+              Select all ({sortedQueue.length})
+            </label>
+            {selectedIds.size > 0 && (
+              <button
+                onClick={() => setPendingMassDelete(true)}
+                className="px-4 py-2.5 bg-rose-200 text-rose-800 border-2 border-rose-400 rounded-lg font-black text-sm flex items-center gap-2 hover:bg-rose-300 transition-all"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+              >
+                <Trash2 size={16} />
+                <span>Delete selected ({selectedIds.size})</span>
+              </button>
+            )}
+          </div>
+        )}
         {sortedQueue.length > 0 ? (
           <AnimatePresence mode="popLayout">
             {sortedQueue.map((item, index) => {
@@ -356,16 +403,16 @@ export default function UploadQueue() {
               >
                 <div
                   data-queue-row-id={item.id}
-                  className={`bg-neo-surface border-3 border-neo-border rounded-lg p-5 md:p-7 group overflow-hidden hover-lift transition-all ${
+                  className={`bg-neo-surface border-3 border-neo-border rounded-lg p-2 group overflow-hidden hover-lift transition-all ${
                     item.status === 'uploading' ? 'ring-2 ring-sky-300/40 ring-offset-2 ring-offset-neo-bg' : ''
                   } ${
                     isFocused ? 'ring-4 ring-brand-yellow ring-offset-2 ring-offset-neo-bg' : ''
                   }`}
-                  style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                 >
-                  <div className="flex flex-col md:flex-row gap-5 md:gap-7">
-                    {/* Thumbnail — larger with progressive loading */}
-                    <div className="w-full md:w-56 h-36 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border img-loading">
+                  <div className="flex items-center gap-2 sm:gap-3">
+                    {/* Thumbnail — compact 64px so many rows fit on one screen */}
+                    <div className="w-16 h-16 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border img-loading">
                       {item.thumbnailUrl ? (
                         <img
                           src={item.thumbnailUrl}
@@ -374,101 +421,109 @@ export default function UploadQueue() {
                           loading="lazy"
                           decoding="async"
                         />
+                      ) : item.videoUrl ? (
+                        // No stored thumbnail (e.g. rows posted via the API
+                        // before it accepted thumbnails, or rows whose file
+                        // was already auto-deleted) — let the browser show
+                        // the video's first frame instead of a blank icon.
+                        // preload="metadata" fetches only the header + first
+                        // frame, not the whole video.
+                        <video
+                          src={item.videoUrl}
+                          className="w-full h-full object-cover"
+                          preload="metadata"
+                          muted
+                          playsInline
+                        />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-neo-text/20">
-                          <Play size={36} />
+                          <Play size={20} />
                         </div>
                       )}
-                      <div className="absolute top-2.5 left-2.5">
-                        <span className="px-2 py-0.5 bg-cyan-100 text-cyan-700 text-[10px] font-black uppercase rounded border border-cyan-300/60">
-                          {item.platform}
-                        </span>
-                      </div>
                       {/* Uploading overlay on thumbnail */}
                       {item.status === 'uploading' && (
                         <div className="absolute inset-0 bg-neo-text/30 backdrop-blur-[1px] flex items-center justify-center">
-                          <Loader2 size={28} className="text-white animate-spin" />
+                          <Loader2 size={14} className="text-white animate-spin" />
                         </div>
                       )}
                     </div>
 
-                    {/* Content */}
+                    {/* Content — title + one compact meta line (no description, no separate status column) */}
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="min-w-0">
-                          <h3 className="text-base md:text-lg font-black text-neo-text truncate mb-1.5">{item.title}</h3>
-                          <p className="text-sm text-neo-text/55 line-clamp-2 mb-3 leading-relaxed">{item.description}</p>
-                          {/* Mobile status badge */}
-                          <MobileStatusBadge item={item} />
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {/* Desktop countdown + status */}
-                          {item.status === 'uploading' && (
-                            <div className="hidden md:flex flex-col items-end mr-4">
-                              <span className="text-[10px] font-black uppercase text-neo-text/40 tracking-wider">Status</span>
-                              <span className="font-mono text-sky-500 flex items-center gap-1.5">
-                                <Loader2 size={12} className="animate-spin" />
-                                Publishing now...
-                              </span>
-                            </div>
-                          )}
-                          {item.status === 'queued' && isValidScheduledAt(item.scheduledAt) && (
-                            <div className="hidden md:flex flex-col items-end mr-4">
-                              <span className="text-[10px] font-black uppercase text-neo-text/40 tracking-wider">Publishing In</span>
-                              <CountdownTimer targetDate={item.scheduledAt} status={item.status} />
-                            </div>
-                          )}
-                          <div className="p-2.5 bg-neo-bg rounded-lg border-2 border-neo-border/60">
-                            {item.status === 'published' ? (
-                              <CheckCircle2 size={18} className="text-emerald-500" />
-                            ) : item.status === 'failed' ? (
-                              <AlertCircle size={18} className="text-rose-400" />
-                            ) : item.status === 'uploading' ? (
-                              <Loader2 size={18} className="text-sky-500 animate-spin" />
-                            ) : (
-                              <Clock size={18} className="text-amber-500/70" />
-                            )}
-                          </div>
-                        </div>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <h3 className="text-sm font-black text-neo-text truncate">{item.title}</h3>
+                        <span className="flex-shrink-0 px-1.5 py-px bg-cyan-100 text-cyan-700 text-[9px] font-black uppercase rounded border border-cyan-300/60">
+                          {item.platform}
+                        </span>
                       </div>
-
-                      <div className="flex flex-wrap items-center gap-y-3 gap-x-6 text-[13px] text-neo-text/45 mt-4">
-                        <div className="flex items-center gap-2">
-                          <Calendar size={14} />
-                          <span>{formatScheduledAt(item.scheduledAt, 'MMM dd, yyyy • HH:mm')}</span>
-                        </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-tight text-neo-text/75 mt-0.5">
+                        <span className="flex items-center gap-1">
+                          <Calendar size={11} />
+                          {formatScheduledAt(item.scheduledAt, 'MMM dd • HH:mm')}
+                        </span>
                         {item.retryCount && item.retryCount > 0 && (
-                          <div className="flex items-center gap-2 text-amber-600/80">
-                            <RefreshCw size={14} />
-                            <span>Retry Count: {item.retryCount}</span>
-                          </div>
+                          <span className="flex items-center gap-1 text-amber-700">
+                            <RefreshCw size={11} />
+                            ×{item.retryCount}
+                          </span>
+                        )}
+                        {item.status === 'queued' && isValidScheduledAt(item.scheduledAt) && (
+                          <CountdownTimer targetDate={item.scheduledAt} status={item.status} />
+                        )}
+                        {item.status === 'uploading' && (
+                          <span className="flex items-center gap-1 font-mono text-sky-500">
+                            <Loader2 size={11} className="animate-spin" />
+                            Publishing...
+                          </span>
+                        )}
+                        {item.status === 'published' && (
+                          <span className="flex items-center gap-1 text-emerald-600 font-bold">
+                            <CheckCircle2 size={11} />
+                            Published
+                          </span>
+                        )}
+                        {item.status === 'failed' && (
+                          <span className="flex items-center gap-1 text-rose-600 font-bold">
+                            <AlertCircle size={11} />
+                            Failed
+                          </span>
                         )}
                         {item.lastError && (
-                          <div className="flex items-center gap-2 text-rose-400 max-w-md truncate">
-                            <AlertCircle size={14} />
-                            <span>{item.lastError}</span>
-                          </div>
+                          <span className="flex items-center gap-1 text-rose-600 truncate max-w-[220px]" title={item.lastError}>
+                            <AlertCircle size={11} className="flex-shrink-0" />
+                            <span className="truncate">{item.lastError}</span>
+                          </span>
                         )}
                       </div>
                     </div>
 
-                    {/* Actions — cleaner alignment */}
-                    <div className="flex md:flex-col items-center justify-center gap-3 border-t-2 md:border-t-0 md:border-l-2 border-neo-border/40 pt-4 md:pt-0 md:pl-7 md:min-w-[140px]">
+                    {/* Actions — compact inline buttons (labels hide on phones, icons stay) */}
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <label className="flex items-center cursor-pointer select-none p-1" title="Select for mass delete">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(item.id)}
+                          onChange={() => {
+                            setSelectedIds(prev => {
+                              const next = new Set(prev);
+                              if (next.has(item.id)) next.delete(item.id);
+                              else next.add(item.id);
+                              return next;
+                            });
+                          }}
+                          className="w-4 h-4 accent-[#FFD600]"
+                        />
+                      </label>
                       {item.status === 'queued' && (
-                        <button 
+                        <button
                           onClick={() => publishNow(item.id)}
-                          className="flex-1 md:flex-none p-2.5 bg-brand-yellow text-neo-text rounded-lg font-black flex items-center justify-center gap-2 border-2 border-neo-border hover:translate-y-[-1px] active:translate-y-[1px] transition-all w-full"
+                          title="Publish Now"
+                          className="px-2.5 py-1.5 bg-brand-yellow text-neo-text rounded-lg text-xs font-black flex items-center gap-1.5 border-2 border-neo-border hover:translate-y-[-1px] active:translate-y-[1px] transition-all"
                           style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                         >
-                          <Play size={16} fill="currentColor" />
-                          <span>Publish Now</span>
+                          <Play size={14} fill="currentColor" />
+                          <span className="hidden sm:inline">Publish Now</span>
                         </button>
-                      )}
-                      {item.status === 'uploading' && (
-                        <div className="flex-1 md:flex-none p-2.5 bg-brand-cyan/10 text-brand-cyan rounded-lg border-2 border-brand-cyan/30 flex items-center justify-center gap-2 w-full cursor-default">
-                          <Loader2 size={16} className="animate-spin" />
-                          <span className="font-bold text-sm">Processing...</span>
-                        </div>
                       )}
                       {item.status === 'published' && (() => {
                         const liveUrl = getPublicLiveUrl(item);
@@ -478,42 +533,44 @@ export default function UploadQueue() {
                               href={liveUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="flex-1 md:flex-none p-2.5 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border flex items-center justify-center gap-2 transition-all w-full"
+                              title="View Live"
+                              className="px-2.5 py-1.5 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border flex items-center gap-1.5 text-xs font-bold transition-all"
                             >
-                              <ExternalLink size={16} />
-                              <span>View Live</span>
+                              <ExternalLink size={14} />
+                              <span className="hidden sm:inline">View Live</span>
                             </a>
                           );
                         }
                         return (
                           <div
-                            className="flex-1 md:flex-none p-2.5 bg-neo-bg text-neo-text/60 rounded-lg border-2 border-neo-border border-dashed flex items-center justify-center gap-2 w-full cursor-default select-none"
+                            className="px-2.5 py-1.5 bg-neo-bg text-neo-text/60 rounded-lg border-2 border-neo-border border-dashed flex items-center gap-1.5 text-xs cursor-default select-none"
                             title="This post is not publicly viewable"
                             aria-label="Published privately"
                           >
-                            <Lock size={16} />
-                            <span>Published privately</span>
+                            <Lock size={14} />
+                            <span className="hidden sm:inline">Private</span>
                           </div>
                         );
                       })()}
                       {item.status === 'failed' && (
-                        <button 
+                        <button
                           onClick={() => publishNow(item.id)}
-                          className="flex-1 md:flex-none p-2.5 bg-rose-200 text-rose-800 border-2 border-rose-400 rounded-lg font-black flex items-center justify-center gap-2 hover:bg-rose-300 transition-all w-full"
+                          title="Retry Manually"
+                          className="px-2.5 py-1.5 bg-rose-200 text-rose-800 border-2 border-rose-400 rounded-lg text-xs font-black flex items-center gap-1.5 hover:bg-rose-300 transition-all"
                           style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                         >
-                          <RefreshCw size={16} />
-                          <span>Retry Manually</span>
+                          <RefreshCw size={14} />
+                          <span className="hidden sm:inline">Retry</span>
                         </button>
                       )}
                       {item.status !== 'uploading' && (
-                        <button 
+                        <button
                           onClick={() => setPendingRemoval(item)}
-                          className="p-2.5 bg-neo-bg hover:bg-rose-200 text-neo-text/50 hover:text-rose-600 rounded-lg border-2 border-neo-border transition-all"
+                          className="p-1.5 bg-neo-bg hover:bg-rose-200 text-neo-text/70 hover:text-rose-600 rounded-lg border-2 border-neo-border transition-all"
                           title="Remove from queue"
                           aria-label={`Remove ${item.title || 'item'} from queue`}
                         >
-                          <Trash2 size={18} />
+                          <Trash2 size={16} />
                         </button>
                       )}
                     </div>
@@ -524,7 +581,7 @@ export default function UploadQueue() {
             })}
           </AnimatePresence>
         ) : isQueueLoading ? (
-          <div className="space-y-4" aria-busy="true" aria-live="polite">
+          <div className="space-y-3" aria-busy="true" aria-live="polite">
             <QueueCardSkeleton />
             <QueueCardSkeleton />
             <QueueCardSkeleton />
@@ -547,8 +604,8 @@ export default function UploadQueue() {
               <div className="absolute -bottom-2 -left-3 w-7 h-7 bg-brand-cyan/20 border-2 border-neo-border/40 rounded-md rotate-6" />
             </div>
             <h3 className="text-xl font-black text-neo-text mb-3 z-10">No Items in Queue</h3>
-            <p className="text-[15px] text-neo-text/45 max-w-sm mb-8 leading-relaxed z-10">
-              Schedule content from the Upload Center or Trend Analyzer to see it appear here for automated distribution.
+            <p className="text-[15px] text-neo-text/70 max-w-sm mb-8 leading-relaxed z-10">
+              Schedule content from the Upload Center to see it appear here for automated distribution.
             </p>
             <button className="px-6 py-3 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border font-bold transition-all press-scale touch-feedback z-10" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
               Go to Upload Center
@@ -577,6 +634,16 @@ export default function UploadQueue() {
         message="This only removes it from ClipForge. It will NOT unpublish anything from YouTube, TikTok, or other platforms."
         variant="danger"
         confirmText="Remove from Queue"
+        cancelText="Cancel"
+      />
+      <ConfirmModal
+        isOpen={pendingMassDelete}
+        onClose={() => setPendingMassDelete(false)}
+        onConfirm={handleMassDelete}
+        title={`Delete ${selectedIds.size} selected upload${selectedIds.size === 1 ? '' : 's'} from Queue?`}
+        message="This only removes them from ClipForge. It will NOT unpublish anything from YouTube, TikTok, or other platforms. Rows still actively publishing are skipped, not deleted."
+        variant="danger"
+        confirmText={`Delete ${selectedIds.size} selected`}
         cancelText="Cancel"
       />
     </div>

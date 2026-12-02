@@ -29,7 +29,7 @@ export default function SetupError() {
           </h1>
           
           <p className="text-neo-text/70 text-sm md:text-base mb-8 leading-relaxed font-medium">
-            ClipForge requires a valid Supabase connection to store your content and manage schedules.
+            ClipForge requires a valid server connection to store your content and manage schedules.
           </p>
 
           <div className="space-y-4 text-left">
@@ -42,8 +42,8 @@ export default function SetupError() {
                 <div>
                   <p className="text-xs font-black text-neo-text uppercase tracking-wider mb-1">Missing Variables</p>
                   <p className="text-[11px] text-neo-text/70 leading-tight font-bold">
-                    • VITE_SUPABASE_URL<br />
-                    • VITE_SUPABASE_ANON_KEY
+                    • Server-side database credentials<br />
+                    • AUTH_JWT_SECRET (owner login)
                   </p>
                 </div>
               </div>

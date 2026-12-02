@@ -3,14 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Dashboard shell — extracted from App.tsx so that the public landing route
- * does NOT pull useStore, supabase, motion, or recharts into the entry chunk.
+ * does NOT pull useStore, motion, or recharts into the entry chunk.
  * This file is loaded lazily from App.tsx via React.lazy.
+ *
+ * P0 (C2): route guard — on mount, probe GET /api/auth/me; a 401 means
+ * no session, so redirect to /login. The old Supabase-config/demo-mode
+ * bootstrap is deleted: data now comes from the authenticated server.
  */
 
 import { useEffect } from 'react';
 import DashboardLayout from './components/layout/DashboardLayout';
 import { useStore } from './store/useStore';
-import { supabaseConfigured } from './lib/supabase';
 
 export default function AppShell() {
   const { fetchInitialData, checkScheduledJobs, isDemoMode } = useStore();
@@ -21,13 +24,13 @@ export default function AppShell() {
 
     async function init() {
       try {
-        if (supabaseConfigured) {
-          await fetchInitialData();
-        } else {
-          // No Supabase config — enter demo mode immediately
-          console.log('[BOOT][phase1] No Supabase configured, entering demo mode');
-          useStore.getState().enterDemoMode();
+        // Route guard: no session → login page.
+        const meRes = await fetch('/api/auth/me');
+        if (meRes.status === 401) {
+          window.location.href = '/login';
+          return;
         }
+        await fetchInitialData();
       } catch (err) {
         console.error('[BOOT][error] Initialization error:', err);
         // Even on error, the app shell is already rendered — no hard lock.
@@ -40,14 +43,12 @@ export default function AppShell() {
   }, [fetchInitialData]);
 
   useEffect(() => {
-    if (!supabaseConfigured && !isDemoMode) return;
-
     const interval = setInterval(() => {
       checkScheduledJobs();
     }, 30000);
 
     return () => clearInterval(interval);
-  }, [checkScheduledJobs, isDemoMode]);
+  }, [checkScheduledJobs]);
 
   // Progressive render: always show the app shell immediately.
   // Individual pages handle their own loading states.

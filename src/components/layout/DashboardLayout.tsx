@@ -7,7 +7,6 @@ import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import AppFooter from './AppFooter';
-import ErrorBoundary from '../ui/ErrorBoundary';
 import { motion } from 'motion/react';
 import { Toaster } from 'react-hot-toast';
 import { Zap } from 'lucide-react';
@@ -19,12 +18,9 @@ import UploadCenter from '../../pages/UploadCenter';
 import UploadQueue from '../../pages/UploadQueue';
 import ConnectedAccounts from '../../pages/ConnectedAccounts';
 import Settings from '../../pages/Settings';
-import SystemHealth from '../../pages/SystemHealth';
 
 // Lazy-loaded (heavy pages that are not needed on initial render)
 const ContentCalendar = lazy(() => import('../../pages/ContentCalendar'));
-const TrendAnalyzer = lazy(() => import('../../pages/TrendAnalyzer'));
-const Analytics = lazy(() => import('../../pages/Analytics'));
 const ContentLibrary = lazy(() => import('../../pages/ContentLibrary'));
 
 // Lightweight suspense fallback — skeleton shimmer that mimics page structure
@@ -59,13 +55,10 @@ const PAGE_TITLES: Record<string, string> = {
   '/app': 'Overview Dashboard',
   '/app/upload': 'Upload Center',
   '/app/calendar': 'Content Calendar',
-  '/app/trends': 'Trend Analyzer',
-  '/app/analytics': 'Channel Analytics',
   '/app/accounts': 'Connected Accounts',
   '/app/library': 'Content Library',
   '/app/queue': 'Distribution Queue',
   '/app/settings': 'Settings',
-  '/app/health': 'System Health',
 };
 
 export default function DashboardLayout() {
@@ -150,13 +143,10 @@ export default function DashboardLayout() {
               <Route path="/" element={<Dashboard />} />
               <Route path="/upload" element={<UploadCenter />} />
               <Route path="/calendar" element={<Suspense fallback={<PageLoader />}><ContentCalendar /></Suspense>} />
-              <Route path="/trends" element={<Suspense fallback={<PageLoader />}><TrendAnalyzer /></Suspense>} />
-              <Route path="/analytics" element={<Suspense fallback={<PageLoader />}><Analytics /></Suspense>} />
               <Route path="/accounts" element={<ConnectedAccounts />} />
               <Route path="/library" element={<Suspense fallback={<PageLoader />}><ContentLibrary /></Suspense>} />
               <Route path="/queue" element={<UploadQueue />} />
               <Route path="/settings" element={<Settings />} />
-              <Route path="/health" element={<ErrorBoundary><SystemHealth /></ErrorBoundary>} />
               <Route path="*" element={<Navigate to="/app" replace />} />
             </Routes>
           </motion.div>

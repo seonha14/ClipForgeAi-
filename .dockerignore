@@ -1,0 +1,7 @@
+# Keep the Docker build context small: COPY . . would otherwise ship the
+# local node_modules (~483 MB) and build output into the image.
+node_modules
+dist
+.env*
+.git
+uploads

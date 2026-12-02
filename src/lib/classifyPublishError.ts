@@ -78,6 +78,9 @@ const NON_RETRYABLE_PATTERNS: Array<string | RegExp> = [
   'unsupported platform',
   'spam_risk',
   'selfDeclaredMadeForKids',
+  // TikTok audit gate: unaudited app + public target account. Retrying
+  // never helps — needs the account set to Private or the audit to pass.
+  'unaudited_client_can_only_post_to_private_accounts',
 
   // Simulated URL guard
   'simulated video url',

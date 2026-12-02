@@ -18,7 +18,6 @@ import {
   UnifiedAnalytics,
   AnalyticsSnapshot
 } from '../types';
-import { supabase } from '../lib/supabase';
 import { isValidScheduledAt } from '../lib/dateUtils';
 import toast from 'react-hot-toast';
 
@@ -63,12 +62,19 @@ interface AppState {
   fetchUnifiedAnalytics: (platforms?: Platform[]) => Promise<void>;
   refreshUnifiedAnalytics: () => Promise<void>;
   togglePlatformFilter: (platform: Platform) => void;
-  scheduleUpload: (data: any) => Promise<void>;
+  scheduleUpload: (data: any) => Promise<ScheduledUpload | null>;
+  // Best-effort link: point already-created queue rows at a Library item.
+  // The web UI schedules FIRST (so a total scheduling failure creates no
+  // Library item), then addContent returns the real contents UUID — this
+  // patches the rows' content_id to that UUID so publishContent's
+  // contents status updates (posted/failed) actually land. Never throws.
+  linkQueueRowsToContent: (rowIds: string[], contentId: string) => Promise<void>;
   publishNow: (id: string) => Promise<void>;
   cancelUpload: (id: string) => Promise<void>;
+  deleteSelectedUploads: (ids: string[]) => Promise<{ deleted: string[]; failed: { id: string; reason: string }[] }>;
   checkScheduledJobs: () => Promise<void>;
   startProcessing: (content: Content) => Promise<void>;
-  addContent: (content: Omit<Content, 'id' | 'createdAt' | 'status'>) => Promise<void>;
+  addContent: (content: Omit<Content, 'id' | 'createdAt' | 'status'>) => Promise<Content | null>;
   updateContent: (id: string, updates: Partial<Content>) => Promise<void>;
   deleteContent: (id: string) => Promise<void>;
   archiveContent: (id: string) => Promise<void>;
@@ -99,6 +105,7 @@ const mapScheduledUploadRow = (row: any): ScheduledUpload => {
     ...row,
     userId: row.userId ?? row.user_id,
     accountId: row.accountId ?? row.account_id,
+    contentId: row.contentId ?? row.content_id,
     videoUrl: row.videoUrl ?? row.video_url,
     thumbnailUrl: row.thumbnailUrl ?? row.thumbnail_url,
     scheduledAt: row.scheduledAt ?? row.scheduled_at,
@@ -197,14 +204,12 @@ export const useStore = create<AppState>((set, get) => ({
 
   disconnectAccount: async (id, platform) => {
     try {
-      if (platform === 'youtube') {
-        const { error } = await supabase.from('connected_accounts').delete().eq('id', id);
-        if (error) throw error;
-      } else {
-        const res = await fetch(`/api/accounts/${id}`, { method: 'DELETE' });
-        if (!res.ok) throw new Error("Delete failed");
-      }
-      
+      // P0: account deletion goes through the authenticated server
+      // endpoint for every platform (the old code deleted YouTube rows
+      // straight from the browser via the Supabase anon key).
+      const res = await fetch(`/api/accounts/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error("Delete failed");
+
       set(state => ({ accounts: state.accounts.filter(a => a.id !== id) }));
       toast.success("Account disconnected");
     } catch (e) {
@@ -276,6 +281,60 @@ export const useStore = create<AppState>((set, get) => ({
         const finalOverview = (!hasIncomingData && hasExistingData) ? currentOverview : (overviewData.overview || currentOverview);
         const finalContent = (!hasIncomingData && (state.unifiedAnalytics?.content?.length ?? 0) > 0) ? state.unifiedAnalytics.content : (Array.isArray(contentData) ? contentData : (state.unifiedAnalytics?.content || []));
 
+        // Normalize raw API rows (snake_case columns from Supabase) to the
+        // camelCase ContentAnalytics shape Dashboard expects. Without this,
+        // postedAt is undefined and Dashboard crashes on
+        // v.postedAt.startsWith(day) as soon as any content row exists.
+        const normalizeContentItem = (c: any) => ({
+          ...c,
+          id: c.id ?? '',
+          platform: c.platform ?? 'youtube',
+          accountId: c.account_id ?? c.accountId ?? '',
+          contentId: c.content_id ?? c.contentId,
+          externalContentId: c.external_content_id ?? c.externalContentId ?? '',
+          title: c.title ?? '',
+          thumbnailUrl: c.thumbnail_url ?? c.thumbnailUrl ?? '',
+          postedAt: c.posted_at ?? c.postedAt ?? '',
+          views: Number(c.views ?? 0) || 0,
+          likes: Number(c.likes ?? 0) || 0,
+          comments: Number(c.comments ?? 0) || 0,
+          shares: Number(c.shares ?? 0) || 0,
+          watchTime: Number(c.watch_time ?? c.watchTime ?? 0) || 0,
+          engagementRate: Number(c.engagement_rate ?? c.engagementRate ?? 0) || 0,
+          dataStatus: c.data_status ?? c.dataStatus ?? 'real',
+        });
+        const normalizedContent = (Array.isArray(finalContent) ? finalContent : []).map(normalizeContentItem);
+
+        // Normalize raw snapshot rows (snake_case columns from Supabase) to the
+        // camelCase AnalyticsSnapshot shape Dashboard expects — same bug class
+        // as the content crash-fix: without this, snap.totalViews /
+        // snap.totalSubscribers / snap.dataStatus are undefined and the
+        // single-platform stats all read 0. Previously cached raw rows are
+        // normalized too, so a stale snake_case entry can't survive a merge.
+        const normalizePlatformSnapshot = (s: any) => ({
+          ...s,
+          id: s.id ?? '',
+          platform: s.platform ?? 'youtube',
+          accountId: s.account_id ?? s.accountId ?? '',
+          totalViews: Number(s.total_views ?? s.totalViews ?? 0) || 0,
+          totalLikes: Number(s.total_likes ?? s.totalLikes ?? 0) || 0,
+          totalComments: Number(s.total_comments ?? s.totalComments ?? 0) || 0,
+          totalShares: Number(s.total_shares ?? s.totalShares ?? 0) || 0,
+          totalFollowers: Number(s.total_followers ?? s.totalFollowers ?? 0) || 0,
+          totalSubscribers: Number(s.total_followers ?? s.totalSubscribers ?? s.totalFollowers ?? 0) || 0,
+          totalWatchTime: Number(s.total_watch_time ?? s.totalWatchTime ?? 0) || 0,
+          engagementRate: Number(s.engagement_rate ?? s.engagementRate ?? 0) || 0,
+          dataStatus: s.data_status ?? s.dataStatus ?? 'real',
+          createdAt: s.created_at ?? s.createdAt ?? '',
+        });
+        const normalizedSnapshots = (overviewData.snapshots || []).map(normalizePlatformSnapshot);
+        const mergedPlatforms = {
+          ...Object.fromEntries(
+            Object.entries(state.unifiedAnalytics?.platforms || {}).map(([k, v]: [string, any]) => [k, v ? normalizePlatformSnapshot(v) : v])
+          ),
+          ...Object.fromEntries(normalizedSnapshots.map((s: any) => [s.platform, s])),
+        } as Record<Platform, AnalyticsSnapshot | null>;
+
         // Update stats only if we have data
         const statsOverrides: any = {};
         if (finalOverview) {
@@ -288,8 +347,8 @@ export const useStore = create<AppState>((set, get) => ({
         return {
           unifiedAnalytics: {
             overview: finalOverview,
-            platforms: (overviewData.snapshots || []).reduce((acc: any, s: any) => ({ ...acc, [s.platform]: s }), (state.unifiedAnalytics?.platforms || {})),
-            content: finalContent,
+            platforms: mergedPlatforms,
+            content: normalizedContent,
             lastRefresh: hasIncomingData ? new Date().toISOString() : (state.unifiedAnalytics?.lastRefresh || new Date().toISOString())
           },
           stats: calculateStats(state.contents, state.analytics, state.trends, statsOverrides)
@@ -379,21 +438,32 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   checkBackendHealth: async () => {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000); // 3 second timeout
+    // Slow/mobile networks can fail a single quick probe, and the old code
+    // marked the backend offline forever after one 3s timeout — which left
+    // every Connect button dead until a full page refresh. Retry once with
+    // a longer timeout before concluding the backend is offline.
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
 
-    try {
-      const res = await fetch('/api/health', { signal: controller.signal });
-      clearTimeout(timeoutId);
-      const isOk = res.ok;
-      set({ isBackendOnline: isOk });
-      if (isOk) get().fetchQueue(); // Fetch queue if backend is online
-      return isOk;
-    } catch (e) {
-      clearTimeout(timeoutId);
-      set({ isBackendOnline: false });
-      return false;
+      try {
+        const res = await fetch('/api/health', { signal: controller.signal });
+        clearTimeout(timeoutId);
+        const isOk = res.ok;
+        set({ isBackendOnline: isOk });
+        if (isOk) get().fetchQueue(); // Fetch queue if backend is online
+        return isOk;
+      } catch (e) {
+        clearTimeout(timeoutId);
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        set({ isBackendOnline: false });
+        return false;
+      }
     }
+    return false;
   },
 
   fetchQueue: async () => {
@@ -439,7 +509,7 @@ export const useStore = create<AppState>((set, get) => ({
       };
       set(state => ({ scheduledQueue: [mock, ...state.scheduledQueue] }));
       // No toast here — the caller (UploadCenter) manages user feedback.
-      return;
+      return mock;
     }
 
     try {
@@ -458,12 +528,41 @@ export const useStore = create<AppState>((set, get) => ({
         throw new Error(serverMsg);
       }
       const data = await res.json();
-      set(state => ({ scheduledQueue: [mapScheduledUploadRow(data), ...state.scheduledQueue] }));
-      // No toast here — let the caller handle success messaging to avoid
-      // duplicate toasts when scheduling multiple platforms in a loop.
+      const created = mapScheduledUploadRow(data);
+      set(state => ({ scheduledQueue: [created, ...state.scheduledQueue] }));
+      // Return the created row so the caller can link it to the Library
+      // item (content_id must be the real contents UUID, not a random
+      // short id — see UploadCenter).
+      return created;
     } catch (e: any) {
       // Re-throw so callers (like UploadCenter) can aggregate errors per-platform.
       throw e;
+    }
+  },
+
+  linkQueueRowsToContent: async (rowIds, contentId) => {
+    if (!rowIds.length || !contentId) return;
+    set(state => ({
+      scheduledQueue: state.scheduledQueue.map(r =>
+        rowIds.includes(r.id) ? { ...r, contentId } as ScheduledUpload : r
+      ),
+    }));
+    if (get().isDemoMode) return;
+    try {
+      // P0: link queue rows via the authenticated server endpoint
+      // (PATCH /api/scheduled-uploads/:id) instead of a direct browser
+      // write to Supabase.
+      await Promise.all(rowIds.map((rowId) =>
+        fetch(`/api/scheduled-uploads/${rowId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content_id: contentId }),
+        }).catch(() => null)
+      ));
+    } catch (e) {
+      // Best-effort only: the rows are already queued and will publish
+      // fine without the link — only the Library status sync is lost.
+      console.error('Error linking queue rows to Library item:', e);
     }
   },
 
@@ -529,6 +628,46 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  // Mass delete: remove several queue rows in one go (checkbox selection in
+  // the Distribution Queue). Deletes one by one through the same endpoint
+  // as cancelUpload, collects per-row results, then refreshes once from
+  // the server so the list shows ground truth. Rows still actively
+  // publishing are rejected by the server and reported as failed — they
+  // are left in place, never force-deleted.
+  deleteSelectedUploads: async (ids) => {
+    const deleted: string[] = [];
+    const failed: { id: string; reason: string }[] = [];
+    if (get().isDemoMode) {
+      set(state => ({
+        scheduledQueue: state.scheduledQueue.filter(q => !ids.includes(q.id))
+      }));
+      return { deleted: [...ids], failed };
+    }
+    for (const id of ids) {
+      try {
+        const res = await fetch(`/api/scheduled-uploads/${id}`, { method: 'DELETE' });
+        if (!res.ok) {
+          let reason = `HTTP ${res.status}`;
+          try {
+            const body = await res.json();
+            if (body?.error) reason = body.error;
+          } catch { /* keep HTTP status */ }
+          failed.push({ id, reason });
+          continue;
+        }
+        deleted.push(id);
+        set(state => ({
+          scheduledQueue: state.scheduledQueue.filter(q => q.id !== id)
+        }));
+      } catch (e: any) {
+        failed.push({ id, reason: e?.message || "Delete failed" });
+      }
+    }
+    // One refresh at the end so the list matches the server exactly.
+    await get().fetchQueue();
+    return { deleted, failed };
+  },
+
   enterDemoMode: () => {
     set({ isDemoMode: true, isInitialized: true });
     toast.success('Entering Demo Mode (No persistence)');
@@ -545,19 +684,11 @@ export const useStore = create<AppState>((set, get) => ({
     // progressively in Phase 2 without blocking navigation/render.
     console.log('[BOOT][phase1] Config check + immediate shell unlock');
 
-    // If Supabase is not configured, enter demo mode and bail early.
-    if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_URL.startsWith('http')) {
-      console.warn('[BOOT][phase1] Supabase not configured. Loading demo data.');
-      const mockAccounts: ConnectedAccount[] = [
-        { id: '1', platform: 'youtube', accountName: '@techforge_gaming', status: 'connected', createdAt: new Date().toISOString() }
-      ];
-      const mockContents: Content[] = [
-        { id: '1', title: 'Top 5 FPS Games 2024', description: 'Gaming highlights', caption: 'Best FPS games coming this year!', status: 'posted', videoUrl: '', thumbnailUrl: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400', platforms: ['youtube'], scheduleDate: '2024-05-15', scheduleTime: '18:00', visibility: 'public', createdAt: new Date().toISOString(), hashtags: ['gaming', 'highlights'] },
-        { id: '2', title: 'Viral AI Clip', description: 'AI generation demo', caption: 'Created with ClipForge AI', status: 'scheduled', videoUrl: '', thumbnailUrl: 'https://images.unsplash.com/photo-1677442136019-21780ecad995?w=400', platforms: ['tiktok'], scheduleDate: '2024-05-16', scheduleTime: '12:00', visibility: 'public', createdAt: new Date().toISOString(), hashtags: ['ai', 'viral'] }
-      ];
-      set({ accounts: mockAccounts, contents: mockContents, isInitialized: true, isDemoMode: true, isLoading: false });
-      return;
-    }
+    // P0 (C1): all core data comes from ONE authenticated server
+    // endpoint (GET /api/app-data). The browser never talks to Supabase
+    // directly anymore — no anon key in the bundle, no OAuth tokens
+    // reaching the client. (The old VITE_SUPABASE_URL check + mock-data
+    // demo branch are deleted with it.)
 
     // Unlock the shell immediately — pages will show their own loading states.
     set({ isInitialized: true, isLoading: true });
@@ -565,53 +696,37 @@ export const useStore = create<AppState>((set, get) => ({
     // Fire backend health check (non-blocking)
     get().checkBackendHealth().catch(() => {});
 
-    // ─── PHASE 2: Background data hydration with per-module timeouts ───
+    // ─── PHASE 2: Background data hydration ───
     console.log('[BOOT][phase2] Starting background data hydration');
 
-    // Helper: wraps a promise with a timeout. On timeout the module is
-    // considered degraded but does NOT block other modules or the app.
-    const withTimeout = <T,>(promise: Promise<T>, label: string, ms = 8000): Promise<T | null> => {
-      return Promise.race([
-        promise,
-        new Promise<null>((resolve) =>
-          setTimeout(() => {
-            console.warn(`[BOOT][${label}-timeout] Module exceeded ${ms}ms — marking degraded`);
-            resolve(null);
-          }, ms)
-        ),
-      ]);
-    };
-
     try {
-      // Fetch core data from Supabase in parallel, each with independent timeout.
-      const [contentsResult, accountsResult, trendsResult, analyticsResult, logsResult] = await Promise.all([
-        withTimeout(
-          Promise.resolve(supabase.from('contents').select('*').order('created_at', { ascending: false })).then(r => r, () => ({ data: [] })),
-          'contents'
-        ),
-        withTimeout(
-          Promise.resolve(supabase.from('connected_accounts').select('*')).then(r => r, () => ({ data: [] })),
-          'accounts'
-        ),
-        withTimeout(
-          Promise.resolve(supabase.from('trend_ideas').select('*').order('created_at', { ascending: false })).then(r => r, () => ({ data: [] })),
-          'trends'
-        ),
-        withTimeout(
-          Promise.resolve(supabase.from('content_analytics').select('*')).then(r => r, () => ({ data: [] })),
-          'analytics'
-        ),
-        withTimeout(
-          Promise.resolve(supabase.from('upload_logs').select('*').order('created_at', { ascending: false }).limit(50)).then(r => r, () => ({ data: [] })),
-          'logs'
-        ),
-      ]) as any;
+      // Single authenticated fetch (8s timeout — on timeout the app
+      // stays usable with empty states, same as the old per-module
+      // timeout behaviour).
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      let appData: any = null;
+      try {
+        const res = await fetch('/api/app-data', { signal: controller.signal });
+        clearTimeout(timeoutId);
+        if (res.status === 401) {
+          // Session expired mid-use — the AppShell guard also watches
+          // for this, but never leave the user staring at empty states.
+          window.location.href = '/login';
+          return;
+        }
+        if (!res.ok) throw new Error(`App data fetch failed: ${res.status}`);
+        appData = await res.json();
+      } catch (fetchErr) {
+        clearTimeout(timeoutId);
+        throw fetchErr;
+      }
 
-      const safeContents = contentsResult?.data || [];
-      const safeAccounts = accountsResult?.data || [];
-      const safeTrends = trendsResult?.data || [];
-      const safeAnalytics = analyticsResult?.data || [];
-      const safeLogs = logsResult?.data || [];
+      const safeContents = appData?.contents || [];
+      const safeAccounts = appData?.accounts || [];
+      const safeTrends = appData?.trendIdeas || [];
+      const safeAnalytics = appData?.contentAnalytics || [];
+      const safeLogs = appData?.uploadLogs || [];
 
       // Map snake_case to camelCase
       const mappedContents: Content[] = safeContents.map((c: any) => ({
@@ -623,14 +738,15 @@ export const useStore = create<AppState>((set, get) => ({
         scheduleTime: c.schedule_time
       }));
 
+      // Map snake_case to camelCase. Accounts arrive from the server
+      // already token-stripped (P0 C1) — only a hasToken boolean survives.
       const mappedAccounts: ConnectedAccount[] = safeAccounts.map((a: any) => ({
         ...a,
-        createdAt: a.created_at,
-        accountName: a.account_name || a.username || '',
-        avatarUrl: a.avatar_url,
-        accessToken: a.access_token,
-        refreshToken: a.refresh_token,
-        expiresAt: a.expires_at || a.token_expires_at
+        createdAt: a.created_at ?? a.createdAt,
+        accountName: a.account_name || a.accountName || a.username || '',
+        avatarUrl: a.avatar_url ?? a.avatarUrl,
+        hasToken: a.hasToken ?? a.has_token ?? false,
+        expiresAt: a.expires_at || a.token_expires_at || a.expiresAt,
       }));
 
       const mappedTrends: TrendIdea[] = safeTrends.map((t: any) => ({
@@ -736,7 +852,16 @@ export const useStore = create<AppState>((set, get) => ({
     }));
 
     try {
-      await supabase.from('contents').update({ status: 'processing' }).eq('id', content.id);
+      // P0: status updates + log inserts go through authenticated server
+      // endpoints (PATCH /api/contents/:id, POST /api/upload-logs).
+      const patchStatus = async (status: string) => {
+        await fetch(`/api/contents/${content.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status }),
+        });
+      };
+      await patchStatus('processing');
 
       // In a real full-stack app, the scheduler would trigger the backend
       // and the backend would handle the actual chunked upload to YouTube.
@@ -745,7 +870,7 @@ export const useStore = create<AppState>((set, get) => ({
 
       const isYouTube = content.platforms.includes('youtube');
       
-      if (isYouTube && content.videoUrl.startsWith('blob:')) {
+      if (isYouTube && content.videoUrl?.startsWith('blob:')) {
          // This is a local file blob, we can't process it in background without real storage.
          // Real apps would have uploaded to R2/S3 first.
          toast.error("Background processing requires persistent storage. Uploading now...");
@@ -758,19 +883,28 @@ export const useStore = create<AppState>((set, get) => ({
       const newStatus = (isSuccess ? 'posted' : 'failed') as ContentStatus;
       
       // 2. Log result
-      const { data: log, error: logError } = await supabase.from('upload_logs').insert({
-        content_id: content.id,
-        platform: content.platforms[0],
-        status: newStatus,
-        message: isSuccess ? 'Upload successful' : 'API connection timeout',
-        uploaded_video_url: isSuccess && isYouTube ? `https://youtube.com/shorts/${Math.random().toString(36).substr(2, 9)}` : null,
-        uploaded_video_id: isSuccess && isYouTube ? Math.random().toString(36).substr(2, 9) : null
-      }).select().single();
-
-      if (logError) throw logError;
+      let log: any = null;
+      try {
+        const logRes = await fetch('/api/upload-logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content_id: content.id,
+            platform: content.platforms[0],
+            status: newStatus,
+            message: isSuccess ? 'Upload successful' : 'API connection timeout',
+            uploaded_video_url: isSuccess && isYouTube ? `https://youtube.com/shorts/${Math.random().toString(36).substr(2, 9)}` : null,
+            uploaded_video_id: isSuccess && isYouTube ? Math.random().toString(36).substr(2, 9) : null
+          }),
+        });
+        if (logRes.ok) log = await logRes.json();
+      } catch {
+        // Log write is best-effort; the status update below still lands.
+      }
+      if (!log) throw new Error('Failed to write upload log');
 
       // 3. Update status
-      await supabase.from('contents').update({ status: newStatus }).eq('id', content.id);
+      await patchStatus(newStatus);
 
       const mappedLog: UploadLog = {
         ...log,
@@ -819,25 +953,30 @@ export const useStore = create<AppState>((set, get) => ({
         };
       });
       toast.success('Scheduled in Demo Mode');
-      return;
+      return newContent;
     }
 
     try {
-      const { data, error } = await supabase.from('contents').insert({
-        title: contentData.title,
-        description: contentData.description,
-        caption: contentData.caption,
-        hashtags: contentData.hashtags,
-        thumbnail_url: contentData.thumbnailUrl,
-        video_url: contentData.videoUrl,
-        platforms: contentData.platforms,
-        schedule_date: contentData.scheduleDate,
-        schedule_time: contentData.scheduleTime,
-        visibility: contentData.visibility,
-        status: 'scheduled'
-      }).select().single();
-
-      if (error) throw error;
+      // P0: content insert goes through the authenticated server endpoint.
+      const res = await fetch('/api/contents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: contentData.title,
+          description: contentData.description,
+          caption: contentData.caption,
+          hashtags: contentData.hashtags,
+          thumbnail_url: contentData.thumbnailUrl,
+          video_url: contentData.videoUrl,
+          platforms: contentData.platforms,
+          schedule_date: contentData.scheduleDate,
+          schedule_time: contentData.scheduleTime,
+          visibility: contentData.visibility,
+          status: 'scheduled'
+        }),
+      });
+      if (!res.ok) throw new Error(`Create failed: ${res.status}`);
+      const data = await res.json();
 
       const newContent: Content = {
         ...data,
@@ -856,9 +995,15 @@ export const useStore = create<AppState>((set, get) => ({
         };
       });
       toast.success('Content scheduled successfully');
+      // Return the created row so the caller can link queue rows to it:
+      // its id is the real Supabase UUID, which is what
+      // scheduled_uploads.content_id must carry (publishContent updates
+      // contents status by that id).
+      return newContent;
     } catch (error) {
       console.error('Error adding content:', error);
       toast.error('Failed to schedule content');
+      return null;
     }
   },
 
@@ -882,8 +1027,13 @@ export const useStore = create<AppState>((set, get) => ({
       if (updates.scheduleDate) updatePayload.schedule_date = updates.scheduleDate;
       if (updates.scheduleTime) updatePayload.schedule_time = updates.scheduleTime;
 
-      const { error } = await supabase.from('contents').update(updatePayload).eq('id', id);
-      if (error) throw error;
+      // P0: content update via the authenticated server endpoint.
+      const res = await fetch(`/api/contents/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatePayload),
+      });
+      if (!res.ok) throw new Error(`Update failed: ${res.status}`);
       
       const { contents, analytics, trends } = get();
       set({ stats: calculateStats(contents, analytics, trends) });
@@ -923,8 +1073,9 @@ export const useStore = create<AppState>((set, get) => ({
     }
 
     try {
-      const { error } = await supabase.from('contents').delete().eq('id', id);
-      if (error) throw error;
+      // P0: content delete via the authenticated server endpoint.
+      const res = await fetch(`/api/contents/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`Delete failed: ${res.status}`);
       toast.success('Removed from Library');
     } catch (error) {
       console.error('Error deleting content:', error);
@@ -946,8 +1097,13 @@ export const useStore = create<AppState>((set, get) => ({
     }
 
     try {
-      const { error } = await supabase.from('contents').update({ status: 'archived' }).eq('id', id);
-      if (error) throw error;
+      // P0: archive is a status update via the authenticated server endpoint.
+      const res = await fetch(`/api/contents/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'archived' }),
+      });
+      if (!res.ok) throw new Error(`Archive failed: ${res.status}`);
 
       set(state => ({
         contents: state.contents.map(c => c.id === id ? { ...c, status: 'archived' as ContentStatus } : c)
@@ -1113,27 +1269,12 @@ export const useStore = create<AppState>((set, get) => ({
       return;
     }
 
-    try {
-      const { data, error } = await supabase.from('connected_accounts').insert({
-        platform,
-        account_name: `@creator_${platform}`,
-        status: 'connected'
-      }).select().single();
-
-      if (error) throw error;
-
-      const newAccount: ConnectedAccount = {
-        ...data,
-        createdAt: data.created_at,
-        accountName: data.account_name,
-        avatarUrl: data.avatar_url
-      };
-
-      set((state) => ({ accounts: [...state.accounts, newAccount] }));
-    } catch (error) {
-      console.error('Error connecting account:', error);
-      toast.error('Failed to connect account');
-    }
+    // P0: the old fallthrough inserted a bare connected_accounts row
+    // straight from the browser (Supabase anon key). All four real
+    // platforms go through OAuth above, so an unknown platform here is a
+    // bug, not a case to persist.
+    console.error('Error connecting account: unknown platform', platform);
+    toast.error('Failed to connect account');
   },
 
   generateTrendIdeas: (params) => {
@@ -1141,60 +1282,12 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   saveTrendIdeas: async (ideas) => {
-    if (get().isDemoMode) {
-      const newTrends: TrendIdea[] = ideas.map(idea => ({
-        ...idea,
-        id: Math.random().toString(36).substr(2, 9),
-        createdAt: new Date().toISOString()
-      }));
-      set((state) => ({
-        trends: [...newTrends, ...state.trends],
-        stats: calculateStats(state.contents, state.analytics, [...newTrends, ...state.trends])
-      }));
-      toast.success('Trends saved in Demo Mode');
-      return;
-    }
-
-    try {
-      const payloads = ideas.map(idea => ({
-        keyword: idea.keyword,
-        target_audience: idea.targetAudience,
-        content_style: idea.contentStyle,
-        platform_target: idea.platformTarget,
-        idea: idea.idea,
-        title: idea.title,
-        description: idea.description,
-        hashtags: idea.hashtags,
-        hook: idea.hook,
-        angle: idea.angle,
-        cta: idea.cta,
-        trend_score: idea.trendScore,
-        competition_level: idea.competitionLevel,
-        recommended_time: idea.recommendedTime
-      }));
-
-      const { data, error } = await supabase.from('trend_ideas').insert(payloads).select();
-      if (error) throw error;
-
-      const newTrends: TrendIdea[] = data.map(t => ({
-        ...t,
-        createdAt: t.created_at,
-        targetAudience: t.target_audience,
-        contentStyle: t.content_style,
-        platformTarget: t.platform_target,
-        trendScore: t.trend_score,
-        competitionLevel: t.competition_level,
-        recommended_time: t.recommended_time
-      }));
-
-      set((state) => ({
-        trends: [...newTrends, ...state.trends],
-        stats: calculateStats(state.contents, state.analytics, [...newTrends, ...state.trends])
-      }));
-    } catch (error) {
-      console.error('Error saving trend ideas:', error);
-      toast.error('Failed to save AI trends to history');
-    }
+    // P0: TrendAnalyzer was removed from the menu (slim menu, 2026-12-02)
+    // and its page is unrouted — its direct browser insert into
+    // trend_ideas is DELETED, not ported. This stub keeps the store
+    // interface stable for the parked page file; it persists nothing.
+    console.warn('[Store] saveTrendIdeas is disabled: Trend Analyzer is parked.');
+    return;
   },
 
   retryUpload: async (contentId) => {

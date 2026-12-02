@@ -119,8 +119,13 @@ class StorageService {
         video.onseeked = () => {
           try {
             const canvas = document.createElement('canvas');
-            canvas.width = video.videoWidth || 640;
-            canvas.height = video.videoHeight || 360;
+            // Downscale to max 320px wide: the thumbnail is display-only
+            // (publishers never use it), so full-res is pure payload.
+            const srcW = video.videoWidth || 640;
+            const srcH = video.videoHeight || 360;
+            const scale = Math.min(1, 320 / srcW);
+            canvas.width = Math.round(srcW * scale);
+            canvas.height = Math.round(srcH * scale);
             const ctx = canvas.getContext('2d');
             if (!ctx) {
               cleanup();
@@ -128,9 +133,16 @@ class StorageService {
               return;
             }
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
             cleanup();
-            resolve(dataUrl || fallback);
+            // Cap the payload: a full-res data URL is 100-400KB and blows
+            // past Express's 100kb JSON limit (HTTP 413 on schedule). A
+            // 320px thumb is ~8-20KB and is all the UI ever displays.
+            if (!dataUrl || dataUrl.length > 60000) {
+              resolve(fallback);
+              return;
+            }
+            resolve(dataUrl);
           } catch {
             cleanup();
             resolve(fallback);

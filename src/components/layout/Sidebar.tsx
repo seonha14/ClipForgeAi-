@@ -9,16 +9,11 @@ import {
   LayoutDashboard, 
   Upload, 
   Clock,
-  Calendar, 
-  TrendingUp, 
-  BarChart3, 
   Link2, 
   Library, 
-  Settings,
   Menu,
   X,
-  Zap,
-  Activity
+  Zap
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../lib/utils';
@@ -34,13 +29,8 @@ const navItems: NavItem[] = [
   { name: 'Dashboard', id: 'dashboard', path: '/app', icon: LayoutDashboard },
   { name: 'Upload Center', id: 'upload', path: '/app/upload', icon: Upload },
   { name: 'Distribution Queue', id: 'queue', path: '/app/queue', icon: Clock },
-  { name: 'Content Calendar', id: 'calendar', path: '/app/calendar', icon: Calendar },
-  { name: 'Trend Analyzer', id: 'trends', path: '/app/trends', icon: TrendingUp },
-  { name: 'Analytics', id: 'analytics', path: '/app/analytics', icon: BarChart3 },
   { name: 'Connected Accounts', id: 'accounts', path: '/app/accounts', icon: Link2 },
   { name: 'Content Library', id: 'library', path: '/app/library', icon: Library },
-  { name: 'System Health', id: 'health', path: '/app/health', icon: Activity },
-  { name: 'Settings', id: 'settings', path: '/app/settings', icon: Settings },
 ];
 
 export default function Sidebar() {
@@ -141,18 +131,6 @@ export default function Sidebar() {
 
           {/* Footer */}
           <div className="p-4 border-t-3 border-neo-border">
-            {/* Storage */}
-            <div 
-              className="p-4 rounded-lg bg-brand-lime/20 border-3 border-neo-border mb-6"
-              style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
-            >
-              <p className="text-[10px] text-neo-text font-black uppercase tracking-widest mb-2">Storage Used</p>
-              <div className="w-full h-3 bg-neo-bg border-2 border-neo-border rounded-sm mb-2 overflow-hidden">
-                <div className="h-full bg-brand-orange border-r-2 border-neo-border" style={{ width: '65%' }}></div>
-              </div>
-              <p className="text-[11px] font-black text-neo-text">32.5 GB / 50 GB</p>
-            </div>
-
             {/* User */}
             <div className="flex items-center gap-3 px-2">
               <div 
