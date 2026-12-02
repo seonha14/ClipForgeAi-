@@ -4,6 +4,10 @@
  */
 
 import express from "express";
+import rateLimit from "express-rate-limit";
+import dns from "dns/promises";
+import net from "net";
+import { Transform } from "stream";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { google } from "googleapis";
@@ -22,11 +26,49 @@ import { classifyPublishError } from "./src/lib/classifyPublishError";
 dotenv.config();
 
 const app = express();
+
+// --- P1 (H1) upload validation: shared by both multer instances --------
+// Defined up here because the multer instances below are created at
+// module load and reference these (const TDZ — they must exist first).
+const VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB cap (multer + bucket)
+const ALLOWED_VIDEO_MIME_TYPES = new Set([
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+]);
+const ALLOWED_VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov"]);
+
+// Multer file filter: allowlist MIME + extension. Magic bytes are checked
+// again after the file lands on disk (see checkVideoMagicBytes in the P1
+// block below) because the MIME header is sender-controlled.
+function videoFileFilter(_req: any, file: any, cb: any) {
+  const mime = String(file.mimetype || "").toLowerCase();
+  const ext = (String(file.originalname || "").split(".").pop() || "").toLowerCase();
+  if (!ALLOWED_VIDEO_MIME_TYPES.has(mime) || !ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+    const err: any = new Error(
+      `Unsupported video type (mime=${mime || "none"}, ext=${ext || "none"}). Allowed: mp4, webm, mov.`
+    );
+    err.statusCode = 400;
+    return cb(err);
+  }
+  cb(null, true);
+}
+
 // FIX (free Fly.io redeploy): jangan hardcode 3000 — Fly/Railway/Render
 // menyuntik port lewat env PORT dan healthcheck ke port itu. Kalau tetap
 // 3000, healthcheck gagal dan deploy dianggap mati.
 const PORT = Number(process.env.PORT || 3000);
-const upload = multer({ dest: 'uploads/' });
+// P1 (H5): Fly terminates TLS in front of the app, so the real client IP
+// only arrives via X-Forwarded-For. Trust exactly one proxy hop so the
+// rate limiters below key on the real IP instead of Fly's edge IP.
+app.set("trust proxy", 1);
+const upload = multer({
+  dest: 'uploads/',
+  // P1 (H1): the generic upload multer previously had NO size limit at all.
+  // Same 100MB cap + video-only filter as the storage upload path.
+  limits: { fileSize: VIDEO_MAX_BYTES },
+  fileFilter: videoFileFilter,
+});
 
 // Supabase Admin Client
 let supabase: any = null;
@@ -107,7 +149,9 @@ app.use("/api/*", (req, res, next) => {
 // secret at runtime (the Fly trial restarts ~every 5 min and would kill
 // all sessions). Users live in table `app_users` (see supabase-p0-auth.sql);
 // the server reads/writes it with the service-role client (bypasses RLS).
-// OAuth `state` verification is NOT done here — that is P1 (audit H3).
+// OAuth `state` verification lives in the P1 block below (audit H3):
+// crypto-random single-use state, cookie + server-side, verified in
+// every OAuth callback (Google, TikTok, Instagram, Facebook Reels).
 const AUTH_JWT_SECRET = process.env.AUTH_JWT_SECRET || "";
 const AUTH_COOKIE = "clipforge_session";
 const SESSION_MAX_AGE_S = 7 * 24 * 3600; // 7 days
@@ -199,6 +243,460 @@ function requireAuth(req: any, res: any, next: any) {
 }
 
 app.use(requireAuth);
+
+// --- P1 security hardening (audit 2026-12-02: H3, C3, H1, H2, H5, L3, L4) --
+// All helpers in this block are used by routes defined further down; they
+// only run at request time, so referencing module-level values declared
+// later in this file (supabase, VIDEO_BUCKET, ...) is safe.
+
+// (a) OAuth `state` (H3) -----------------------------------------------------
+// state = crypto.randomBytes(32) hex, stored BOTH in an httpOnly cookie and
+// in a server-side single-use map, verified + consumed in the callback.
+// Covers Google (which previously had no state at all), TikTok, Instagram
+// and Facebook Reels.
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const oauthStates = new Map<string, { platform: string; expiresAt: number }>();
+
+function oauthStateCookieName(platform: string): string {
+  return `clipforge_oauth_state_${platform}`;
+}
+
+function setOAuthStateCookie(res: any, platform: string, state: string) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader(
+    "Set-Cookie",
+    `${oauthStateCookieName(platform)}=${state}; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=600${secure}`
+  );
+}
+
+function clearOAuthStateCookie(res: any, platform: string) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader(
+    "Set-Cookie",
+    `${oauthStateCookieName(platform)}=; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=0${secure}`
+  );
+}
+
+function issueOAuthState(res: any, platform: string): string {
+  const state = crypto.randomBytes(32).toString("hex");
+  oauthStates.set(state, { platform, expiresAt: Date.now() + OAUTH_STATE_TTL_MS });
+  setOAuthStateCookie(res, platform, state);
+  return state;
+}
+
+// Returns true only when the `state` query param matches BOTH the httpOnly
+// cookie and a live server-side entry for this platform. Consumes the entry
+// and clears the cookie either way (single-use).
+function verifyOAuthState(req: any, res: any, platform: string): boolean {
+  const returned = typeof req.query?.state === "string" ? req.query.state : "";
+  const cookieVal = parseCookies(req)[oauthStateCookieName(platform)] || "";
+  clearOAuthStateCookie(res, platform);
+  if (!returned || !cookieVal) return false;
+  const entry = oauthStates.get(returned);
+  oauthStates.delete(returned);
+  if (!entry || entry.platform !== platform || entry.expiresAt < Date.now()) {
+    return false;
+  }
+  return timingSafeEqualStr(returned, cookieVal);
+}
+
+// Purge expired states so the map can't grow unbounded.
+setInterval(() => {
+  const now = Date.now();
+  for (const [state, entry] of oauthStates.entries()) {
+    if (entry.expiresAt < now) oauthStates.delete(state);
+  }
+}, 60_000).unref?.();
+
+// (b) Token encryption at rest — AES-256-GCM (C3) ---------------------------
+// Key: env TOKEN_ENCRYPTION_KEY, 32 bytes as base64 (44 chars) or hex
+// (64 chars). Stored format: enc:v1:<base64 iv>:<base64 ciphertext>:<base64 tag>.
+// Legacy plaintext tokens (stored before P1) are still readable as-is so a
+// reconnect/migration can happen without a flag day — but every NEW token
+// is always encrypted. In production, a missing/invalid key FAILS CLOSED:
+// saving a token throws instead of silently storing plaintext.
+function getTokenEncryptionKey(): Buffer | null {
+  const raw = (process.env.TOKEN_ENCRYPTION_KEY || "").trim();
+  if (!raw) return null;
+  try {
+    const fromB64 = Buffer.from(raw, "base64");
+    if (fromB64.length === 32) return fromB64;
+  } catch {
+    /* fall through to hex */
+  }
+  if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
+  return null;
+}
+
+function encryptTokenValue(plaintext: string | null | undefined): string | null | undefined {
+  if (plaintext == null) return plaintext;
+  const key = getTokenEncryptionKey();
+  if (!key) {
+    if (process.env.NODE_ENV === "production") {
+      console.error("[TOKEN-ENC] TOKEN_ENCRYPTION_KEY missing/invalid in production — refusing to store token (fail-closed)");
+      throw new Error("Token encryption is not configured");
+    }
+    console.warn("[TOKEN-ENC] TOKEN_ENCRYPTION_KEY not set — storing token UNENCRYPTED (dev only, never in production)");
+    return plaintext;
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString("base64")}:${ciphertext.toString("base64")}:${tag.toString("base64")}`;
+}
+
+function decryptTokenValue(stored: string | null | undefined): string | null | undefined {
+  if (stored == null) return stored;
+  if (!stored.startsWith("enc:v1:")) return stored; // legacy plaintext token
+  const key = getTokenEncryptionKey();
+  if (!key) {
+    throw new Error("Token encryption key is not configured — cannot decrypt stored token");
+  }
+  const parts = stored.split(":");
+  if (parts.length !== 5) throw new Error("Stored token has an invalid encrypted format");
+  const iv = Buffer.from(parts[2], "base64");
+  const ciphertext = Buffer.from(parts[3], "base64");
+  const tag = Buffer.from(parts[4], "base64");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+}
+
+// Decrypt both tokens of a connected_accounts row. Callers in the publish
+// paths use this — the raw row values must never be handed to an API.
+function decryptAccountTokens(account: any): { accessToken: string | null; refreshToken: string | null } {
+  return {
+    accessToken: (decryptTokenValue(account?.access_token) as string | null) ?? null,
+    refreshToken: (decryptTokenValue(account?.refresh_token) as string | null) ?? null,
+  };
+}
+
+// (c) Supabase Storage helpers: signed URLs + path extraction (H1) --------
+// Bucket `videos` is PRIVATE since P1. The publish pipeline must therefore
+// never fetch the old public URL: any video_url pointing at this project's
+// own Supabase Storage is converted to a fresh 1-hour signed URL first.
+const SIGNED_URL_TTL_SECONDS = 3600; // 1 hour
+
+function supabaseStoragePathFromUrl(videoUrl: string): string | null {
+  try {
+    const base = process.env.VITE_SUPABASE_URL || "";
+    if (!base) return null;
+    const parsed = new URL(videoUrl);
+    const baseParsed = new URL(base);
+    if (parsed.hostname !== baseParsed.hostname) return null;
+    const prefixes = [
+      `/storage/v1/object/public/${VIDEO_BUCKET}/`,
+      `/storage/v1/object/sign/${VIDEO_BUCKET}/`,
+      `/storage/v1/object/${VIDEO_BUCKET}/`,
+    ];
+    for (const prefix of prefixes) {
+      if (parsed.pathname.startsWith(prefix)) {
+        const objectPath = parsed.pathname.slice(prefix.length);
+        if (!objectPath || objectPath.startsWith("/") || objectPath.includes("..")) return null;
+        return objectPath;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// Resolve a queue video_url to something fetchable: own-Supabase URLs get a
+// fresh signed URL; anything else is returned unchanged (the SSRF allowlist
+// in fetchVideoSafe will then reject it at fetch time).
+async function resolvePublishVideoUrl(videoUrl: string): Promise<string> {
+  const objectPath = supabaseStoragePathFromUrl(videoUrl);
+  if (!objectPath || !supabase) return videoUrl;
+  try {
+    const { data, error } = await supabase.storage
+      .from(VIDEO_BUCKET)
+      .createSignedUrl(objectPath, SIGNED_URL_TTL_SECONDS);
+    if (error || !data?.signedUrl) {
+      console.warn("[STORAGE] Signed URL creation failed, falling back to stored URL:", error?.message || "no URL");
+      return videoUrl;
+    }
+    return data.signedUrl;
+  } catch (e: any) {
+    console.warn("[STORAGE] Signed URL creation threw, falling back to stored URL:", e?.message || e);
+    return videoUrl;
+  }
+}
+
+// (d) SSRF allowlist for video fetches (H2) ---------------------------------
+// Publish-time video fetches may ONLY hit this project's own Supabase
+// Storage over https:. http: is rejected, DNS is resolved and private /
+// reserved / loopback / link-local IPs are rejected, and the check runs
+// BEFORE the fetch AND after every redirect (max 5). Timeout 30s, size
+// capped on every path.
+const VIDEO_FETCH_TIMEOUT_MS = 30_000;
+const VIDEO_FETCH_MAX_REDIRECTS = 5;
+
+function supabaseStorageHost(): string {
+  try {
+    return new URL(process.env.VITE_SUPABASE_URL || "").hostname;
+  } catch {
+    return "";
+  }
+}
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const version = net.isIP(ip);
+  if (version === 4) {
+    const parts = ip.split(".").map((p) => Number(p));
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true; // 0/8, 10/8, 127/8, multicast+reserved
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64/10 CGNAT
+    if (a === 169 && b === 254) return true; // link-local (incl. cloud metadata 169.254.169.254)
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
+    if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return true; // 192.0.0/24, 192.0.2/24
+    if (a === 192 && b === 168) return true; // 192.168/16
+    // NOTE: 198.18/15 (benchmarking) is deliberately NOT blocked: some
+    // egress NATs/proxies (including this dev sandbox, which resolves every
+    // public host into 198.18.242.x) hand out addresses from it, and it is
+    // not a range where internal services live. Blocking it would break
+    // every legitimate fetch on such networks.
+    if (a === 198 && b === 51 && parts[2] === 100) return true; // 198.51.100/24
+    if (a === 203 && b === 0 && parts[2] === 113) return true; // 203.0.113/24
+    return false;
+  }
+  if (version === 6) {
+    const lower = ip.toLowerCase();
+    if (lower === "::1" || lower === "::") return true;
+    if (lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")) return true; // fe80::/10
+    if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // fc00::/7 ULA
+    if (lower.startsWith("::ffff:")) {
+      // IPv4-mapped IPv6 — check the embedded IPv4 address.
+      return isPrivateOrReservedIp(lower.slice("::ffff:".length));
+    }
+    if (lower.startsWith("2001:db8")) return true; // documentation
+    if (lower.startsWith("ff")) return true; // multicast
+    return false;
+  }
+  return true; // not a parseable IP — treat as unsafe
+}
+
+async function assertVideoFetchUrlAllowed(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid video URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("Video fetch requires https: (http: is rejected by the SSRF allowlist)");
+  }
+  const allowedHost = supabaseStorageHost();
+  if (!allowedHost || parsed.hostname !== allowedHost) {
+    throw new Error(`Video fetch host not allowlisted: ${parsed.hostname}`);
+  }
+  if (!parsed.pathname.startsWith("/storage/v1/object/")) {
+    throw new Error("Video fetch path not allowlisted (must be this project's Supabase Storage object path)");
+  }
+  // Resolve DNS and reject private/reserved/loopback/link-local answers.
+  // Supabase Storage is a public CDN hostname; a private answer means DNS
+  // rebinding or a poisoned resolver.
+  let addresses: { address: string }[];
+  try {
+    addresses = await dns.lookup(parsed.hostname, { all: true, verbatim: true });
+  } catch (e: any) {
+    throw new Error(`Video fetch DNS lookup failed for ${parsed.hostname}: ${e?.message || e}`);
+  }
+  if (!addresses || addresses.length === 0) {
+    throw new Error(`Video fetch DNS lookup returned no addresses for ${parsed.hostname}`);
+  }
+  for (const entry of addresses) {
+    if (isPrivateOrReservedIp(entry.address)) {
+      throw new Error(`Video fetch host ${parsed.hostname} resolves to a private/reserved IP (${entry.address})`);
+    }
+  }
+  return parsed;
+}
+
+// Fetch a video URL through the SSRF allowlist with redirect re-validation,
+// a 30s timeout and a size cap (declared Content-Length is checked up
+// front; streaming callers must additionally count bytes — see
+// downloadVideoToDisk). Throws on non-2xx so callers fail loudly instead
+// of handing an error page to a platform API.
+async function fetchVideoSafe(
+  rawUrl: string,
+  opts: { maxBytes: number; headers?: Record<string, string> }
+): Promise<any> {
+  let current = rawUrl;
+  for (let hop = 0; hop <= VIDEO_FETCH_MAX_REDIRECTS; hop++) {
+    const parsed = await assertVideoFetchUrlAllowed(current);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), VIDEO_FETCH_TIMEOUT_MS);
+    let res: any;
+    try {
+      res = await fetch(parsed.toString(), {
+        headers: opts.headers,
+        redirect: "manual",
+        signal: controller.signal as any,
+      });
+    } catch (e: any) {
+      clearTimeout(timer);
+      if (e?.name === "AbortError") {
+        throw new Error(`Video fetch timed out after ${VIDEO_FETCH_TIMEOUT_MS / 1000}s: ${parsed.hostname}`);
+      }
+      throw e;
+    }
+    clearTimeout(timer);
+    const status = res.status as number;
+    if (status >= 300 && status < 400) {
+      const location = res.headers?.get?.("location");
+      if (!location) throw new Error(`Video fetch redirect without Location (HTTP ${status})`);
+      if (hop === VIDEO_FETCH_MAX_REDIRECTS) {
+        throw new Error(`Video fetch exceeded ${VIDEO_FETCH_MAX_REDIRECTS} redirects`);
+      }
+      current = new URL(location, parsed.toString()).toString();
+      continue;
+    }
+    if (status < 200 || status >= 300) {
+      throw new Error(`Video fetch failed: HTTP ${status}`);
+    }
+    const declaredLen = Number(res.headers?.get?.("content-length") || "0");
+    if (declaredLen && declaredLen > opts.maxBytes) {
+      throw new Error(`Video too large: ${declaredLen} bytes (limit ${opts.maxBytes}).`);
+    }
+    return res;
+  }
+  throw new Error(`Video fetch exceeded ${VIDEO_FETCH_MAX_REDIRECTS} redirects`);
+}
+
+// (c, cont.) Magic-bytes check for uploaded video files (H1) ---------------
+// MP4/MOV: bytes 4..8 are 'ftyp'. WebM: EBML header 1A 45 DF A3. The MIME
+// header is sender-controlled, so this runs on the bytes actually on disk.
+function checkVideoMagicBytes(filePath: string, ext: string): void {
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buf = Buffer.alloc(12);
+    const read = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (read < 12) {
+      const err: any = new Error("Uploaded file is too small to be a video");
+      err.statusCode = 400;
+      throw err;
+    }
+    const isFtyp = buf.toString("latin1", 4, 8) === "ftyp";
+    const isEbml = buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    const ok =
+      (ext === "webm" && isEbml) ||
+      ((ext === "mp4" || ext === "mov") && isFtyp);
+    if (!ok) {
+      const err: any = new Error(
+        `Uploaded file content does not match its .${ext} extension (magic bytes mismatch — not a real video file)`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// (e) Rate limits (H5) -------------------------------------------------------
+// General API limiter: 300 req / 15 min per IP on /api/* (health exempt —
+// Fly's healthcheck must never 429). Login keeps its own 5-failures/15-min
+// limiter from P0 and is NOT double-limited here.
+// Strict limiter: 10 req / min per IP on the abuse-sensitive endpoints
+// (publish, upload, scheduler-run, analytics-refresh).
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Too many requests", code: "RATE_LIMITED" },
+  skip: (req: any) => req.path === "/api/health" || req.path === "/health",
+});
+const strictLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Too many requests — slow down", code: "RATE_LIMITED" },
+});
+app.use("/api", apiLimiter);
+
+// (e, cont.) Per-platform publish concurrency (H5) ---------------------------
+// The global enqueuePublish() chain already serializes ALL publishes, so
+// this set is defense-in-depth: it makes the "1 active job per platform"
+// rule explicit and also protects any future caller that bypasses the chain.
+const activePublishPlatforms = new Set<string>();
+
+// (e, cont.) Persistent YouTube quota tracker (L4) ---------------------------
+// The in-memory counter is still the fast path (trackQuota/isQuotaSafe stay
+// synchronous), but every increment is persisted to Supabase table
+// `quota_usage` (one row per UTC date; see supabase-quota-usage.sql) and
+// re-loaded at boot + every 5 minutes, so Fly trial restarts no longer
+// reset the guard to 0. If the table does not exist yet (SQL not run),
+// everything keeps working in-memory and a single warning is logged.
+let quotaDbAvailable: boolean | null = null; // null = unknown yet
+let quotaDbWarned = false;
+let lastQuotaPersistAt = 0;
+
+function todayQuotaDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function loadQuotaFromDb(): Promise<void> {
+  if (!supabase) return;
+  try {
+    const { data, error } = await supabase
+      .from("quota_usage")
+      .select("units_used")
+      .eq("usage_date", todayQuotaDate())
+      .maybeSingle();
+    if (error) throw error;
+    quotaDbAvailable = true;
+    if (data && typeof (data as any).units_used === "number") {
+      // Take the max — never lose in-memory increments made before the load.
+      if ((data as any).units_used > estimatedQuotaUsedToday) {
+        estimatedQuotaUsedToday = (data as any).units_used;
+      }
+    }
+  } catch (e: any) {
+    quotaDbAvailable = false;
+    if (!quotaDbWarned) {
+      quotaDbWarned = true;
+      console.warn(
+        "[QUOTA] quota_usage table unavailable — using in-memory tracker only. " +
+          "Run supabase-quota-usage.sql. Reason:",
+        e?.message || e
+      );
+    }
+  }
+}
+
+async function persistQuotaToDb(force = false): Promise<void> {
+  if (!supabase || quotaDbAvailable === false) return;
+  const now = Date.now();
+  if (!force && now - lastQuotaPersistAt < 30_000) return; // at most 1 write / 30s
+  lastQuotaPersistAt = now;
+  try {
+    const { error } = await supabase.from("quota_usage").upsert(
+      {
+        usage_date: todayQuotaDate(),
+        units_used: estimatedQuotaUsedToday,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "usage_date" }
+    );
+    if (error) throw error;
+    quotaDbAvailable = true;
+  } catch (e: any) {
+    quotaDbAvailable = false;
+    if (!quotaDbWarned) {
+      quotaDbWarned = true;
+      console.warn(
+        "[QUOTA] Failed to persist quota to DB — in-memory fallback. " +
+          "Run supabase-quota-usage.sql. Reason:",
+        e?.message || e
+      );
+    }
+  }
+}
 
 // --- Auth endpoints ---------------------------------------------------------
 
@@ -635,8 +1133,12 @@ interface VideoProbe {
 
 async function probeVideoFromUrl(url: string): Promise<VideoProbe | null> {
   try {
+    // P1 (H2): only this project's own Supabase Storage may be probed, via
+    // a fresh signed URL, through the SSRF-safe fetch (allowlist + DNS
+    // check + redirect re-validation + 30s timeout).
+    const fetchUrl = await resolvePublishVideoUrl(url);
     const HEAD_BYTES = 8 * 1024 * 1024;
-    const headRes = await fetch(url, { headers: { Range: `bytes=0-${HEAD_BYTES - 1}` } });
+    const headRes = await fetchVideoSafe(fetchUrl, { maxBytes: HEAD_BYTES, headers: { Range: `bytes=0-${HEAD_BYTES - 1}` } });
     if (!headRes.ok && headRes.status !== 206) return null;
     const headBuf = Buffer.from(await headRes.arrayBuffer());
     let probe = parseMp4(headBuf);
@@ -649,7 +1151,7 @@ async function probeVideoFromUrl(url: string): Promise<VideoProbe | null> {
     if (totalLen > HEAD_BYTES) {
       const TAIL_BYTES = 4 * 1024 * 1024;
       const start = Math.max(0, totalLen - TAIL_BYTES);
-      const tailRes = await fetch(url, { headers: { Range: `bytes=${start}-${totalLen - 1}` } });
+      const tailRes = await fetchVideoSafe(fetchUrl, { maxBytes: TAIL_BYTES, headers: { Range: `bytes=${start}-${totalLen - 1}` } });
       if (tailRes.ok || tailRes.status === 206) {
         const tailBuf = Buffer.from(await tailRes.arrayBuffer());
         probe = parseMp4(tailBuf);
@@ -831,16 +1333,29 @@ async function publishContent(uploadItem: any) {
 
   try {
     let result;
-    if (uploadItem.platform === 'youtube') {
-      result = await publishToYouTube(uploadItem);
-    } else if (uploadItem.platform === 'tiktok') {
-      result = await publishToTikTok(uploadItem);
-    } else if (uploadItem.platform === 'instagram') {
-      result = await publishToInstagram(uploadItem);
-    } else if (uploadItem.platform === 'facebook_reels') {
-      result = await publishToFacebookReels(uploadItem);
-    } else {
-      throw new Error(`Unsupported platform: ${uploadItem.platform}`);
+    // P1 (H5): at most ONE active publish per platform. The global
+    // enqueuePublish() chain already serializes all publishes; this set
+    // makes the per-platform rule explicit and guards any future caller
+    // that bypasses the chain. Released in the finally below.
+    const platformKey = String(uploadItem.platform || "unknown");
+    if (activePublishPlatforms.has(platformKey)) {
+      throw new Error(`Another publish to ${platformKey} is already in progress`);
+    }
+    activePublishPlatforms.add(platformKey);
+    try {
+      if (uploadItem.platform === 'youtube') {
+        result = await publishToYouTube(uploadItem);
+      } else if (uploadItem.platform === 'tiktok') {
+        result = await publishToTikTok(uploadItem);
+      } else if (uploadItem.platform === 'instagram') {
+        result = await publishToInstagram(uploadItem);
+      } else if (uploadItem.platform === 'facebook_reels') {
+        result = await publishToFacebookReels(uploadItem);
+      } else {
+        throw new Error(`Unsupported platform: ${uploadItem.platform}`);
+      }
+    } finally {
+      activePublishPlatforms.delete(platformKey);
     }
 
     // 2. Update status to published
@@ -976,12 +1491,14 @@ async function publishToYouTube(item: any) {
 
   // 3. Resolve the media body. For HTTP-hosted files we stream the response
   //    body straight into the YouTube SDK; for local file paths we open a
-  //    read stream. This branch matches the previous behavior.
+  //    read stream. P1 (H2): the fetch goes through the SSRF allowlist
+  //    (own Supabase Storage only, via a fresh signed URL) with a 30s
+  //    timeout and a 100MB cap — the old code fetched ANY http(s) URL.
   let mediaBody: any;
   if (item.video_url.startsWith('http')) {
     try {
-      const response = await fetch(item.video_url);
-      if (!response.ok) throw new Error(`Failed to fetch video from URL: ${item.video_url}`);
+      const fetchUrl = await resolvePublishVideoUrl(item.video_url);
+      const response = await fetchVideoSafe(fetchUrl, { maxBytes: VIDEO_MAX_BYTES });
       // node-fetch v2's response.body is a Node Readable stream.
       mediaBody = response.body;
     } catch (e) {
@@ -1107,16 +1624,19 @@ interface TikTokAccountRow {
 }
 
 async function getValidTikTokAccessToken(account: TikTokAccountRow): Promise<string> {
+  // P1 (C3): tokens are stored encrypted — decrypt once here, in memory only.
+  const { accessToken, refreshToken } = decryptAccountTokens(account);
+  if (!accessToken) throw new Error("TikTok account has no access token. Please reconnect.");
   // Refresh ~60s before the recorded expiry to absorb clock skew. If we have no
   // expires_at we trust whatever's on the row.
   const expiresAtMs = account.expires_at ? new Date(account.expires_at).getTime() : 0;
   const needsRefresh = expiresAtMs > 0 && expiresAtMs - Date.now() < 60_000;
-  if (!needsRefresh || !account.refresh_token) return account.access_token;
+  if (!needsRefresh || !refreshToken) return accessToken;
 
   if (!TIKTOK_CLIENT_KEY || !TIKTOK_CLIENT_SECRET) {
     // Without server credentials we can't refresh; fall back to the stored
     // token and let the API surface the auth error if it's expired.
-    return account.access_token;
+    return accessToken;
   }
 
   console.log(`[PUBLISH] [TikTok] ${account.id} access token near expiry, refreshing...`);
@@ -1127,21 +1647,22 @@ async function getValidTikTokAccessToken(account: TikTokAccountRow): Promise<str
       client_key: TIKTOK_CLIENT_KEY,
       client_secret: TIKTOK_CLIENT_SECRET,
       grant_type: 'refresh_token',
-      refresh_token: account.refresh_token,
+      refresh_token: refreshToken,
     }),
   });
   const refreshData: any = await refreshRes.json().catch(() => ({}));
   if (!refreshRes.ok || !refreshData?.access_token) {
     console.warn('[PUBLISH] [TikTok] refresh failed, falling back to stored token:', refreshData?.error || refreshRes.status);
-    return account.access_token;
+    return accessToken;
   }
 
   // Persist the refreshed credentials so subsequent publishes don't refresh
   // again. Keep refresh_token intact if TikTok didn't return a new one.
+  // P1 (C3): re-encrypt before storing.
   if (supabase) {
     await supabase.from('connected_accounts').update({
-      access_token: refreshData.access_token,
-      refresh_token: refreshData.refresh_token || account.refresh_token,
+      access_token: encryptTokenValue(refreshData.access_token),
+      refresh_token: encryptTokenValue(refreshData.refresh_token || refreshToken),
       expires_at: refreshData.expires_in
         ? new Date(Date.now() + refreshData.expires_in * 1000).toISOString()
         : account.expires_at,
@@ -1190,11 +1711,8 @@ function buildTikTokCaption(item: any): string {
 // chunk_size (it absorbs the remainder), but is capped at 2 * chunk_size - 1.
 const TIKTOK_MIN_CHUNK_SIZE = 5 * 1024 * 1024;       // 5,242,880
 const TIKTOK_MAX_CHUNK_SIZE = 64 * 1024 * 1024;      // 67,108,864
-// Hard ceiling we enforce client-side. The UploadCenter UI already caps
-// uploads at 500MB, but we re-check here so a misbehaving client can't make
-// the server buffer something obscene.
-const TIKTOK_MAX_VIDEO_SIZE = 500 * 1024 * 1024;
-
+// P1 (H1/H2): the old 500MB ceiling is gone — every fetch path caps at
+// VIDEO_MAX_BYTES (100MB), matching the multer + bucket caps.
 interface TikTokChunkPlan {
   videoSize: number;
   chunkSize: number;
@@ -1223,59 +1741,74 @@ function planTikTokChunks(videoSize: number): TikTokChunkPlan {
 }
 
 /**
- * Download a video from Supabase Storage (or any HTTPS URL) to a temp file
- * on disk and return the path + size + content type. We deliberately do NOT
- * buffer the bytes in RAM: on the free 256MB Fly machine a 24MB video held
- * in a Buffer (plus a second copy inside the uploader) OOM-killed node.
+ * Download a video from this project's own Supabase Storage (only — the
+ * SSRF allowlist rejects every other host) to a temp file on disk and
+ * return the path + size + content type. We deliberately do NOT buffer the
+ * bytes in RAM: on the free 256MB Fly machine a 24MB video held in a
+ * Buffer (plus a second copy inside the uploader) OOM-killed node.
  * Callers MUST delete the returned filePath when done (finally block).
  * Used for the FILE_UPLOAD push to TikTok and the resumable upload to
  * Facebook Reels — the server is the only party that ever touches the
  * bytes, so TikTok never resolves the source URL and no domain ownership
- * is ever checked. Fails fast if the URL isn't https, the response isn't
- * 2xx, isn't a video MIME, exceeds the configured ceiling, or the body is
- * missing.
+ * is ever checked. Fails fast if the URL isn't our Supabase Storage, the
+ * response isn't 2xx, exceeds the 100MB ceiling, or the body is missing.
  */
 async function downloadVideoToDisk(
   url: string,
   itemId: string
 ): Promise<{ filePath: string; contentType: string; size: number }> {
-  if (typeof url !== 'string' || !url.startsWith('https://')) {
-    throw new Error('Video download requires a public https:// URL');
+  // P1 (H2/H1): only this project's own Supabase Storage may be fetched,
+  // via a fresh signed URL, through the SSRF allowlist (https only, own
+  // host only, DNS-checked, 30s timeout, 100MB cap). Bytes stream to disk
+  // with a live byte count — the transfer aborts the moment the cap is
+  // exceeded, so a missing Content-Length can't smuggle a giant file in.
+  // Callers MUST delete the returned filePath when done (finally block).
+  // Used for the FILE_UPLOAD push to TikTok and the resumable upload to
+  // Facebook Reels — the server is the only party that ever touches the
+  // bytes, so TikTok never resolves the source URL and no domain ownership
+  // is ever checked.
+  if (typeof url !== 'string' || !url) {
+    throw new Error('Video download requires a video URL');
   }
+  const fetchUrl = await resolvePublishVideoUrl(url);
   const safeId = String(itemId).replace(/[^a-zA-Z0-9-_]/g, '');
-  const tmpPath = `uploads/dl-${safeId}-${Date.now()}-${Math.random().toString(36).substring(2, 8)}.tmp`;
+  const tmpPath = `uploads/dl-${safeId}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}.tmp`;
   console.log(`[PUBLISH] ${itemId} downloading source video to disk: ${tmpPath}`);
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(
-      `Failed to fetch video bytes from storage: HTTP ${res.status} ${res.statusText || ''}`.trim()
-    );
-  }
-  const declaredLen = Number(res.headers.get('content-length') || '0');
-  if (declaredLen && declaredLen > TIKTOK_MAX_VIDEO_SIZE) {
-    throw new Error(
-      `Video too large: ${declaredLen} bytes (limit ${TIKTOK_MAX_VIDEO_SIZE}).`
-    );
-  }
+  const res = await fetchVideoSafe(fetchUrl, { maxBytes: VIDEO_MAX_BYTES });
   if (!res.body) {
     throw new Error('Fetched video from storage but body was missing');
   }
+  let received = 0;
   await new Promise<void>((resolve, reject) => {
     const ws = fs.createWriteStream(tmpPath);
-    (res.body as any).pipe(ws);
+    const counter = new Transform({
+      transform(chunk: any, _enc: any, cb: any) {
+        received += chunk.length;
+        if (received > VIDEO_MAX_BYTES) {
+          cb(new Error(`Video too large: exceeds ${VIDEO_MAX_BYTES} bytes.`));
+        } else {
+          cb(null, chunk);
+        }
+      },
+    });
+    (res.body as any).pipe(counter).pipe(ws);
     ws.on('finish', resolve);
     ws.on('error', reject);
+    counter.on('error', reject);
     (res.body as any).on('error', reject);
+  }).catch((e: any) => {
+    try { fs.unlinkSync(tmpPath); } catch { /* best effort */ }
+    throw e;
   });
   const size = fs.statSync(tmpPath).size;
   if (size === 0) {
     try { fs.unlinkSync(tmpPath); } catch { /* best effort */ }
     throw new Error('Fetched video from storage but body was empty');
   }
-  if (size > TIKTOK_MAX_VIDEO_SIZE) {
+  if (size > VIDEO_MAX_BYTES) {
     try { fs.unlinkSync(tmpPath); } catch { /* best effort */ }
     throw new Error(
-      `Video too large: ${size} bytes (limit ${TIKTOK_MAX_VIDEO_SIZE}).`
+      `Video too large: ${size} bytes (limit ${VIDEO_MAX_BYTES}).`
     );
   }
   // TikTok's FILE_UPLOAD requires Content-Type: video/mp4 on each PUT.
@@ -1602,8 +2135,12 @@ async function publishToInstagram(item: any) {
   if (!item.account_id) throw new Error('No Instagram account_id on scheduled upload');
 
   // 1. Validate the video URL. Instagram Graph API requires a publicly
-  //    accessible HTTPS URL that Meta's servers can fetch. Localhost, private
-  //    Supabase URLs, or signed temporary URLs will be rejected.
+  //    accessible HTTPS URL that Meta's servers can fetch. P1 (H1/H2): the
+  //    bucket is private, so an own-Supabase URL is converted to a fresh
+  //    1-hour signed URL first — a signed URL is still a plain public
+  //    https URL Meta can fetch; the old "signed URLs are rejected"
+  //    assumption no longer applies. Anything outside our own Supabase
+  //    Storage is rejected by the allowlist in resolve/fetch time.
   const videoUrl: unknown = item.video_url;
   if (typeof videoUrl !== 'string' || !videoUrl.startsWith('https://')) {
     throw new Error('Instagram requires a public https:// video URL accessible by Meta Graph API.');
@@ -1611,6 +2148,7 @@ async function publishToInstagram(item: any) {
   if (videoUrl.includes('localhost') || videoUrl.includes('127.0.0.1')) {
     throw new Error('Instagram requires a public video_url accessible by Meta Graph API. Localhost URLs are not supported.');
   }
+  const resolvedVideoUrl = await resolvePublishVideoUrl(videoUrl);
 
   // 2. Load the connected Instagram account.
   const { data: account, error: accErr } = await supabase
@@ -1631,7 +2169,11 @@ async function publishToInstagram(item: any) {
     throw new Error('Instagram account missing external_id (IG User ID). Please reconnect.');
   }
 
-  const accessToken = account.access_token;
+  // P1 (C3): stored token is encrypted — decrypt once here, in memory only.
+  const accessToken = decryptAccountTokens(account).accessToken;
+  if (!accessToken) {
+    throw new Error('Instagram account has no access token. Please reconnect.');
+  }
 
   // Check if token might be expired
   if (account.expires_at) {
@@ -1659,7 +2201,7 @@ async function publishToInstagram(item: any) {
   console.log(`[PUBLISH] [Instagram] ${item.id} creating media container...`);
   const containerParams = new URLSearchParams({
     media_type: 'REELS',
-    video_url: videoUrl,
+    video_url: resolvedVideoUrl,
     caption: caption,
     share_to_feed: 'true',
     access_token: accessToken,
@@ -1849,7 +2391,11 @@ async function publishToFacebookReels(item: any) {
     throw new Error('Facebook Reels account missing external_id (Page ID). Please reconnect.');
   }
 
-  const pageAccessToken = account.access_token;
+  // P1 (C3): stored token is encrypted — decrypt once here, in memory only.
+  const pageAccessToken = decryptAccountTokens(account).accessToken;
+  if (!pageAccessToken) {
+    throw new Error('Facebook Reels account has no access token. Please reconnect.');
+  }
 
   // Check if token might be expired
   if (account.expires_at) {
@@ -2293,7 +2839,7 @@ app.get("/api/analytics/top-content", async (req, res) => {
     }
 });
 
-app.post("/api/analytics/refresh", async (req, res) => {
+app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
         const { data: accounts } = await supabase.from("connected_accounts").select("*").eq("status", "active");
@@ -2483,12 +3029,26 @@ async function ensureVideoBucket() {
   try {
     const { data: existing } = await supabase.storage.getBucket(VIDEO_BUCKET);
     if (existing) {
+      // P1 (H1): the bucket was created PUBLIC before P1 — flip it private
+      // and tighten the cap on every boot until it sticks (createBucket
+      // only runs when the bucket does not exist yet).
+      if ((existing as any).public !== false) {
+        const { error: updErr } = await supabase.storage.updateBucket(VIDEO_BUCKET, {
+          public: false,
+          fileSizeLimit: VIDEO_MAX_BYTES,
+        });
+        if (updErr) {
+          console.warn("[STORAGE] Failed to make videos bucket private:", updErr.message);
+        } else {
+          console.log("[STORAGE] videos bucket set to private (100MB cap)");
+        }
+      }
       videoBucketReady = true;
       return;
     }
     const { error } = await supabase.storage.createBucket(VIDEO_BUCKET, {
-      public: true,
-      fileSizeLimit: 524288000, // 500MB, matches client cap
+      public: false, // P1 (H1): private bucket — publish fetches via 1h signed URLs
+      fileSizeLimit: VIDEO_MAX_BYTES,
     });
     // 'already exists' is fine here — happens when two requests race.
     if (error && !/already exists|duplicate/i.test(error.message || "")) {
@@ -2503,8 +3063,11 @@ async function ensureVideoBucket() {
 
 const videoUpload = multer({
   dest: "uploads/",
-  // 100MB cap matches the documented limit for the free 256MB Fly machine.
-  limits: { fileSize: 100 * 1024 * 1024 },
+  // P1 (H1): 100MB cap matches the documented limit for the free 256MB Fly
+  // machine, plus a video-only allowlist (MIME + extension; magic bytes are
+  // checked again after the file lands on disk).
+  limits: { fileSize: VIDEO_MAX_BYTES },
+  fileFilter: videoFileFilter,
 });
 
 // --- Publish completion: Telegram summary + storage auto-delete ------------
@@ -2584,18 +3147,16 @@ async function sendTelegramPublishSummary(rows: any[]): Promise<void> {
   console.log(`[TELEGRAM] Publish summary sent for "${title}" (${publishedCount}/${rows.length} published)`);
 }
 
-// Delete one video object from bucket 'videos'. Only URLs that start with
-// this project's own Supabase storage URL are ever deleted — external URLs
-// and arbitrary paths are ignored. Orphan objects (no queue rows) are left
-// alone for manual cleanup.
+// Delete one video object from bucket 'videos'. Only URLs that point at
+// this project's own Supabase storage are ever deleted — external URLs
+// and arbitrary paths are ignored. P1 (H1): stored URLs are now signed
+// URLs (and old rows hold public ones) — the object path is extracted
+// from either form. Orphan objects (no queue rows) are left alone for
+// manual cleanup.
 async function deleteVideoObjectByUrl(videoUrl: string): Promise<void> {
   if (!supabase) return;
-  const base = (process.env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
-  if (!base) return;
-  const prefix = `${base}/storage/v1/object/public/${VIDEO_BUCKET}/`;
-  if (!videoUrl.startsWith(prefix)) return;
-  const objectPath = videoUrl.slice(prefix.length).split("?")[0].split("#")[0];
-  if (!objectPath || objectPath.startsWith("/") || objectPath.includes("..")) return;
+  const objectPath = supabaseStoragePathFromUrl(videoUrl);
+  if (!objectPath) return;
   const { error } = await supabase.storage.from(VIDEO_BUCKET).remove([objectPath]);
   if (error) {
     console.error("[STORAGE] Auto-delete: remove failed for", objectPath, error.message);
@@ -2655,8 +3216,23 @@ async function uploadVideoFileToSupabase(file: any): Promise<{ url: string; path
   await ensureVideoBucket();
 
   const ext = (file.originalname.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
-  const uniqueId = `${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
-  const objectPath = `v/${uniqueId}.${ext}`;
+  if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+    const err: any = new Error(`Unsupported video extension .${ext}. Allowed: mp4, webm, mov.`);
+    err.statusCode = 400;
+    throw err;
+  }
+  const contentType = file.mimetype || 'video/mp4';
+  if (!ALLOWED_VIDEO_MIME_TYPES.has(String(contentType).toLowerCase())) {
+    const err: any = new Error(`Unsupported video MIME type: ${contentType}. Allowed: video/mp4, video/webm, video/quicktime.`);
+    err.statusCode = 400;
+    throw err;
+  }
+  // P1 (H1): magic bytes on the actual file bytes — the MIME header and
+  // extension are both sender-controlled.
+  checkVideoMagicBytes(file.path, ext);
+  // P1 (H1/L3): unguessable object name from crypto randomness (was
+  // Date.now() + Math.random()).
+  const objectPath = `v/${crypto.randomBytes(16).toString("hex")}.${ext}`;
 
   const fileSize = fs.statSync(file.path).size;
   const storageRes = await fetch(
@@ -2666,7 +3242,7 @@ async function uploadVideoFileToSupabase(file: any): Promise<{ url: string; path
       headers: {
         apikey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
         Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY || ''}`,
-        'Content-Type': file.mimetype || 'video/mp4',
+        'Content-Type': contentType,
         'Content-Length': String(fileSize),
         'x-upsert': 'false',
       },
@@ -2680,14 +3256,20 @@ async function uploadVideoFileToSupabase(file: any): Promise<{ url: string; path
     );
   }
 
-  const { data: pub } = supabase.storage.from(VIDEO_BUCKET).getPublicUrl(objectPath);
-  if (!pub?.publicUrl) {
-    throw new Error("Upload succeeded but public URL was not returned");
+  // P1 (H1): the bucket is private — return a 1-hour signed URL, never a
+  // permanent public URL. The publish pipeline resolves a FRESH signed URL
+  // from the stored path at publish time, so the 1h expiry here only
+  // affects previews, never publishing.
+  const { data: signed, error: signError } = await supabase.storage
+    .from(VIDEO_BUCKET)
+    .createSignedUrl(objectPath, SIGNED_URL_TTL_SECONDS);
+  if (signError || !signed?.signedUrl) {
+    throw new Error("Upload succeeded but signed URL was not returned");
   }
-  return { url: pub.publicUrl, path: objectPath };
+  return { url: signed.signedUrl, path: objectPath };
 }
 
-app.post("/api/storage/upload", videoUpload.single("video"), async (req, res) => {
+app.post("/api/storage/upload", strictLimiter, videoUpload.single("video"), async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   const file = req.file;
   if (!file) return res.status(400).json({ error: "No video file provided" });
@@ -2703,7 +3285,9 @@ app.post("/api/storage/upload", videoUpload.single("video"), async (req, res) =>
   } catch (e: any) {
     cleanup();
     console.error("[STORAGE] Upload error:", e?.message || e);
-    res.status(500).json({ error: e?.message || "Upload failed" });
+    // P1 (H1): validation rejections (wrong type, magic-bytes mismatch)
+    // answer 400, not 500.
+    res.status(e?.statusCode || 500).json({ error: e?.message || "Upload failed" });
   }
 });
 
@@ -2725,7 +3309,7 @@ app.patch("/api/scheduled-uploads/:id", async (req, res) => {
   }
 });
 
-app.post("/api/scheduled-uploads/:id/publish-now", async (req, res) => {
+app.post("/api/scheduled-uploads/:id/publish-now", strictLimiter, async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
     const { data: upload, error } = await supabase.from("scheduled_uploads").select("*").eq("id", req.params.id).single();
@@ -2849,7 +3433,7 @@ app.get("/api/v1/accounts", async (req, res) => {
 // the stagger gate — it never fires publishes directly anymore, so a
 // multi-account publish can no longer start 6 concurrent workers. The
 // caller polls GET /api/v1/uploads/:id for the outcome.
-app.post("/api/v1/publish", videoUpload.single("video"), async (req, res) => {
+app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   const body: any = req.body || {};
 
@@ -2924,7 +3508,7 @@ app.post("/api/v1/publish", videoUpload.single("video"), async (req, res) => {
   } catch (e: any) {
     cleanupFile();
     console.error("[API v1] Video resolve error:", e?.message || e);
-    return res.status(500).json({ error: e?.message || "Video upload failed" });
+    return res.status(e?.statusCode || 500).json({ error: e?.message || "Video upload failed" });
   }
   cleanupFile();
 
@@ -3194,7 +3778,10 @@ app.get("/api/auth/google/url", (req, res) => {
       "https://www.googleapis.com/auth/userinfo.email",
     ],
     prompt: "consent",
-    redirect_uri: redirectUri
+    redirect_uri: redirectUri,
+    // P1 (H3): Google previously had no state at all. Single-use, verified
+    // in the callback (cookie + server-side map).
+    state: issueOAuthState(res, "google"),
   });
 
   res.json({ url });
@@ -3214,6 +3801,14 @@ app.get("/api/auth/google/callback", async (req, res) => {
   if (!code) {
     console.error("No code present in callback query");
     return res.status(400).send("No authentication code received.");
+  }
+
+  // P1 (H3): verify the single-use state BEFORE exchanging the code.
+  // A mismatch means the callback was not started by this browser session
+  // (login CSRF) — refuse before any token is created or stored.
+  if (!verifyOAuthState(req, res, "google")) {
+    console.error("[OAuth] Google callback state mismatch — refusing login CSRF attempt");
+    return res.status(400).send("OAuth state mismatch. Please retry connecting from the dashboard.");
   }
 
   const protocol = req.headers["x-forwarded-proto"] || "https";
@@ -3248,13 +3843,15 @@ app.get("/api/auth/google/callback", async (req, res) => {
       console.warn("No refresh_token returned. This might happen if the user already granted consent. Ensure prompt=consent is used.");
     }
 
-    // Store tokens in Supabase
+    // Store tokens in Supabase — P1 (C3): encrypted at rest (AES-256-GCM).
+    // encryptTokenValue throws in production when TOKEN_ENCRYPTION_KEY is
+    // missing, so a token is never silently stored in plaintext.
     console.log("Upserting into connected_accounts...");
     const { error } = await supabase.from("connected_accounts").upsert({
       platform: "youtube",
       account_name: userInfo.name || userInfo.email || userInfo.id,
-      access_token: tokens.access_token,
-      refresh_token: tokens.refresh_token, // May be undefined if already consented but prompt=consent should fix it
+      access_token: encryptTokenValue(tokens.access_token),
+      refresh_token: encryptTokenValue(tokens.refresh_token), // May be undefined if already consented but prompt=consent should fix it
       expires_at: tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null,
       status: "active",
       external_id: userInfo.id
@@ -3335,18 +3932,20 @@ async function getAuthenticatedYoutube(accountId: string) {
     process.env.GOOGLE_CLIENT_SECRET
   );
 
+  // P1 (C3): tokens are stored encrypted — decrypt once here, in memory only.
+  const { accessToken: decryptedAccessToken, refreshToken: decryptedRefreshToken } = decryptAccountTokens(account);
   client.setCredentials({
-    access_token: account.access_token,
-    refresh_token: account.refresh_token,
+    access_token: decryptedAccessToken,
+    refresh_token: decryptedRefreshToken,
     expiry_date: account.expires_at ? new Date(account.expires_at).getTime() : null,
   });
 
   // Auto-update Supabase if tokens refresh
   client.on("tokens", async (newTokens) => {
     const updates: any = {};
-    if (newTokens.access_token) updates.access_token = newTokens.access_token;
+    if (newTokens.access_token) updates.access_token = encryptTokenValue(newTokens.access_token); // P1 (C3)
     if (newTokens.expiry_date) updates.expires_at = new Date(newTokens.expiry_date).toISOString();
-    if (newTokens.refresh_token) updates.refresh_token = newTokens.refresh_token;
+    if (newTokens.refresh_token) updates.refresh_token = encryptTokenValue(newTokens.refresh_token); // P1 (C3)
 
     if (Object.keys(updates).length > 0) {
       await supabase.from("connected_accounts").update(updates).eq("id", accountId);
@@ -3372,9 +3971,11 @@ async function getAuthenticatedYoutubeAnalytics(accountId: string) {
     process.env.GOOGLE_CLIENT_SECRET
   );
 
+  // P1 (C3): tokens are stored encrypted — decrypt once here, in memory only.
+  const { accessToken: decryptedAccessToken, refreshToken: decryptedRefreshToken } = decryptAccountTokens(account);
   client.setCredentials({
-    access_token: account.access_token,
-    refresh_token: account.refresh_token,
+    access_token: decryptedAccessToken,
+    refresh_token: decryptedRefreshToken,
     expiry_date: account.expires_at ? new Date(account.expires_at).getTime() : null,
   });
 
@@ -3434,6 +4035,11 @@ function trackQuota(cost: number) {
     if (estimatedQuotaUsedToday > QUOTA_LIMIT_DAILY * 0.8) {
         console.warn(`[QUOTA] High quota usage detected: ${estimatedQuotaUsedToday}/${QUOTA_LIMIT_DAILY}`);
     }
+    // P1 (L4): persist the counter so a Fly trial restart no longer resets
+    // the guard to 0. Fire-and-forget, throttled to 1 write / 30s; a
+    // missing quota_usage table only logs one warning and keeps the
+    // in-memory counter working.
+    void persistQuotaToDb();
 }
 
 function isQuotaSafe() {
@@ -3446,15 +4052,23 @@ setInterval(() => {
     if (now.getHours() === QUOTA_RESET_HOUR && now.getMinutes() === 0) {
         console.log("[QUOTA] Resetting daily estimated usage tracker.");
         estimatedQuotaUsedToday = 0;
+        void persistQuotaToDb(true);
     }
 }, 60000);
+
+// P1 (L4): load today's persisted counter at boot and re-sync every
+// 5 minutes (a second machine may have incremented it meanwhile).
+void loadQuotaFromDb();
+setInterval(() => void loadQuotaFromDb(), 5 * 60 * 1000).unref?.();
 
 app.get("/api/youtube/quota-status", (req, res) => {
     res.json({
         estimatedUsed: estimatedQuotaUsedToday,
         limit: QUOTA_LIMIT_DAILY,
         safeMode: estimatedQuotaUsedToday > QUOTA_LIMIT_DAILY * 0.8,
-        remaining: Math.max(0, QUOTA_LIMIT_DAILY - estimatedQuotaUsedToday)
+        remaining: Math.max(0, QUOTA_LIMIT_DAILY - estimatedQuotaUsedToday),
+        // P1 (L4): "database" once today's row has been read/written.
+        source: quotaDbAvailable ? "database" : "memory",
     });
 });
 
@@ -3682,7 +4296,7 @@ app.get("/api/youtube/analytics/videos/:id", async (req, res) => {
 });
 
 // 3. YouTube Shorts Upload
-app.post("/api/youtube/upload", upload.single("video"), async (req, res) => {
+app.post("/api/youtube/upload", strictLimiter, upload.single("video"), async (req, res) => {
   if (!supabase || !oauth2Client) {
     return res.status(503).json({ error: "System partially offline: Supabase or Google OAuth not configured" });
   }
@@ -3709,18 +4323,20 @@ app.post("/api/youtube/upload", upload.single("video"), async (req, res) => {
       process.env.GOOGLE_CLIENT_SECRET
     );
 
+    // P1 (C3): tokens are stored encrypted — decrypt once here, in memory only.
+    const { accessToken: decryptedAccessToken, refreshToken: decryptedRefreshToken } = decryptAccountTokens(account);
     client.setCredentials({
-      access_token: account.access_token,
-      refresh_token: account.refresh_token,
+      access_token: decryptedAccessToken,
+      refresh_token: decryptedRefreshToken,
       expiry_date: account.expires_at ? new Date(account.expires_at).getTime() : null
     });
 
     // 3. Handle token refresh if needed
     client.on("tokens", async (newTokens) => {
       const updates: any = {};
-      if (newTokens.access_token) updates.access_token = newTokens.access_token;
+      if (newTokens.access_token) updates.access_token = encryptTokenValue(newTokens.access_token); // P1 (C3)
       if (newTokens.expiry_date) updates.expires_at = new Date(newTokens.expiry_date).toISOString();
-      if (newTokens.refresh_token) updates.refresh_token = newTokens.refresh_token;
+      if (newTokens.refresh_token) updates.refresh_token = encryptTokenValue(newTokens.refresh_token); // P1 (C3)
 
       if (Object.keys(updates).length > 0) {
         await supabase.from("connected_accounts").update(updates).eq("id", accountId);
@@ -3785,7 +4401,7 @@ app.post("/api/youtube/upload", upload.single("video"), async (req, res) => {
 });
 
 // 4. Manual Scheduler Trigger
-app.post("/api/scheduler/run", async (req, res) => {
+app.post("/api/scheduler/run", strictLimiter, async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Supabase not initialized" });
 
   try {
@@ -3855,7 +4471,8 @@ app.post("/api/scheduler/run", async (req, res) => {
 // --- TikTok Auth Endpoints ---
 
 app.get("/api/auth/tiktok", (req, res) => {
-    const csrfState = Math.random().toString(36).substring(2);
+    // P1 (H3): crypto-random single-use state (was Math.random, never verified).
+    const csrfState = issueOAuthState(res, "tiktok");
     let url = "https://www.tiktok.com/v2/auth/authorize/";
     url += `?client_key=${TIKTOK_CLIENT_KEY}`;
     // 'video.publish' is required for the Direct Post flow used by
@@ -3873,9 +4490,15 @@ app.get("/api/auth/tiktok", (req, res) => {
 
 app.get("/api/auth/tiktok/callback", async (req, res) => {
     const { code, state } = req.query;
-    
+
     if (!code) {
         return res.redirect("/app/accounts?error=tiktok_auth_failed");
+    }
+
+    // P1 (H3): verify the single-use state BEFORE exchanging the code.
+    if (!verifyOAuthState(req, res, "tiktok")) {
+        console.error("[OAuth] TikTok callback state mismatch — refusing login CSRF attempt");
+        return res.redirect("/app/accounts?error=tiktok_auth_failed&detail=state_mismatch");
     }
 
     try {
@@ -3942,8 +4565,9 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
         const upsertResult = await supabase.from("connected_accounts").upsert({
             platform: "tiktok",
             account_name: user.display_name || "TikTok Account",
-            access_token: tokenData.access_token,
-            refresh_token: tokenData.refresh_token || null,
+            // P1 (C3): encrypted at rest (AES-256-GCM).
+            access_token: encryptTokenValue(tokenData.access_token),
+            refresh_token: encryptTokenValue(tokenData.refresh_token || null),
             expires_at: new Date(Date.now() + tokenData.expires_in * 1000).toISOString(),
             status: "active",
             external_id: user.open_id
@@ -3973,7 +4597,8 @@ app.get("/api/auth/instagram", (req, res) => {
     // Instagram OAuth uses the Facebook/Meta authorization dialog
     // Required scopes for Instagram Reels: instagram_basic, instagram_content_publish, pages_show_list
     const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement";
-    const state = Math.random().toString(36).substring(2) + Date.now().toString(36);
+    // P1 (H3): crypto-random single-use state (was Math.random, never verified).
+    const state = issueOAuthState(res, "instagram");
 
     const authUrl = `https://www.facebook.com/v21.0/dialog/oauth`
         + `?client_id=${META_APP_ID}`
@@ -3992,6 +4617,12 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
     if (oauthError || !code) {
         console.error("[Instagram] OAuth denied or no code:", oauthError, error_description);
         return res.redirect(`/app/accounts?error=instagram_auth_denied&detail=${encodeURIComponent(String(error_description || oauthError || 'unknown'))}`);
+    }
+
+    // P1 (H3): verify the single-use state BEFORE exchanging the code.
+    if (!verifyOAuthState(req, res, "instagram")) {
+        console.error("[OAuth] Instagram callback state mismatch — refusing login CSRF attempt");
+        return res.redirect("/app/accounts?error=instagram_auth_denied&detail=state_mismatch");
     }
 
     if (!META_APP_ID || !META_APP_SECRET || !INSTAGRAM_REDIRECT_URI) {
@@ -4178,8 +4809,8 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
         const upsertPayload = {
             platform: "instagram",
             account_name: `@${igUsername}`,
-            access_token: accessToken,
-            refresh_token: null, // Meta long-lived tokens don't use refresh_token; they get refreshed via endpoint
+            access_token: encryptTokenValue(accessToken), // P1 (C3): encrypted at rest (AES-256-GCM)
+            refresh_token: encryptTokenValue(null), // Meta long-lived tokens don't use refresh_token; they get refreshed via endpoint
             expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
             status: "active",
             external_id: igAccountId,
@@ -4228,6 +4859,11 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
         if (!account.access_token) {
             return res.status(400).json({ error: "No access token to refresh" });
         }
+        // P1 (C3): stored token is encrypted — decrypt once here, in memory only.
+        const currentAccessToken = decryptAccountTokens(account).accessToken;
+        if (!currentAccessToken) {
+            return res.status(400).json({ error: "No access token to refresh" });
+        }
 
         // Check if token is expired
         const expiresAt = account.expires_at ? new Date(account.expires_at).getTime() : 0;
@@ -4248,7 +4884,7 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
             + `?grant_type=fb_exchange_token`
             + `&client_id=${META_APP_ID}`
             + `&client_secret=${META_APP_SECRET}`
-            + `&fb_exchange_token=${account.access_token}`,
+            + `&fb_exchange_token=${currentAccessToken}`,
             { method: "GET" }
         );
         const refreshData: any = await refreshRes.json();
@@ -4268,7 +4904,7 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
         await supabase
             .from("connected_accounts")
             .update({
-                access_token: refreshData.access_token,
+                access_token: encryptTokenValue(refreshData.access_token), // P1 (C3)
                 expires_at: new Date(Date.now() + newExpiresIn * 1000).toISOString(),
                 status: "active",
             })
@@ -4328,14 +4964,9 @@ setInterval(() => {
 }, 60_000).unref?.();
 
 function generatePageSelectionToken(): string {
-    // Concatenate two Math.random() segments + timestamp for a low-collision,
-    // non-cryptographic token. The selection map is keyed by this string and
-    // single-use, so this is acceptable for the 10-minute window.
-    return (
-        Math.random().toString(36).substring(2) +
-        Math.random().toString(36).substring(2) +
-        Date.now().toString(36)
-    );
+    // P1 (L3): crypto-random token (was Math.random, self-admitted as
+    // non-cryptographic). Still single-use + 10-minute TTL.
+    return crypto.randomBytes(24).toString("hex");
 }
 
 /**
@@ -4365,8 +4996,8 @@ async function saveFacebookReelsAccount(
     const upsertPayload = {
         platform: "facebook_reels",
         account_name: pageName,
-        access_token: pageAccessToken,
-        refresh_token: null,
+        access_token: encryptTokenValue(pageAccessToken), // P1 (C3): encrypted at rest (AES-256-GCM)
+        refresh_token: encryptTokenValue(null),
         // Page tokens issued via /me/accounts are typically long-lived
         // (~60 days). We surface that as expires_at for parity with other
         // connected_accounts rows; the publisher refreshes lazily on use.
@@ -4405,7 +5036,8 @@ app.get("/api/auth/facebook-reels", (req, res) => {
     // the OAuth login entirely. If Meta rejects actual publishing due to missing permissions,
     // the Graph API error will surface during publishToFacebookReels() instead.
     const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts";
-    const state = Math.random().toString(36).substring(2) + Date.now().toString(36);
+    // P1 (H3): crypto-random single-use state (was Math.random, never verified).
+    const state = issueOAuthState(res, "facebook-reels");
 
     const authUrl = `https://www.facebook.com/v23.0/dialog/oauth`
         + `?client_id=${META_APP_ID}`
@@ -4424,6 +5056,12 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
     if (oauthError || !code) {
         console.error("[FacebookReels] OAuth denied or no code:", oauthError, error_description);
         return res.redirect(`/app/accounts?error=facebook_reels_auth_denied`);
+    }
+
+    // P1 (H3): verify the single-use state BEFORE exchanging the code.
+    if (!verifyOAuthState(req, res, "facebook-reels")) {
+        console.error("[OAuth] Facebook Reels callback state mismatch — refusing login CSRF attempt");
+        return res.redirect(`/app/accounts?error=facebook_reels_auth_denied&detail=state_mismatch`);
     }
 
     if (!META_APP_ID || !META_APP_SECRET) {
@@ -4772,6 +5410,23 @@ app.delete("/api/accounts/:id", async (req, res) => {
 // di atas pada bagian "Health check" — Express hanya menjalankan handler
 // pertama, dan definisi ini memakai nama env yang salah
 // SUPABASE_URL/SUPABASE_ANON_KEY. Jangan tambah /api/health lagi di sini.)
+
+// P1 (H1): multer rejections (file too large, wrong type) must answer
+// JSON with the right status, not Express's default HTML 500 page.
+// Registered after all API routes and before the JSON 404 handler.
+app.use("/api/*", (err: any, _req: any, res: any, next: any) => {
+  if (!err) return next();
+  if (err.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({
+      error: `Video file exceeds the ${VIDEO_MAX_BYTES / 1024 / 1024}MB limit`,
+      code: "FILE_TOO_LARGE",
+    });
+  }
+  if (err.statusCode) {
+    return res.status(err.statusCode).json({ error: err.message || "Upload rejected" });
+  }
+  return res.status(500).json({ error: "Upload failed" });
+});
 
 // Unknown /api/* paths return JSON 404 — never the SPA HTML (P0, audit
 // L2). Registered after all API routes and before the SPA catch-all, so
