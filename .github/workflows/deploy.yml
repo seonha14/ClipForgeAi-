@@ -1,0 +1,69 @@
+# ClipForge AI — deploy ke Fly.io via GitHub Actions
+#
+# Jalur deploy CADANGAN. Deploy dari VM gagal 3/3 karena egress proxy MITM
+# memblokir remote builder Fly (Depot gRPC + WireGuard). Runner GitHub
+# (ubuntu-latest) tidak kena proxy itu, jadi deploy dari sini.
+#
+# Trigger:
+#   - manual: Actions > Deploy to Fly.io > Run workflow
+#   - otomatis: push ke main yang menyentuh server/Dockerfile/fly.toml/package
+#
+# Secret yang dibutuhkan (repo > Settings > Secrets and variables > Actions):
+#   FLY_API_TOKEN — token Fly (fly tokens create deploy, mis. clipforge-p0-auth)
+#   JANGAN pernah hardcode token di file ini.
+#
+# Fly secrets (AUTH_JWT_SECRET, OWNER_EMAIL, CLIPFORGE_API_KEY, dst.) sudah
+# di-stage di Fly — deploy dari mana pun akan menerapkannya.
+
+name: Deploy to Fly.io
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'server.ts'
+      - 'src/**'
+      - 'Dockerfile'
+      - 'fly.toml'
+      - 'package.json'
+      - 'package-lock.json'
+
+jobs:
+  deploy:
+    name: Deploy to Fly.io
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy to Fly.io
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --remote-only --depot=false
+
+      - name: Check app status
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl status
+
+  verify:
+    name: Verify live app
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for app to settle
+        run: sleep 20
+
+      - name: Check /api/health
+        run: curl -fsS https://clipforge-ai.fly.dev/api/health
+
+      - name: Check /api/accounts is 401 without auth
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://clipforge-ai.fly.dev/api/accounts)
+          echo "GET /api/accounts without auth -> HTTP $code"
+          test "$code" = "401"
