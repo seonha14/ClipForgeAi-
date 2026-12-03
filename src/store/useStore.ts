@@ -577,24 +577,34 @@ export const useStore = create<AppState>((set, get) => ({
 
     try {
       const res = await fetch(`/api/scheduled-uploads/${id}/publish-now`, { method: 'POST' });
-      if (!res.ok) throw new Error("Manual publish failed");
+      if (!res.ok) {
+        // Surface the server's real reason (e.g. stagger deferral, rate
+        // limit) instead of the generic toast — a routine deferral is not
+        // a publish failure and must not look like one.
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Manual publish failed");
+      }
       toast.success("Publishing triggered manually");
 
       // Backend runs publishContent() in the background, so the row will
       // briefly be 'uploading' and then settle into 'published' or 'failed'.
       // Refresh once immediately so the UI flips to 'uploading' right away,
-      // then poll a handful of times so we pick up the terminal state
-      // without forcing the operator to hit Refresh manually. Stop polling
-      // as soon as we see a non-uploading status for this row.
+      // then keep polling until the row reaches a terminal state
+      // ('published'/'failed') instead of stopping after ~45 s — a TikTok
+      // publish takes minutes, and stopping early leaves the card stuck on
+      // "Publishing..." long after the publish finished. Back off up to
+      // 30 s between polls and give up after ~10 minutes.
       await get().fetchQueue();
 
-      const pollDelaysMs = [2000, 4000, 7000, 12000, 20000];
-      for (const delay of pollDelaysMs) {
-        await new Promise((resolve) => setTimeout(resolve, delay));
+      const pollStartedAt = Date.now();
+      let pollDelayMs = 5000;
+      while (Date.now() - pollStartedAt < 10 * 60 * 1000) {
+        await new Promise((resolve) => setTimeout(resolve, pollDelayMs));
         await get().fetchQueue();
         const current = get().scheduledQueue.find((q) => q.id === id);
         if (!current) break;
         if (current.status !== 'uploading' && current.status !== 'queued') break;
+        pollDelayMs = Math.min(pollDelayMs * 1.5, 30000);
       }
     } catch (e: any) {
       toast.error(e.message);
