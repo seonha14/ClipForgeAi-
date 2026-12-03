@@ -5959,6 +5959,10 @@ async function startServer() {
       // re-download the whole bundle on every visit.
       app.use(express.static(distPath, {
         setHeaders: (res, filePath) => {
+          // PWA: serve the manifest with its proper MIME type.
+          if (filePath.endsWith('.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json');
+          }
           if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css|png|jpg|jpeg|webp|svg|woff2?)$/.test(filePath)) {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
           }
