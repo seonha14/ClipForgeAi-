@@ -23,6 +23,7 @@ import Settings from '../../pages/Settings';
 // Lazy-loaded (heavy pages that are not needed on initial render)
 const ContentCalendar = lazy(() => import('../../pages/ContentCalendar'));
 const ContentLibrary = lazy(() => import('../../pages/ContentLibrary'));
+const Analytics = lazy(() => import('../../pages/Analytics'));
 const Profile = lazy(() => import('../../pages/Profile'));
 const Admin = lazy(() => import('../../pages/Admin'));
 
@@ -60,6 +61,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/app/calendar': 'Content Calendar',
   '/app/accounts': 'Connected Accounts',
   '/app/library': 'Content Library',
+  '/app/analytics': 'Analytics',
   '/app/queue': 'Distribution Queue',
   '/app/settings': 'Settings',
   '/app/profile': 'Profile',
@@ -120,8 +122,8 @@ export default function DashboardLayout() {
             </button>
 
             {/* Settings — the only header entry to /app/settings. The sidebar
-                has exactly 5 items (slim menu), so Settings lives here as a
-                gear instead of a 6th nav item. */}
+                has exactly 6 items, so Settings lives here as a
+                gear instead of a 7th nav item. */}
             <button
               onClick={() => navigate('/app/settings')}
               aria-label="Settings"
@@ -165,6 +167,7 @@ export default function DashboardLayout() {
               <Route path="/calendar" element={<Suspense fallback={<PageLoader />}><ContentCalendar /></Suspense>} />
               <Route path="/accounts" element={<ConnectedAccounts />} />
               <Route path="/library" element={<Suspense fallback={<PageLoader />}><ContentLibrary /></Suspense>} />
+              <Route path="/analytics" element={<Suspense fallback={<PageLoader />}><Analytics /></Suspense>} />
               <Route path="/queue" element={<UploadQueue />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/profile" element={<Suspense fallback={<PageLoader />}><Profile /></Suspense>} />

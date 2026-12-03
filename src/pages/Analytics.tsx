@@ -3,603 +3,413 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Eye,
   Heart,
-  MessageCircle,
-  TrendingUp,
-  Clock,
-  BarChart3,
+  Users,
+  Video,
   Youtube,
   Music,
   Instagram,
+  Facebook,
   RefreshCw,
-  ChevronRight,
-  Play,
-  LayoutGrid,
-  List,
-  Search,
-  Upload,
-  CheckCircle2,
-  AlertTriangle,
   Activity,
-  Loader2
+  Play,
+  BarChart3,
 } from 'lucide-react';
-import { SectionHeader, StatCard, GlassCard, Badge } from '../components/ui/Cards';
+import { StatCard, SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
-import { QuotaMonitor } from '../components/QuotaMonitor';
-import { cn, formatNumber } from '../lib/utils';
-import { toast } from 'react-hot-toast';
+import { formatNumber, cn } from '../lib/utils';
+import type { Platform } from '../types';
 import {
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  BarChart,
-  Bar
 } from 'recharts';
-import {
-  computeOperationalMetrics,
-  computePlatformBreakdown,
-  computeChartData,
-  computeTrend
-} from '../lib/analyticsAggregation';
 
+// Analytics page (Wahdx-style, ClipForge brutalism).
+//
+// Replaces the old parked "Channel Analytics" page (operational metrics +
+// publishing-activity bar chart, unrouted since the slim menu). The old
+// version is preserved in git history if any of it is ever wanted back.
+//
+// The Dashboard already fetches + normalizes everything this page needs
+// (unifiedAnalytics: overview + per-platform snapshots + content rows), so
+// this page derives all of its views client-side from the store and never
+// refetches per platform.
+//
+// Platform filter is LOCAL single-select state on purpose: the store's
+// activePlatforms / togglePlatformFilter drive the Dashboard's multi-select
+// filter, and touching them from here (or calling fetchUnifiedAnalytics
+// with a single platform, which REPLACES the store's content rows with that
+// platform's) would disturb the Dashboard. The Dashboard stays exactly
+// as-is.
+//
+// HONESTY RULE (2026-12-03 analytics fix): only YouTube currently has a
+// real stats path. TikTok needs the video.list scope (NOT in the app's
+// approved scopes, app under review) and IG/FB insights need extra
+// permissions, so those platforms have NO snapshot. A platform without a
+// snapshot shows '--' on the stat cards and the empty states below —
+// numbers are NEVER fabricated, mocked, or random-generated here.
+
+type PlatformFilter = 'all' | Platform;
+
+const FILTER_TABS: { id: PlatformFilter; label: string; icon?: React.ElementType }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'youtube', label: 'YouTube', icon: Youtube },
+  { id: 'tiktok', label: 'TikTok', icon: Music },
+  { id: 'instagram', label: 'Instagram', icon: Instagram },
+  { id: 'facebook_reels', label: 'Facebook', icon: Facebook },
+];
+
+const ALL_PLATFORMS: Platform[] = ['youtube', 'tiktok', 'instagram', 'facebook_reels'];
+
+function platformIcon(platform: Platform, size = 12) {
+  if (platform === 'youtube') return <Youtube size={size} className="text-rose-500" />;
+  if (platform === 'tiktok') return <Music size={size} className="text-cyan-600" />;
+  if (platform === 'instagram') return <Instagram size={size} className="text-purple-600" />;
+  return <Facebook size={size} className="text-blue-600" />;
+}
+
+function platformLabel(platform: Platform): string {
+  if (platform === 'facebook_reels') return 'Facebook';
+  return platform.charAt(0).toUpperCase() + platform.slice(1);
+}
 
 export default function Analytics() {
   const {
-    accounts,
-    contents,
-    scheduledQueue,
-    lastRefresh,
-    isLoading: storeLoading,
     unifiedAnalytics,
-    activePlatforms,
-    togglePlatformFilter,
+    isLoading: storeLoading,
     refreshUnifiedAnalytics,
     fetchUnifiedAnalytics,
-    fetchQueue,
-    isBackendOnline,
-    fetchQuotaStatus
   } = useStore();
+  const [selected, setSelected] = useState<PlatformFilter>('all');
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [rankBy, setRankBy] = useState<'views' | 'likes'>('views');
+  const [showCount, setShowCount] = useState<number>(10);
 
-  const [isLoading, setIsLoading] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const [viewMode, setViewMode] = React.useState<'grid' | 'list'>('list');
-  const [searchQuery, setSearchQuery] = React.useState('');
-  const [sortBy, setSortBy] = React.useState<'newest' | 'views' | 'likes'>('newest');
-  const [selectedVideo, setSelectedVideo] = React.useState<any>(null);
-
-
-  // Compute real operational metrics
-  const metrics = React.useMemo(
-    () => computeOperationalMetrics(scheduledQueue, contents),
-    [scheduledQueue, contents]
-  );
-
-  const platformBreakdown = React.useMemo(
-    () => computePlatformBreakdown(scheduledQueue, accounts),
-    [scheduledQueue, accounts]
-  );
-
-  const chartData = React.useMemo(
-    () => computeChartData(scheduledQueue, 7),
-    [scheduledQueue]
-  );
-
-  const hasChartActivity = React.useMemo(
-    () => chartData.some(d => d.publishes > 0 || d.failures > 0),
-    [chartData]
-  );
-
-  // Trends
-  const uploadsTrend = React.useMemo(
-    () => computeTrend(scheduledQueue, 7, items => items.length),
-    [scheduledQueue]
-  );
-
-  const publishedTrend = React.useMemo(
-    () => computeTrend(scheduledQueue, 7, items =>
-      items.filter(u => ['published', 'posted'].includes(u.status)).length
-    ),
-    [scheduledQueue]
-  );
-
-
-  const filteredVideos = React.useMemo(() => {
-    if (!unifiedAnalytics?.content) return [];
-    let result = [...unifiedAnalytics.content];
-    if (searchQuery) {
-      result = result.filter(v => v.title.toLowerCase().includes(searchQuery.toLowerCase()));
-    }
-    result = result.filter(v => activePlatforms.includes(v.platform));
-    result.sort((a, b) => {
-      if (sortBy === 'newest') return new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime();
-      if (sortBy === 'views') return b.views - a.views;
-      if (sortBy === 'likes') return b.likes - a.likes;
-      return 0;
-    });
-    return result;
-  }, [unifiedAnalytics, searchQuery, sortBy, activePlatforms]);
-
-  React.useEffect(() => {
+  useEffect(() => {
+    // Cache-aware: no-op when the Dashboard's boot fetch is still fresh.
     fetchUnifiedAnalytics();
-    fetchQuotaStatus();
-    fetchQueue();
-  }, [fetchUnifiedAnalytics, fetchQuotaStatus, fetchQueue]);
+  }, [fetchUnifiedAnalytics]);
+
+  // Platforms the current filter covers.
+  const covered: Platform[] = selected === 'all' ? ALL_PLATFORMS : [selected];
+
+  // Same aggregation as the Dashboard's filteredOverview, driven by the
+  // local single-select instead of the store's multi-select.
+  const filteredOverview = React.useMemo(() => {
+    if (!unifiedAnalytics) return null;
+    const overview = unifiedAnalytics.overview;
+    if (selected === 'all') return overview;
+    const snap = unifiedAnalytics.platforms[selected];
+    if (!snap) return null;
+    const filteredContent = unifiedAnalytics.content.filter((c) => c.platform === selected);
+    const totalViews = snap.totalViews ?? 0;
+    const totalLikes = snap.totalLikes ?? 0;
+    const totalComments = snap.totalComments ?? 0;
+    const engagementRate =
+      totalViews > 0 ? ((totalLikes + totalComments) / totalViews) * 100 : 0;
+    return {
+      ...overview,
+      totalViews,
+      totalLikes,
+      totalSubscribers: snap.totalSubscribers ?? 0,
+      engagementRate,
+      contentCount: filteredContent.length,
+    };
+  }, [unifiedAnalytics, selected]);
+
+  // Honest empty state (same rule as the Dashboard): a selected platform
+  // with NO snapshot at all shows '--', not 0. 'All' uses the aggregate.
+  const hasFilteredData = React.useMemo(() => {
+    if (!unifiedAnalytics) return false;
+    if (selected === 'all') {
+      return unifiedAnalytics.overview.totalViews > 0 || unifiedAnalytics.content.length > 0;
+    }
+    return !!unifiedAnalytics.platforms?.[selected];
+  }, [unifiedAnalytics, selected]);
+
+  const filteredContent = React.useMemo(
+    () => (unifiedAnalytics?.content || []).filter((c) => covered.includes(c.platform)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [unifiedAnalytics, selected]
+  );
+
+  // 7-day views chart data — same construction as the Dashboard.
+  const currentChartData = React.useMemo(() => {
+    if (!unifiedAnalytics || unifiedAnalytics.content.length === 0) {
+      return Array.from({ length: 7 }).map((_, i) => ({
+        name: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i],
+        views: 0,
+      }));
+    }
+    const days = Array.from({ length: 7 }).map((_, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() - (6 - i));
+      return d.toISOString().split('T')[0];
+    });
+    return days.map((day) => {
+      const entry = filteredContent.filter((v) => (v.postedAt || '').startsWith(day));
+      return {
+        name: new Date(day).toLocaleDateString([], { weekday: 'short' }),
+        views: entry.reduce((acc, curr) => acc + curr.views, 0),
+      };
+    });
+  }, [unifiedAnalytics, filteredContent]);
+
+  // Top videos — Wahdx "Top videos" style, ranked by views (or likes).
+  // Content rows carry no permalink field, so no links are rendered here;
+  // inventing one would be a fake link.
+  const topVideos = React.useMemo(() => {
+    const key = rankBy === 'views' ? 'views' : 'likes';
+    return [...filteredContent].sort((a, b) => b[key] - a[key]).slice(0, showCount);
+  }, [filteredContent, rankBy, showCount]);
 
   const handleManualRefresh = async () => {
-    setIsLoading(true);
+    setIsRefreshing(true);
     await refreshUnifiedAnalytics();
-    await fetchQueue();
-    setIsLoading(false);
+    setIsRefreshing(false);
   };
-
-
-  const getStatusColor = (status: string) => {
-    switch(status) {
-      case 'real': return 'bg-emerald-200 text-emerald-800 border-neo-border';
-      case 'stale': return 'bg-amber-200 text-amber-800 border-neo-border';
-      case 'mock': return 'bg-cyan-200 text-cyan-800 border-neo-border';
-      case 'quota_limited': return 'bg-rose-200 text-rose-800 border-neo-border';
-      default: return 'bg-neo-bg text-neo-text/50 border-neo-border';
-    }
-  };
-
-  const noActivity = scheduledQueue.length === 0 && !unifiedAnalytics;
 
   return (
-    <div className="space-y-8 pb-20">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-4">
-          <SectionHeader
-            title="Channel Analytics"
-            description="Deep dive into your performance across all connected short-form platforms."
-          />
-          <QuotaMonitor />
-          {!isBackendOnline && (
-            <div
-              className="px-2.5 py-1 bg-rose-200 text-rose-800 border-2 border-neo-border rounded-md text-[9px] font-black uppercase tracking-wider w-fit"
-              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-            >
-              Offline Mode
-            </div>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            {(['youtube', 'tiktok', 'instagram'] as const).map((platform) => (
-              <button
-                key={platform}
-                onClick={() => togglePlatformFilter(platform)}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg border-2 border-neo-border text-[10px] font-black uppercase tracking-widest transition-all",
-                  activePlatforms.includes(platform)
-                    ? "bg-brand-yellow text-neo-text"
-                    : "bg-neo-surface text-neo-text/50 hover:text-neo-text"
-                )}
-                style={activePlatforms.includes(platform) ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
-              >
-                {platform}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="flex items-center gap-4">
-          {lastRefresh && (
-            <div className="flex flex-col items-end">
-              <p className="text-[10px] font-bold text-neo-text/50 uppercase tracking-widest hidden md:block">
-                Sync: {new Date(lastRefresh).toLocaleTimeString()}
-              </p>
-              <div className="flex gap-2 mt-1">
-                {(Object.entries(unifiedAnalytics?.platforms || {}) as [string, any][]).map(([p, snap]) => (
-                  snap && (
-                    <div key={p} className={cn("px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-tighter border-2", getStatusColor(snap.dataStatus))}>
-                      {p}: {snap.dataStatus}
-                    </div>
-                  )
-                ))}
-              </div>
-            </div>
-          )}
-          <button
-            onClick={handleManualRefresh}
-            disabled={isLoading}
-            className="p-3 bg-neo-surface hover:bg-brand-lime/30 rounded-lg border-2 border-neo-border text-neo-text transition-all disabled:opacity-50"
-            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
-          >
-            <RefreshCw size={18} className={cn((isLoading || storeLoading) && "animate-spin")} />
-          </button>
-        </div>
+    <div className="space-y-10">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <SectionHeader
+          title="Analytics"
+          description={
+            selected === 'all'
+              ? 'Performance across all platforms.'
+              : `${platformLabel(selected)} performance.`
+          }
+        />
+        <button
+          onClick={handleManualRefresh}
+          disabled={isRefreshing}
+          className="p-3 bg-neo-surface hover:bg-brand-lime/30 rounded-lg border-2 border-neo-border text-neo-text transition-all disabled:opacity-50 self-start md:self-auto"
+          style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+          aria-label="Refresh analytics"
+          title="Refresh analytics"
+        >
+          <RefreshCw size={18} className={cn(isRefreshing && 'animate-spin')} />
+        </button>
       </div>
 
+      {/* Platform filter sub-menu — single-select tabs, Wahdx-style.
+          All + the 4 ClipForge platforms only (no Threads: ClipForge does
+          not publish there). */}
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter analytics by platform">
+        {FILTER_TABS.map((tab) => {
+          const TabIcon = tab.icon;
+          const active = selected === tab.id;
+          return (
+            <button
+              key={tab.id}
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSelected(tab.id)}
+              className={cn(
+                'px-3 py-1.5 rounded-lg border-2 border-neo-border text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-1.5',
+                active
+                  ? 'bg-brand-yellow text-neo-text'
+                  : 'bg-neo-surface text-neo-text/50 hover:text-neo-text'
+              )}
+              style={active ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
+            >
+              {TabIcon && <TabIcon size={12} />}
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
 
-      {error && (
-        <GlassCard className="border-rose-500 bg-rose-50 p-6 flex flex-col md:flex-row items-center gap-6 justify-between">
-          <div className="flex flex-1 items-center gap-4">
-            <div className="p-3 bg-rose-200 rounded-lg text-rose-700 border-2 border-neo-border" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-              <AlertTriangle size={24} />
-            </div>
-            <div>
-              <h4 className="font-black text-neo-text">Analytics Issue Detected</h4>
-              <p className="text-sm text-neo-text/70 font-medium">{error}</p>
-            </div>
-          </div>
-          <button
-            onClick={() => handleManualRefresh()}
-            className="px-6 py-3 bg-rose-400 text-neo-text font-black rounded-lg border-3 border-neo-border transition-all whitespace-nowrap"
-            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
-          >
-            Retry Sync
-          </button>
-        </GlassCard>
+      {/* Snapshot stat cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <StatCard
+          label="Total Views"
+          value={hasFilteredData ? formatNumber(filteredOverview?.totalViews ?? 0) : '--'}
+          icon={Eye}
+        />
+        <StatCard
+          label="Total Likes"
+          value={hasFilteredData ? formatNumber(filteredOverview?.totalLikes ?? 0) : '--'}
+          icon={Heart}
+        />
+        <StatCard
+          label="Followers"
+          value={hasFilteredData ? formatNumber(filteredOverview?.totalSubscribers ?? 0) : '--'}
+          icon={Users}
+        />
+        <StatCard
+          label="Videos"
+          value={hasFilteredData ? formatNumber(filteredOverview?.contentCount ?? 0) : '--'}
+          icon={Video}
+        />
+      </div>
+      {!hasFilteredData && unifiedAnalytics && !storeLoading && (
+        <div className="text-center py-2">
+          <p className="text-[10px] font-bold text-neo-text/40 uppercase tracking-widest">
+            {selected === 'all'
+              ? 'No analytics data yet — connect platforms and sync to see real performance data'
+              : `No real stats for ${platformLabel(selected)} yet — only YouTube has a live stats connection`}
+          </p>
+        </div>
       )}
 
-      {/* Main Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {noActivity ? (
-          <>
-            <StatCard label="Total Uploads" value="--" icon={Upload} />
-            <StatCard label="Published" value="--" icon={CheckCircle2} />
-            <StatCard label="Success Rate" value="--" icon={Activity} />
-            <StatCard label="Failed" value="--" icon={AlertTriangle} />
-          </>
-        ) : (
-          <>
-            <StatCard
-              label="Total Uploads"
-              value={formatNumber(metrics.totalUploads)}
-              icon={Upload}
-              trend={uploadsTrend}
-            />
-            <StatCard
-              label="Published"
-              value={formatNumber(metrics.totalPublished)}
-              icon={CheckCircle2}
-              trend={publishedTrend}
-            />
-            <StatCard
-              label="Success Rate"
-              value={`${metrics.successRate}%`}
-              icon={Activity}
-            />
-            <StatCard
-              label="Failed"
-              value={formatNumber(metrics.totalFailed)}
-              icon={AlertTriangle}
-              className={metrics.totalFailed > 0 ? "border-rose-300 bg-rose-50/50" : undefined}
-            />
-          </>
-        )}
-      </div>
-
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Publishing Activity Chart */}
-        <GlassCard className="lg:col-span-2 p-8">
-          <div className="flex items-center justify-between mb-10">
-            <div>
-              <h3 className="text-xl font-black text-neo-text">Publishing Activity</h3>
-              <p className="text-xs text-neo-text/50 font-bold">Last 7 days</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1.5">
-                <div className="w-3 h-3 rounded bg-brand-cyan border-2 border-neo-border" />
-                <span className="text-[10px] font-black text-neo-text/60">Publishes</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <div className="w-3 h-3 rounded bg-rose-400 border-2 border-neo-border" />
-                <span className="text-[10px] font-black text-neo-text/60">Failures</span>
-              </div>
-            </div>
+      {/* Performance Statistics — same 7-day views chart as the Dashboard */}
+      <GlassCard className="h-[400px] flex flex-col p-8">
+        <div className="flex items-center justify-between mb-10">
+          <div>
+            <h3 className="text-xl font-black text-neo-text">Performance Statistics</h3>
+            <p className="text-xs text-neo-text/50 font-bold">Views over the last 7 days</p>
           </div>
-          <div className="h-[350px] w-full">
-            {storeLoading && scheduledQueue.length === 0 ? (
-              <div className="h-full flex items-center justify-center">
-                <div className="w-10 h-10 border-4 border-brand-cyan/30 border-t-brand-cyan rounded-full animate-spin" />
-              </div>
-            ) : hasChartActivity ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} barGap={4}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(26,26,26,0.1)" />
-                  <XAxis
-                    dataKey="label"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#1a1a1a', fontSize: 10, fontWeight: 700 }}
-                    dy={10}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#1a1a1a', fontSize: 10, fontWeight: 700 }}
-                    allowDecimals={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#ffffff',
-                      border: '3px solid #1a1a1a',
-                      borderRadius: '8px',
-                      boxShadow: '4px 4px 0px 0px #1a1a1a'
-                    }}
-                    itemStyle={{ color: '#1a1a1a', fontWeight: 700 }}
-                  />
-                  <Bar dataKey="publishes" fill="#06b6d4" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="failures" fill="#fb7185" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full flex flex-col items-center justify-center border-3 border-dashed border-neo-border rounded-lg gap-4">
-                <BarChart3 size={40} className="text-neo-text/20" />
-                <p className="text-neo-text/50 text-sm font-bold">No publishing activity this week</p>
-                <p className="text-neo-text/30 text-xs font-medium">Schedule uploads to see activity here.</p>
-              </div>
-            )}
-          </div>
-        </GlassCard>
-
-
-        {/* Operational Overview - Right Column */}
-        <div className="space-y-6">
-          {/* Queue Status */}
-          <GlassCard className="border-brand-cyan bg-cyan-50 p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="p-1.5 bg-brand-cyan/20 rounded-lg text-brand-cyan border-2 border-neo-border" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                <BarChart3 size={18} />
-              </div>
-              <h3 className="font-black text-lg text-neo-text">Queue Status</h3>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div className="p-3 bg-neo-surface rounded-lg border-2 border-neo-border text-center" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                <p className="text-[9px] font-black text-neo-text/50 uppercase tracking-widest mb-1">Queued</p>
-                <p className="text-lg font-black text-neo-text">{metrics.totalQueued}</p>
-              </div>
-              <div className="p-3 bg-neo-surface rounded-lg border-2 border-neo-border text-center" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                <p className="text-[9px] font-black text-neo-text/50 uppercase tracking-widest mb-1">Scheduled</p>
-                <p className="text-lg font-black text-neo-text">{metrics.totalScheduled}</p>
-              </div>
-              <div className="p-3 bg-neo-surface rounded-lg border-2 border-neo-border text-center" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                <p className="text-[9px] font-black text-neo-text/50 uppercase tracking-widest mb-1">Retries</p>
-                <p className="text-lg font-black text-neo-text">{metrics.totalRetries}</p>
-              </div>
-            </div>
-          </GlassCard>
-
-
-          {/* Today's Activity */}
-          <GlassCard className="p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="p-1.5 bg-emerald-200 rounded-lg text-emerald-800 border-2 border-neo-border" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                <Clock size={18} />
-              </div>
-              <h3 className="font-black text-lg text-neo-text">Today's Activity</h3>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="p-3 bg-neo-surface rounded-lg border-2 border-neo-border text-center" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                <p className="text-[9px] font-black text-neo-text/50 uppercase tracking-widest mb-1">Uploads</p>
-                <p className="text-lg font-black text-neo-text">{metrics.uploadsToday}</p>
-              </div>
-              <div className="p-3 bg-neo-surface rounded-lg border-2 border-neo-border text-center" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                <p className="text-[9px] font-black text-neo-text/50 uppercase tracking-widest mb-1">Publishes</p>
-                <p className="text-lg font-black text-neo-text">{metrics.publishesToday}</p>
-              </div>
-            </div>
-          </GlassCard>
-
-
-          {/* Platform Health */}
-          <GlassCard className="p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="p-1.5 bg-purple-200 rounded-lg text-purple-800 border-2 border-neo-border" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-                <TrendingUp size={18} />
-              </div>
-              <h3 className="font-black text-lg text-neo-text">Platform Health</h3>
-            </div>
-            <div className="space-y-2">
-              {platformBreakdown.map((pb) => (
-                <div
-                  key={pb.platform}
-                  className="flex items-center justify-between p-2.5 bg-neo-surface rounded-lg border-2 border-neo-border"
-                >
-                  <div className="flex items-center gap-2">
-                    <div className="p-1 bg-neo-bg rounded border border-neo-border">
-                      {pb.platform === 'youtube' && <Youtube size={12} className="text-rose-500" />}
-                      {pb.platform === 'tiktok' && <Music size={12} className="text-cyan-600" />}
-                      {pb.platform === 'instagram' && <Instagram size={12} className="text-purple-600" />}
-                      {pb.platform === 'facebook_reels' && <Play size={12} className="text-blue-600" />}
-                    </div>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-neo-text">
-                      {pb.platform === 'facebook_reels' ? 'Facebook' : pb.platform}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold text-neo-text/60">
-                      {pb.totalPublishes} pub
-                    </span>
-                    <div
-                      className={cn(
-                        "w-2 h-2 rounded-full border border-neo-border",
-                        pb.connected ? "bg-emerald-400" : "bg-neo-text/20"
-                      )}
-                      title={pb.connected ? 'Connected' : 'Not connected'}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </GlassCard>
-        </div>
-      </div>
-
-
-      {/* Content Performance */}
-      <div>
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8 mt-4">
-          <h3 className="text-2xl font-black text-neo-text flex items-center gap-3">
-            Content Performance
-            <Badge variant="success">Live Updates</Badge>
-          </h3>
-
-          <div className="flex flex-col sm:flex-row items-center gap-4">
-            <div className="relative group w-full sm:w-64">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-neo-text/40 group-focus-within:text-brand-cyan transition-colors" size={16} />
-              <input
-                type="text"
-                placeholder="Search videos..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="neo-input w-full pl-10 pr-4"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 bg-neo-surface border-2 border-neo-border rounded-lg p-1 shrink-0" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
-              <button
-                onClick={() => setViewMode('grid')}
-                className={cn("p-2 rounded-md transition-all border-2", viewMode === 'grid' ? "bg-brand-yellow border-neo-border text-neo-text" : "text-neo-text/40 border-transparent hover:text-neo-text")}
-              >
-                <LayoutGrid size={18} />
-              </button>
-              <button
-                onClick={() => setViewMode('list')}
-                className={cn("p-2 rounded-md transition-all border-2", viewMode === 'list' ? "bg-brand-yellow border-neo-border text-neo-text" : "text-neo-text/40 border-transparent hover:text-neo-text")}
-              >
-                <List size={18} />
-              </button>
-            </div>
-
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="neo-input"
-            >
-              <option value="newest">Newest First</option>
-              <option value="views">Most Views</option>
-              <option value="likes">Most Likes</option>
-            </select>
+          <div className="flex gap-2">
+            <Badge variant="info">Views</Badge>
           </div>
         </div>
-
-
-        <div className={cn(
-          "grid gap-4",
-          viewMode === 'grid' ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" : "grid-cols-1"
-        )}>
-          {isLoading && filteredVideos.length === 0 ? (
-            Array.from({ length: 4 }).map((_, i) => (
-              <GlassCard key={i} className="p-4 flex flex-col md:flex-row items-center gap-6 opacity-50 animate-pulse">
-                <div className="w-full md:w-32 h-20 bg-neo-bg rounded-lg shrink-0 border-2 border-neo-border" />
-                <div className="flex-1 space-y-4 w-full">
-                  <div className="h-4 bg-neo-bg rounded w-3/4 border border-neo-border" />
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="h-6 bg-neo-bg rounded border border-neo-border" />
-                    <div className="h-6 bg-neo-bg rounded border border-neo-border" />
-                  </div>
-                </div>
-              </GlassCard>
-            ))
-          ) : filteredVideos.length > 0 ? (
-            filteredVideos.map((video) => (
-              viewMode === 'list' ? (
-                <GlassCard
-                  key={`${video.platform}-${video.id}`}
-                  className="p-3 flex items-center gap-4 group cursor-pointer"
-                  onClick={() => setSelectedVideo(video)}
-                >
-                  <div className="relative w-28 h-16 rounded-lg overflow-hidden shrink-0 border-2 border-neo-border">
-                    {video.thumbnailUrl ? (
-                      <img src={video.thumbnailUrl} alt={video.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                    ) : (
-                      <div className="w-full h-full bg-neo-bg flex items-center justify-center">
-                        <Play size={16} className="text-neo-text/30" />
-                      </div>
-                    )}
-                    <div className="absolute top-1 left-1">
-                      <div className="p-1 bg-neo-surface rounded border-2 border-neo-border">
-                        {video.platform === 'youtube' && <Youtube size={8} className="text-rose-500" />}
-                        {video.platform === 'tiktok' && <Music size={8} className="text-cyan-600" />}
-                        {video.platform === 'instagram' && <Instagram size={8} className="text-purple-600" />}
-                      </div>
-                    </div>
-                  </div>
-
-
-                  <div className="flex-1 min-w-0">
-                    <h4 className="text-sm font-black text-neo-text truncate">{video.title}</h4>
-                    <div className="flex items-center gap-2 mt-1">
-                      <Badge variant={video.visibility === 'public' ? 'success' : 'default'} className="px-1.5 py-0 text-[8px]">
-                        {video.visibility}
-                      </Badge>
-                      <span className="text-[10px] text-neo-text/50 font-bold">{new Date(video.postedAt).toLocaleDateString()}</span>
-                    </div>
-                    <div className="flex items-center gap-4 mt-2">
-                      <div className="flex items-center gap-1 shrink-0">
-                        <Eye size={10} className="text-neo-text/40" />
-                        <span className="text-[10px] font-black text-neo-text">{formatNumber(video.views)}</span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <Heart size={10} className="text-neo-text/40" />
-                        <span className="text-[10px] font-black text-neo-text">{formatNumber(video.likes)}</span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <MessageCircle size={10} className="text-neo-text/40" />
-                        <span className="text-[10px] font-black text-neo-text">{formatNumber(video.comments)}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <button className="p-2 text-neo-text/30 hover:text-neo-text transition-colors shrink-0">
-                    <ChevronRight size={18} />
-                  </button>
-                </GlassCard>
-              ) : (
-                <GlassCard
-                  key={`${video.platform}-${video.id}`}
-                  className="p-3 group cursor-pointer flex flex-col"
-                  onClick={() => setSelectedVideo(video)}
-                >
-                  <div className="relative aspect-video rounded-lg overflow-hidden mb-3 border-2 border-neo-border">
-                    {video.thumbnailUrl ? (
-                      <img src={video.thumbnailUrl} alt={video.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                    ) : (
-                      <div className="w-full h-full bg-neo-bg flex items-center justify-center">
-                        <Play size={24} className="text-neo-text/30" />
-                      </div>
-                    )}
-                    <div className="absolute top-2 left-2">
-                      <div className="p-1 bg-neo-surface rounded border-2 border-neo-border">
-                        {video.platform === 'youtube' && <Youtube size={12} className="text-rose-500" />}
-                        {video.platform === 'tiktok' && <Music size={12} className="text-cyan-600" />}
-                        {video.platform === 'instagram' && <Instagram size={12} className="text-purple-600" />}
-                      </div>
-                    </div>
-                  </div>
-
-
-                  <h4 className="text-sm font-black text-neo-text truncate mb-1">{video.title}</h4>
-                  <p className="text-[10px] text-neo-text/50 font-bold mb-4">{new Date(video.postedAt).toLocaleDateString()}</p>
-
-                  <div className="grid grid-cols-2 gap-2 mt-auto">
-                    <div className="p-2 rounded-lg bg-neo-bg border-2 border-neo-border text-center">
-                      <p className="text-[8px] font-black text-neo-text/50 uppercase tracking-widest mb-0.5">Views</p>
-                      <p className="text-xs font-black text-neo-text">{formatNumber(video.views)}</p>
-                    </div>
-                    <div className="p-2 rounded-lg bg-neo-bg border-2 border-neo-border text-center">
-                      <p className="text-[8px] font-black text-neo-text/50 uppercase tracking-widest mb-0.5">Likes</p>
-                      <p className="text-xs font-black text-neo-text">{formatNumber(video.likes)}</p>
-                    </div>
-                  </div>
-                </GlassCard>
-              )
-            ))
+        <div className="flex-1 w-full">
+          {currentChartData.every((d) => d.views === 0) ? (
+            <div className="h-full flex flex-col items-center justify-center border-3 border-dashed border-neo-border rounded-lg gap-3">
+              <Activity size={32} className="text-neo-text/20" />
+              <p className="text-neo-text/50 text-sm font-bold">No view data yet</p>
+              <p className="text-neo-text/30 text-xs font-medium">
+                Publish content and sync to see performance here.
+              </p>
+            </div>
           ) : (
-            <GlassCard className="col-span-full p-20 flex flex-col items-center justify-center text-center">
-              <BarChart3 size={48} className="text-neo-text/20 mb-4" />
-              <h3 className="text-xl font-black text-neo-text mb-2">No Videos Found</h3>
-              <p className="text-neo-text/50 font-medium">Connect your accounts or adjust filters to view analytics.</p>
-            </GlassCard>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={currentChartData}>
+                <defs>
+                  <linearGradient id="colorViewsAnalytics" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.05} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(26,26,26,0.1)" />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#1a1a1a', fontSize: 10, fontWeight: 700 }} dy={10} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#1a1a1a', fontSize: 10, fontWeight: 700 }} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#ffffff', border: '3px solid #1a1a1a', borderRadius: '8px', boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+                  itemStyle={{ color: '#1a1a1a', fontWeight: 700 }}
+                />
+                <Area type="monotone" dataKey="views" stroke="#06b6d4" strokeWidth={3} fillOpacity={1} fill="url(#colorViewsAnalytics)" />
+              </AreaChart>
+            </ResponsiveContainer>
           )}
         </div>
+      </GlassCard>
+
+      {/* Top videos — Wahdx "Top videos" style ranked list */}
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h3 className="text-xl font-black text-neo-text">
+              Top {selected === 'all' ? '' : `${platformLabel(selected)} `}Videos
+            </h3>
+            <p className="text-xs text-neo-text/50 font-bold">
+              Videos published in this period; metrics are lifetime totals.
+            </p>
+          </div>
+          <div className="flex items-end gap-4">
+            <label className="flex flex-col gap-1">
+              <span className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
+                Rank by
+              </span>
+              <select
+                value={rankBy}
+                onChange={(e) => setRankBy(e.target.value as 'views' | 'likes')}
+                className="px-3 py-2 bg-neo-surface border-2 border-neo-border rounded-lg text-xs font-black text-neo-text"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+              >
+                <option value="views">Top views</option>
+                <option value="likes">Most liked</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
+                Show
+              </span>
+              <select
+                value={showCount}
+                onChange={(e) => setShowCount(Number(e.target.value))}
+                className="px-3 py-2 bg-neo-surface border-2 border-neo-border rounded-lg text-xs font-black text-neo-text"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+              >
+                <option value={5}>5 posts</option>
+                <option value={10}>10 posts</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        {topVideos.length === 0 ? (
+          <div className="p-10 border-3 border-dashed border-neo-border rounded-lg text-center">
+            <BarChart3 className="mx-auto text-neo-text/30 mb-4" size={32} />
+            <p className="text-neo-text/50 text-sm font-bold">No ranked videos yet</p>
+            <p className="text-neo-text/30 text-xs font-medium mt-1">
+              {selected === 'all'
+                ? 'Publish content and sync to see the top videos here.'
+                : `No videos with views for ${platformLabel(selected)} yet.`}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {topVideos.map((item, idx) => (
+              <GlassCard
+                key={`${item.platform}-${item.id}`}
+                hoverable={false}
+                className="p-4 flex items-center gap-4"
+              >
+                <span
+                  className="text-lg font-black text-neo-text/40 w-8 shrink-0 text-center"
+                  aria-label={`Rank ${idx + 1}`}
+                >
+                  {idx + 1}
+                </span>
+                <div className="w-16 h-16 rounded-lg overflow-hidden shrink-0 border-2 border-neo-border">
+                  {item.thumbnailUrl ? (
+                    <img src={item.thumbnailUrl} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full bg-neo-bg flex items-center justify-center">
+                      <Play size={16} className="text-neo-text/30" />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 mb-1">
+                    {platformIcon(item.platform)}
+                    <h4 className="text-sm font-black text-neo-text truncate">{item.title}</h4>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-1">
+                      <Eye size={10} className="text-neo-text/50" />
+                      <span className="text-xs font-bold text-neo-text">
+                        {formatNumber(item.views)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Heart size={10} className="text-neo-text/50" />
+                      <span className="text-xs font-bold text-neo-text">
+                        {formatNumber(item.likes)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className="text-[8px] font-black text-neo-text uppercase tracking-widest bg-brand-yellow px-2 py-1 rounded border-2 border-neo-border shrink-0 hidden sm:inline-block"
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                >
+                  Rank #{idx + 1}
+                </span>
+              </GlassCard>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

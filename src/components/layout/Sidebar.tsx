@@ -11,6 +11,7 @@ import {
   Clock,
   Link2,
   Library,
+  BarChart3,
   User,
   ShieldCheck
 } from 'lucide-react';
@@ -27,10 +28,10 @@ interface NavItem {
   icon: React.ElementType;
 }
 
-// The single source of truth for the 5 menus — the sidebar (desktop) and the
+// The single source of truth for the 6 menus — the sidebar (desktop) and the
 // bottom bar (mobile) both render this list, in this order. Profile is P3
 // and lives ONLY in the sidebar list below: the mobile bottom bar must stay
-// at 5 items (a 6th would not fit a narrow phone), so Profile on mobile is
+// at 6 items (a 7th would not fit a narrow phone), so Profile on mobile is
 // reached from the Settings page instead (see Settings.tsx).
 export const navItems: NavItem[] = [
   { name: 'Dashboard', shortName: 'Dashboard', id: 'dashboard', path: '/app', icon: LayoutDashboard },
@@ -38,10 +39,11 @@ export const navItems: NavItem[] = [
   { name: 'Distribution Queue', shortName: 'Queue', id: 'queue', path: '/app/queue', icon: Clock },
   { name: 'Connected Accounts', shortName: 'Accounts', id: 'accounts', path: '/app/accounts', icon: Link2 },
   { name: 'Content Library', shortName: 'Library', id: 'library', path: '/app/library', icon: Library },
+  { name: 'Analytics', shortName: 'Analytics', id: 'analytics', path: '/app/analytics', icon: BarChart3 },
 ];
 
-// Sidebar-only list: the 5 menus + Profile (P3, 6th menu, after Content
-// Library) + Admin (7th menu). BottomNav renders navItems, never this list.
+// Sidebar-only list: the 6 menus + Profile (P3, 7th menu, after Content
+// Library) + Admin (8th menu). BottomNav renders navItems, never this list.
 export const sidebarNavItems: NavItem[] = [
   ...navItems,
   { name: 'Profile', shortName: 'Profile', id: 'profile', path: '/app/profile', icon: User },
@@ -95,8 +97,8 @@ export default function Sidebar() {
             </Link>
           </div>
 
-          {/* Navigation — sidebar list (7 items incl. Profile, P3, and Admin);
-              the mobile bottom bar renders navItems (5) instead. */}
+          {/* Navigation — sidebar list (8 items incl. Profile, P3, and Admin);
+              the mobile bottom bar renders navItems (6) instead. */}
           <nav className="flex-1 px-4 space-y-1.5 overflow-y-auto">
             {visibleNavItems.map((item) => {
               const active = isActive(item.path);

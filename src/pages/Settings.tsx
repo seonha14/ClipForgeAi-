@@ -147,7 +147,7 @@ export default function Settings() {
         {/* Settings Form */}
         <div className="lg:col-span-3 space-y-8">
            {/* Profile (P3) — the mobile path to it: the bottom bar stays at
-               5 items, so phones reach Profile from here (Settings is one
+               6 items, so phones reach Profile from here (Settings is one
                tap away via the header gear). Desktop has the sidebar item. */}
            <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
               <div className="flex items-center justify-between gap-6">
@@ -171,7 +171,7 @@ export default function Settings() {
               </div>
            </div>
            {/* Admin — same mobile pattern as Profile above: the bottom bar
-               stays at 5 items, so phones reach Admin from here (Settings
+               stays at 6 items, so phones reach Admin from here (Settings
                is one tap away via the header gear). Desktop has the
                sidebar item. Owner-only: hidden for non-owner sessions. */}
            {isOwner && (

@@ -10,9 +10,9 @@ import { cn } from '../../lib/utils';
 /**
  * Bottom navigation for phones — the thumb-friendly replacement for the
  * sidebar + hamburger below the `lg` breakpoint (1024px), the same
- * breakpoint the sidebar/hamburger already used. Renders the same 5 menus
+ * breakpoint the sidebar/hamburger already used. Renders the same 6 menus
  * in the same order and to the same routes as the sidebar, with short
- * labels so all five fit on a narrow phone. The active item is highlighted
+ * labels so all six fit on a narrow phone. The active item is highlighted
  * yellow, matching the sidebar's active state. Desktop (lg+) never sees
  * this bar: the sidebar stays exactly as it is there.
  *
@@ -34,7 +34,7 @@ export default function BottomNav() {
       className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-neo-surface border-t-3 border-neo-border"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
-      <div className="grid grid-cols-5 gap-1 px-1 pt-1.5 pb-1.5">
+      <div className="grid grid-cols-6 gap-1 px-1 pt-1.5 pb-1.5">
         {navItems.map((item) => {
           const active = isActive(item.path);
           return (
