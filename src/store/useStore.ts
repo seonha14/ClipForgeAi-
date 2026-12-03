@@ -985,7 +985,16 @@ export const useStore = create<AppState>((set, get) => ({
           status: 'scheduled'
         }),
       });
-      if (!res.ok) throw new Error(`Create failed: ${res.status}`);
+      // 2026-12-03 (P1 verification failure 1): surface the server's real
+      // error instead of discarding it — the old code threw only the HTTP
+      // status and then toasted the misleading generic "Failed to schedule
+      // content" even when saving a DRAFT. Callers (UploadCenter) check
+      // the null return to decide whether to toast success.
+      if (!res.ok) {
+        let detail = '';
+        try { const b = await res.json(); if (b?.error) detail = String(b.error); } catch { /* ignore */ }
+        throw new Error(detail ? `Save failed: ${detail}` : `Save failed (HTTP ${res.status})`);
+      }
       const data = await res.json();
 
       const newContent: Content = {
@@ -1012,7 +1021,7 @@ export const useStore = create<AppState>((set, get) => ({
       return newContent;
     } catch (error) {
       console.error('Error adding content:', error);
-      toast.error('Failed to schedule content');
+      toast.error(error instanceof Error ? error.message : 'Failed to save content');
       return null;
     }
   },

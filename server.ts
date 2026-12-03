@@ -3143,7 +3143,18 @@ let videoBucketReady = false;
 async function ensureVideoBucket() {
   if (videoBucketReady || !supabase) return;
   try {
-    const { data: existing } = await supabase.storage.getBucket(VIDEO_BUCKET);
+    // NOTE (2026-12-03): the P1 boot-time flip to private never stuck —
+    // the dashboard still showed the bucket PUBLIC on 2026-12-03 10:25 WIB
+    // (0 policies, 50 MB limit unset). The old code ignored getBucket
+    // errors and swallowed createBucket "already exists", so a failed
+    // updateBucket only produced a console.warn nobody reads. This version
+    // checks every step and VERIFIES the flip by re-reading the bucket;
+    // if it is still public it logs an ERROR. The reliable flip is the
+    // SQL: update storage.buckets set public = false where id = 'videos';
+    const { data: existing, error: getErr } = await supabase.storage.getBucket(VIDEO_BUCKET);
+    if (getErr) {
+      console.error("[STORAGE] getBucket(videos) failed:", getErr.message);
+    }
     if (existing) {
       // P1 (H1): the bucket was created PUBLIC before P1 — flip it private
       // and tighten the cap on every boot until it sticks (createBucket
@@ -3154,9 +3165,15 @@ async function ensureVideoBucket() {
           fileSizeLimit: VIDEO_MAX_BYTES,
         });
         if (updErr) {
-          console.warn("[STORAGE] Failed to make videos bucket private:", updErr.message);
+          console.error("[STORAGE] FAILED to make videos bucket private:", updErr.message);
         } else {
-          console.log("[STORAGE] videos bucket set to private (100MB cap)");
+          // Verify — do not trust the update call's success alone.
+          const { data: rechecked } = await supabase.storage.getBucket(VIDEO_BUCKET);
+          if ((rechecked as any)?.public !== false) {
+            console.error("[STORAGE] videos bucket STILL PUBLIC after updateBucket — flip it via SQL: update storage.buckets set public = false where id = 'videos';");
+          } else {
+            console.log("[STORAGE] videos bucket set to private (100MB cap)");
+          }
         }
       }
       videoBucketReady = true;
@@ -3372,6 +3389,21 @@ async function uploadVideoFileToSupabase(file: any): Promise<{ url: string; path
     );
   }
 
+  // 2026-12-03 (P1 verification failure 1): never report "upload succeeded"
+  // on a storage POST alone — verify the object is actually listable in the
+  // bucket before returning success. A proxy 502 / deploy restart can kill
+  // the response after the bytes landed (or before), and the client must
+  // never be told the video is saved when it is not.
+  const fileName = objectPath.split("/").pop() || "";
+  const { data: listed, error: listErr } = await supabase.storage
+    .from(VIDEO_BUCKET)
+    .list("v", { search: fileName });
+  if (listErr || !(listed || []).some((o: any) => o?.name === fileName)) {
+    throw new Error(
+      "Upload reached storage but the file could not be verified in the bucket — please retry the upload"
+    );
+  }
+
   // P1 (H1): the bucket is private — return a 1-hour signed URL, never a
   // permanent public URL. The publish pipeline resolves a FRESH signed URL
   // from the stored path at publish time, so the 1h expiry here only
@@ -3404,6 +3436,33 @@ app.post("/api/storage/upload", strictLimiter, videoUpload.single("video"), asyn
     // P1 (H1): validation rejections (wrong type, magic-bytes mismatch)
     // answer 400, not 500.
     res.status(e?.statusCode || 500).json({ error: e?.message || "Upload failed" });
+  }
+});
+
+// GET /api/storage/signed-url?url=<stored video_url>
+// 2026-12-03 (P1 verification failure 2): the `videos` bucket is being
+// flipped to private, so Library / Queue video previews can no longer rely
+// on a stored PUBLIC url — and stored SIGNED urls expire after 1h anyway.
+// This endpoint mints a FRESH 1-hour signed URL for any stored video_url
+// (public, signed, or plain object path) so previews keep working on a
+// private bucket. Session-authenticated (requireAuth applies); the publish
+// pipeline already mints its own fresh signed URL at publish time.
+app.get("/api/storage/signed-url", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  const storedUrl = String(req.query.url || "");
+  if (!storedUrl) return res.status(400).json({ error: "Missing url parameter" });
+  const objectPath = supabaseStoragePathFromUrl(storedUrl);
+  if (!objectPath) return res.status(400).json({ error: "URL is not a video in this project's storage bucket" });
+  try {
+    const { data, error } = await supabase.storage
+      .from(VIDEO_BUCKET)
+      .createSignedUrl(objectPath, SIGNED_URL_TTL_SECONDS);
+    if (error || !data?.signedUrl) {
+      return res.status(500).json({ error: "Could not create a signed URL for this video" });
+    }
+    res.json({ url: data.signedUrl, path: objectPath });
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || "Could not create a signed URL for this video" });
   }
 });
 

@@ -214,6 +214,15 @@ export default function UploadCenter() {
   // Guard against double-submission (rapid clicks or slow network).
   const isSubmittingRef = useRef(false);
 
+  // 2026-12-03 (P1 verification failure 1): remember a video URL that
+  // already uploaded successfully for THIS file (name+size+mtime). If the
+  // draft save / scheduling step fails after the upload succeeded, the
+  // retry reuses the uploaded file instead of re-uploading it over a
+  // 1 KB/s connection — and the form is never reset on a failed save, so
+  // the user can retry without losing anything.
+  const uploadedVideoRef = useRef<{ key: string; url: string } | null>(null);
+  const videoFileKey = (f: File) => `${f.name}|${f.size}|${f.lastModified}`;
+
   const handleUpload = async (asDraft = false) => {
     // Prevent duplicate submissions from rapid clicks or slow network.
     if (isSubmittingRef.current) return;
@@ -273,13 +282,24 @@ export default function UploadCenter() {
       let finalThumbnailUrl = formData.thumbnailUrl;
 
       if (videoFile) {
-        // Normal upload path — show real progress.
-        toast.loading('Uploading video to processing server...', { id: 'storage-upload' });
-        finalVideoUrl = await storageService.uploadVideo(videoFile, (p) => {
-          setUploadProgress(p.percentage);
-        });
-        finalThumbnailUrl = await storageService.generateThumbnail(videoFile);
-        toast.success('Video ready for distribution', { id: 'storage-upload' });
+        // Reuse an already-uploaded URL for this exact file (see
+        // uploadedVideoRef above) — the retry after a failed draft save
+        // must not re-upload over a slow connection.
+        const reuse = uploadedVideoRef.current;
+        if (reuse && reuse.key === videoFileKey(videoFile)) {
+          // Already uploaded — reuse the URL, regenerate only the thumbnail.
+          finalVideoUrl = reuse.url;
+          finalThumbnailUrl = await storageService.generateThumbnail(videoFile);
+        } else {
+          // Normal upload path — show real progress.
+          toast.loading('Uploading video to processing server...', { id: 'storage-upload' });
+          finalVideoUrl = await storageService.uploadVideo(videoFile, (p) => {
+            setUploadProgress(p.percentage);
+          });
+          uploadedVideoRef.current = { key: videoFileKey(videoFile), url: finalVideoUrl };
+          finalThumbnailUrl = await storageService.generateThumbnail(videoFile);
+          toast.success('Video ready for distribution', { id: 'storage-upload' });
+        }
       } else if (isReusingMedia && reusedMediaUrl) {
         // Repurpose path: reuse the existing Supabase Storage URL. NO
         // re-upload, NO thumbnail regeneration, NO progress simulation.
@@ -303,9 +323,18 @@ export default function UploadCenter() {
       } as any;
 
       // For drafts, just create the Library item — no scheduling needed.
+      // 2026-12-03 (P1 verification failure 1): NEVER toast success when
+      // the save failed. The old code ignored addContent's null return and
+      // toasted "Draft saved successfully!" even though nothing persisted
+      // (the "Failed to schedule content" toast fired from inside
+      // addContent at the same time). On failure keep the form intact —
+      // the uploaded video URL is remembered in uploadedVideoRef, so the
+      // retry does not re-upload.
       if (asDraft || formData.platforms.length === 0 || !sharedScheduledAt) {
-        await addContent(contentPayload);
+        const saved = await addContent(contentPayload);
+        if (!saved) return;
         toast.success('Draft saved successfully!');
+        uploadedVideoRef.current = null;
         setFormData(initialForm);
         setSelectedAccounts({});
         setVideoFile(null);
@@ -381,6 +410,20 @@ export default function UploadCenter() {
       });
       if (libraryItem?.id && createdRowIds.length > 0) {
         await linkQueueRowsToContent(createdRowIds, libraryItem.id);
+      }
+      // 2026-12-03: if the Library save failed, the queue rows DO exist —
+      // say so instead of the generic success toast. (addContent already
+      // toasted the real reason.)
+      if (!libraryItem) {
+        toast.error('Content is queued, but saving to the Library failed — check the queue; your video was uploaded.');
+        uploadedVideoRef.current = null;
+        setFormData(initialForm);
+        setSelectedAccounts({});
+        setVideoFile(null);
+        setUploadProgress(0);
+        setReusedMediaUrl(null);
+        setRepurposeMeta(null);
+        return;
       }
 
       // Aggregate toasts per account so the user sees exactly which

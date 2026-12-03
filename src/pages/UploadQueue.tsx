@@ -19,6 +19,7 @@ import { ScheduledUpload } from '../types';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
 import { getPublicLiveUrl } from '../lib/publishUrl';
 import { ConfirmModal } from '../components/ui/Modal';
+import SignedVideo from '../components/SignedVideo';
 import { motion, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
 
@@ -435,13 +436,13 @@ export default function UploadQueue() {
                         // was already auto-deleted) — let the browser show
                         // the video's first frame instead of a blank icon.
                         // preload="metadata" fetches only the header + first
-                        // frame, not the whole video.
-                        <video
+                        // frame, not the whole video. SignedVideo mints a
+                        // fresh signed URL: the stored URL expires after 1h
+                        // and stops working once the bucket is private.
+                        <SignedVideo
                           src={item.videoUrl}
                           className="w-full h-full object-cover"
                           preload="metadata"
-                          muted
-                          playsInline
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-neo-text/20">

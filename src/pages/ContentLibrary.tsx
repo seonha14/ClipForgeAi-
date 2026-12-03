@@ -24,6 +24,7 @@ import { SectionHeader, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
 import { formatDate, cn, normalizeHashtags } from '../lib/utils';
 import { ConfirmModal } from '../components/ui/Modal';
+import SignedVideo from '../components/SignedVideo';
 import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import type { Content, ScheduledUpload } from '../types';
 
@@ -337,12 +338,13 @@ export default function ContentLibrary() {
                   ) : item.videoUrl ? (
                     // No stored thumbnail — show the video's first frame
                     // instead of a broken image (see UploadQueue).
-                    <video
+                    // SignedVideo mints a fresh signed URL: the stored URL
+                    // expires after 1h and stops working once the bucket
+                    // is private.
+                    <SignedVideo
                       src={item.videoUrl}
                       className="w-full h-full object-cover"
                       preload="metadata"
-                      muted
-                      playsInline
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-neo-text/20">
@@ -485,12 +487,10 @@ export default function ContentLibrary() {
                       className="w-full h-full object-cover"
                     />
                   ) : item.videoUrl ? (
-                    <video
+                    <SignedVideo
                       src={item.videoUrl}
                       className="w-full h-full object-cover"
                       preload="metadata"
-                      muted
-                      playsInline
                     />
                   ) : (
                     <Play size={16} className="text-neo-text/20" />

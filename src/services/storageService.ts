@@ -8,9 +8,11 @@
  *
  * Uploads the user-selected video file to the backend's
  * /api/storage/upload route, which persists it in Supabase Storage and
- * returns a real public URL. This URL is what flows into
- * contents.video_url and scheduled_uploads.video_url, and is the URL the
- * scheduled worker / Publish Now path hand to the platform APIs.
+ * returns a 1-hour signed URL (the `videos` bucket is private since P1).
+ * This URL is what flows into contents.video_url and
+ * scheduled_uploads.video_url; the publish pipeline mints a FRESH signed
+ * URL from the stored path at publish time, so the 1h expiry here only
+ * affects previews, never publishing.
  *
  * Replaces the previous in-memory simulated bucket
  * (https://assets.clipforge.ai/v/<id>.<ext>), which the PR #11 guard
@@ -70,6 +72,14 @@ class StorageService {
             const body = JSON.parse(xhr.responseText || '{}');
             if (body?.error) msg = body.error;
           } catch { /* ignore */ }
+          // 2026-12-03 (P1 verification failure 1): a 502/503/504 here is
+          // the Fly proxy — the backend machine was replaced mid-upload by
+          // a deploy (two deploys landed inside the 10:18–10:26 WIB upload
+          // window) or restarted. The file was NOT saved; say so plainly
+          // and tell the user to retry instead of showing a bare status.
+          if (xhr.status === 502 || xhr.status === 503 || xhr.status === 504) {
+            msg = 'Upload interrupted — the server restarted during the upload (deploy). Your video was not saved; please retry.';
+          }
           reject(new Error(msg));
         }
       };
