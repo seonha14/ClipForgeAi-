@@ -9,7 +9,7 @@ import Sidebar from './Sidebar';
 import AppFooter from './AppFooter';
 import { motion } from 'motion/react';
 import { Toaster } from 'react-hot-toast';
-import { Zap } from 'lucide-react';
+import { Zap, Settings as SettingsIcon } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 
 // Eagerly loaded (lightweight, critical-path pages)
@@ -112,6 +112,19 @@ export default function DashboardLayout() {
             >
               <Zap size={14} className="fill-neo-text" />
               <span className="hidden sm:inline">Create Content</span>
+            </button>
+
+            {/* Settings — the only header entry to /app/settings. The sidebar
+                has exactly 5 items (slim menu), so Settings lives here as a
+                gear instead of a 6th nav item. */}
+            <button
+              onClick={() => navigate('/app/settings')}
+              aria-label="Settings"
+              title="Settings"
+              className={`w-9 h-9 rounded-lg border-3 border-neo-border flex items-center justify-center transition-all press-scale shrink-0 ${location.pathname === '/app/settings' ? 'bg-brand-yellow text-neo-text' : 'bg-neo-surface text-neo-text/70 hover:text-neo-text hover:bg-brand-lime/20'}`}
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            >
+              <SettingsIcon size={18} />
             </button>
 
             <div className="flex items-center gap-3 lg:border-l-3 lg:border-neo-border lg:pl-6 h-8">
