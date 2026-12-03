@@ -6,6 +6,7 @@
 import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
+import BottomNav from './BottomNav';
 import AppFooter from './AppFooter';
 import { motion } from 'motion/react';
 import { Toaster } from 'react-hot-toast';
@@ -84,7 +85,7 @@ export default function DashboardLayout() {
 
         {isBackendOnline === false && (
           <div 
-            className="bg-rose-400 border-b-3 border-neo-border pl-20 pr-4 lg:px-8 py-2 flex items-center justify-center gap-3 z-[60]"
+            className="bg-rose-400 border-b-3 border-neo-border px-4 lg:px-8 py-2 flex items-center justify-center gap-3 z-[60]"
           >
             <span className="w-3 h-3 bg-neo-text rounded-full animate-pulse shrink-0" />
             <p className="text-[10px] lg:text-[11px] font-black uppercase tracking-[0.1em] text-neo-text text-center">
@@ -94,7 +95,7 @@ export default function DashboardLayout() {
         )}
 
         {/* Header — sticky translucent with backdrop blur */}
-        <header className="h-16 border-b-3 border-neo-border pl-20 pr-4 lg:px-8 flex items-center justify-between bg-neo-surface/80 backdrop-blur-md z-20 shrink-0 gap-4 sticky top-0">
+        <header className="h-16 border-b-3 border-neo-border px-4 lg:px-8 flex items-center justify-between bg-neo-surface/80 backdrop-blur-md z-20 shrink-0 gap-4 sticky top-0">
           <div className="flex items-center gap-4 min-w-0">
             <h2 className="text-base lg:text-lg font-black text-neo-text tracking-tight truncate">{getPageTitle()}</h2>
             <span 
@@ -143,8 +144,10 @@ export default function DashboardLayout() {
           </div>
         </header>
 
-        {/* Content Area */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden px-5 py-6 md:px-8 md:py-8 lg:px-10 lg:py-10 xl:px-12 relative z-10">
+        {/* Content Area — bottom padding on mobile clears the fixed bottom
+            bar (bar is ~66px + safe-area inset), so it never covers page
+            content or buttons. Desktop keeps the old spacing. */}
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-5 pt-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:px-8 md:pt-8 lg:px-10 lg:py-10 xl:px-12 relative z-10">
           <motion.div
             key={location.pathname}
             initial={{ opacity: 0, y: 6 }}
@@ -167,6 +170,10 @@ export default function DashboardLayout() {
 
         <AppFooter />
       </main>
+
+      {/* Bottom navigation — phones only (below lg). Replaces the sidebar +
+          hamburger on mobile; the header gear stays where it is. */}
+      <BottomNav />
 
       {/* Toasts centered on screen (was top-right: on a phone the corner
           toast was easy to miss). react-hot-toast renders above the sticky

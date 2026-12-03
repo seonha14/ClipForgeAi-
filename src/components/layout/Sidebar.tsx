@@ -5,32 +5,35 @@
 
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { 
-  LayoutDashboard, 
-  Upload, 
+import {
+  LayoutDashboard,
+  Upload,
   Clock,
-  Link2, 
-  Library, 
-  Menu,
-  X,
+  Link2,
+  Library,
   Zap
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import { cn } from '../../lib/utils';
 
 interface NavItem {
   name: string;
+  /** Short label used by the mobile bottom bar (full name stays in the sidebar). */
+  shortName: string;
   id: string;
   path: string;
   icon: React.ElementType;
 }
 
-const navItems: NavItem[] = [
-  { name: 'Dashboard', id: 'dashboard', path: '/app', icon: LayoutDashboard },
-  { name: 'Upload Center', id: 'upload', path: '/app/upload', icon: Upload },
-  { name: 'Distribution Queue', id: 'queue', path: '/app/queue', icon: Clock },
-  { name: 'Connected Accounts', id: 'accounts', path: '/app/accounts', icon: Link2 },
-  { name: 'Content Library', id: 'library', path: '/app/library', icon: Library },
+// The single source of truth for the 5 menus — the sidebar (desktop) and the
+// bottom bar (mobile) both render this list, in this order. Do NOT add a 6th
+// item here without asking: Profile is P3, after register/login is built.
+export const navItems: NavItem[] = [
+  { name: 'Dashboard', shortName: 'Dashboard', id: 'dashboard', path: '/app', icon: LayoutDashboard },
+  { name: 'Upload Center', shortName: 'Upload', id: 'upload', path: '/app/upload', icon: Upload },
+  { name: 'Distribution Queue', shortName: 'Queue', id: 'queue', path: '/app/queue', icon: Clock },
+  { name: 'Connected Accounts', shortName: 'Accounts', id: 'accounts', path: '/app/accounts', icon: Link2 },
+  { name: 'Content Library', shortName: 'Library', id: 'library', path: '/app/library', icon: Library },
 ];
 
 export default function Sidebar() {
@@ -43,28 +46,9 @@ export default function Sidebar() {
 
   return (
     <>
-      {/* Mobile Toggle */}
-      <button 
-        className="lg:hidden fixed top-4 left-4 z-50 p-2.5 bg-brand-yellow border-3 border-neo-border rounded-lg font-black touch-feedback"
-        onClick={() => setIsOpen(!isOpen)}
-        id="mobile-sidebar-toggle"
-        style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
-      >
-        {isOpen ? <X size={20} /> : <Menu size={20} />}
-      </button>
-
-      {/* Sidebar Overlay */}
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setIsOpen(false)}
-            className="lg:hidden fixed inset-0 bg-neo-text/40 z-40"
-          />
-        )}
-      </AnimatePresence>
+      {/* Mobile hamburger REMOVED — on phones the bottom bar (BottomNav) is
+          the navigation now; the sidebar is desktop-only (lg:static). The
+          aside below stays off-canvas below lg via -translate-x-full. */}
 
       {/* Sidebar Content */}
       <motion.aside

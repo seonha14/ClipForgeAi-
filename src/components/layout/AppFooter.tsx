@@ -18,7 +18,7 @@ export default function AppFooter() {
 
   return (
     <footer
-      className="shrink-0 border-t-3 border-neo-border bg-neo-surface/80 px-4 lg:px-8 py-3 z-10"
+      className="hidden lg:block shrink-0 border-t-3 border-neo-border bg-neo-surface/80 px-4 lg:px-8 py-3 z-10"
       aria-label="Legal and copyright"
     >
       <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-4">
