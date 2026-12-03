@@ -250,8 +250,11 @@ app.use(requireAuth);
 // later in this file (supabase, VIDEO_BUCKET, ...) is safe.
 
 // (a) OAuth `state` (H3) -----------------------------------------------------
-// state = crypto.randomBytes(32) hex, stored BOTH in an httpOnly cookie and
-// in a server-side single-use map, verified + consumed in the callback.
+// state = crypto.randomBytes(32) hex, stored in an httpOnly cookie and
+// verified against it in the callback (single-use: the cookie is cleared
+// on verify). A server-side map is also written best-effort but is NEVER
+// required for verification — Fly runs 2 machines that stop/restart
+// every ~5 min, so a callback can land where the map entry is gone.
 // Covers Google (which previously had no state at all), TikTok, Instagram
 // and Facebook Reels.
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -284,19 +287,29 @@ function issueOAuthState(res: any, platform: string): string {
   return state;
 }
 
-// Returns true only when the `state` query param matches BOTH the httpOnly
-// cookie and a live server-side entry for this platform. Consumes the entry
-// and clears the cookie either way (single-use).
+// Returns true only when the `state` query param matches the httpOnly
+// cookie for this platform (timing-safe compare). The cookie is the source
+// of truth: it is crypto-random (32 bytes), HttpOnly, SameSite=Lax,
+// 10-minute, and single-use (cleared here either way).
+//
+// Why cookie-only, not the server-side map: Fly runs 2 machines and the
+// trial machines stop/restart every ~5 min, so a callback can land on a
+// different machine / after a restart where the in-memory `oauthStates`
+// entry is gone. Requiring the map made legitimate callbacks fail with
+// state_mismatch (TikTok/IG/FB) while Google only worked by luck (same
+// machine). The map is kept purely best-effort below (delete if present)
+// and is never required. A random 32-byte state that only the browser
+// that started the flow holds in an HttpOnly cookie is sufficient CSRF
+// protection without server-side state.
 function verifyOAuthState(req: any, res: any, platform: string): boolean {
   const returned = typeof req.query?.state === "string" ? req.query.state : "";
   const cookieVal = parseCookies(req)[oauthStateCookieName(platform)] || "";
   clearOAuthStateCookie(res, platform);
-  if (!returned || !cookieVal) return false;
-  const entry = oauthStates.get(returned);
+  // Best-effort: drop any server-side entry so it can't be replayed, but
+  // never fail the check because the entry is missing (other machine /
+  // restart). The cookie comparison below is the actual verification.
   oauthStates.delete(returned);
-  if (!entry || entry.platform !== platform || entry.expiresAt < Date.now()) {
-    return false;
-  }
+  if (!returned || !cookieVal) return false;
   return timingSafeEqualStr(returned, cookieVal);
 }
 
@@ -3873,7 +3886,7 @@ app.get("/api/auth/google/callback", async (req, res) => {
              </div>
              <h1 style="font-size: 24px; font-weight: 900; margin: 0 0 8px; tracking: -0.02em;">Connected!</h1>
              <p style="color: #94a3b8; font-size: 14px; line-height: 1.5; margin-bottom: 32px;">Your YouTube account has been successfully linked to ClipForge AI.</p>
-             <button onclick="window.close()" style="background: #f1f5f9; color: #020617; border: none; padding: 14px 28px; border-radius: 12px; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.1em; cursor: pointer; width: 100%; transition: all 0.2s;">Return to Dashboard</button>
+             <button onclick="window.location.href='/app/accounts'" style="background: #f1f5f9; color: #020617; border: none; padding: 14px 28px; border-radius: 12px; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.1em; cursor: pointer; width: 100%; transition: all 0.2s;">Return to Dashboard</button>
           </div>
           <script>
             if (window.opener) {
@@ -3906,7 +3919,7 @@ app.get("/api/auth/google/callback", async (req, res) => {
 
              <div style="margin-top: 24px; display: grid; grid-cols: 1; gap: 12px;">
                <button onclick="window.location.reload()" style="background: rgba(255,255,255,0.05); color: #f1f5f9; border: 1px solid rgba(255,255,255,0.1); padding: 12px; border-radius: 12px; font-weight: 700; font-size: 12px; cursor: pointer;">Retry Step</button>
-               <button onclick="window.close()" style="background: transparent; color: #94a3b8; border: none; padding: 12px; font-weight: 700; font-size: 12px; cursor: pointer;">Close Window</button>
+               <button onclick="window.location.href='/app/accounts'" style="background: transparent; color: #94a3b8; border: none; padding: 12px; font-weight: 700; font-size: 12px; cursor: pointer;">Back to Accounts</button>
              </div>
           </div>
         </body>
@@ -5055,7 +5068,16 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
 
     if (oauthError || !code) {
         console.error("[FacebookReels] OAuth denied or no code:", oauthError, error_description);
-        return res.redirect(`/app/accounts?error=facebook_reels_auth_denied`);
+        // NOTE: this is Meta refusing (error=access_denied), NOT a state
+        // mismatch — the state check below never runs in this branch. Pass
+        // Meta's reason through as detail so the toast shows it instead of
+        // a generic message. Common causes: the user cancelled the Meta
+        // dialog, or the Meta app is still in dev mode / the permission
+        // isn't approved for this login.
+        const detailParam = error_description
+            ? `&detail=${encodeURIComponent(String(error_description))}`
+            : (oauthError ? `&detail=${encodeURIComponent(String(oauthError))}` : "");
+        return res.redirect(`/app/accounts?error=facebook_reels_auth_denied${detailParam}`);
     }
 
     // P1 (H3): verify the single-use state BEFORE exchanging the code.

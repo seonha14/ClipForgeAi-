@@ -155,8 +155,12 @@ export default function DashboardLayout() {
         <AppFooter />
       </main>
 
+      {/* Toasts centered on screen (was top-right: on a phone the corner
+          toast was easy to miss). react-hot-toast renders above the sticky
+          header, so top-center is fully visible on mobile. This is the only
+          <Toaster> in the app, so every success/error toast moves with it. */}
       <Toaster 
-        position="top-right"
+        position="top-center"
         toastOptions={{
           style: {
             background: '#ffffff',

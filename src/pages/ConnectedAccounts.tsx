@@ -68,7 +68,7 @@ export default function ConnectedAccounts() {
       toast.success('Facebook Reels account connected successfully!', { id: 'fb-reels-connected' });
       fetchInitialData();
     } else if (error === 'tiktok_auth_failed') {
-      toast.error('TikTok authorization failed. Please try again.', { id: 'tiktok-auth-failed' });
+      toast.error(`TikTok authorization failed${detail ? ': ' + detail : ''}. Please try again.`, { id: 'tiktok-auth-failed' });
     } else if (error === 'tiktok_token_failed') {
       toast.error('TikTok token exchange failed. Please try again.', { id: 'tiktok-token-failed' });
     } else if (error === 'tiktok_profile_failed') {
@@ -94,7 +94,7 @@ export default function ConnectedAccounts() {
     } else if (error === 'facebook_reels_not_configured') {
       toast.error('Facebook Reels OAuth is not configured on the server.', { id: 'fb-reels-not-configured' });
     } else if (error === 'facebook_reels_auth_denied') {
-      toast.error('Facebook Reels authorization was denied. Please try again.', { id: 'fb-reels-auth-denied' });
+      toast.error(`Facebook Reels authorization was denied${detail ? ': ' + detail : ''}. Please try again.`, { id: 'fb-reels-auth-denied' });
     } else if (error === 'facebook_reels_token_failed') {
       toast.error('Facebook Reels token exchange failed. Please try again.', { id: 'fb-reels-token-failed' });
     } else if (error === 'facebook_reels_no_pages') {
