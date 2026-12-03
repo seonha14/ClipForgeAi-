@@ -1330,14 +1330,17 @@ export default function UploadCenter() {
         )}
       </AnimatePresence>
 
-      {/* Repurpose scheduling indicator — lightweight toast-style overlay */}
+      {/* Repurpose scheduling indicator — lightweight toast-style overlay,
+          centered in the viewport (was bottom-right: on a phone it sat over
+          the bottom nav). framer-motion owns the transform, so the -50%
+          centering offset lives in x/y here, not in Tailwind classes. */}
       <AnimatePresence>
         {isUploading && uploadProgress === -1 && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            className="fixed bottom-8 right-8 z-50 w-80 bg-neo-surface border-3 border-neo-border p-6 rounded-lg"
+            initial={{ opacity: 0, scale: 0.95, x: "-50%", y: "-50%" }}
+            animate={{ opacity: 1, scale: 1, x: "-50%", y: "-50%" }}
+            exit={{ opacity: 0, scale: 0.95, x: "-50%", y: "-50%" }}
+            className="fixed left-1/2 top-1/2 z-50 w-80 bg-neo-surface border-3 border-neo-border p-6 rounded-lg"
             style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
           >
             <div className="flex items-center gap-3">
