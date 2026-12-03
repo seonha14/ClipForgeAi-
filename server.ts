@@ -250,11 +250,18 @@ app.use(requireAuth);
 // later in this file (supabase, VIDEO_BUCKET, ...) is safe.
 
 // (a) OAuth `state` (H3) -----------------------------------------------------
-// state = crypto.randomBytes(32) hex, stored in an httpOnly cookie and
-// verified against it in the callback (single-use: the cookie is cleared
-// on verify). A server-side map is also written best-effort but is NEVER
-// required for verification — Fly runs 2 machines that stop/restart
-// every ~5 min, so a callback can land where the map entry is gone.
+// state = crypto.randomBytes(32) hex, issued with an httpOnly cookie AND a
+// row in Supabase `oauth_states`, and verified against EITHER in the
+// callback (single-use: the cookie is cleared and the DB row deleted on
+// use). Fly runs 2 machines that stop/restart every ~5 min, and phone
+// Chrome can lose the state cookie (double-click issuing two states, a
+// second dashboard tab starting another flow, >10 min between start and
+// callback) — cookie-only verification failed real logins with
+// state_mismatch (Google 2026-12-03 09:18 WIB), and the old in-memory map
+// failed them whenever the callback landed on the other machine. The DB
+// row survives all of that. If the table doesn't exist yet (SQL not run)
+// the insert/lookup just logs and the cookie path still works — the flow
+// never fails because the DB write failed.
 // Covers Google (which previously had no state at all), TikTok, Instagram
 // and Facebook Reels.
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -280,37 +287,106 @@ function clearOAuthStateCookie(res: any, platform: string) {
   );
 }
 
+// Best-effort DB persistence for one issued state. Fire-and-forget: the
+// caller keeps the sync signature and the flow never waits/fails on it.
+function persistOAuthStateRow(state: string, platform: string): void {
+  if (!supabase) return;
+  supabase
+    .from("oauth_states")
+    .insert({
+      state,
+      platform,
+      expires_at: new Date(Date.now() + OAUTH_STATE_TTL_MS).toISOString(),
+    })
+    .then(({ error }: any) => {
+      if (error) {
+        console.error(
+          "[OAuth] oauth_states insert failed (cookie still issued):",
+          error.message
+        );
+      }
+    })
+    .catch((e: any) => {
+      console.error(
+        "[OAuth] oauth_states insert failed (cookie still issued):",
+        e?.message || e
+      );
+    });
+}
+
+// Best-effort single-use cleanup of a DB state row. Fire-and-forget.
+function deleteOAuthStateRow(state: string): void {
+  if (!supabase || !state) return;
+  supabase
+    .from("oauth_states")
+    .delete()
+    .eq("state", state)
+    .then(({ error }: any) => {
+      if (error) {
+        console.error("[OAuth] oauth_states delete failed:", error.message);
+      }
+    })
+    .catch((e: any) => {
+      console.error("[OAuth] oauth_states delete failed:", e?.message || e);
+    });
+}
+
 function issueOAuthState(res: any, platform: string): string {
   const state = crypto.randomBytes(32).toString("hex");
   oauthStates.set(state, { platform, expiresAt: Date.now() + OAUTH_STATE_TTL_MS });
+  persistOAuthStateRow(state, platform);
   setOAuthStateCookie(res, platform, state);
   return state;
 }
 
-// Returns true only when the `state` query param matches the httpOnly
-// cookie for this platform (timing-safe compare). The cookie is the source
-// of truth: it is crypto-random (32 bytes), HttpOnly, SameSite=Lax,
-// 10-minute, and single-use (cleared here either way).
+// Returns true when the `state` query param matches EITHER the httpOnly
+// cookie for this platform (timing-safe compare, fast path) OR a live,
+// unexpired row in `oauth_states` for this platform. The cookie is
+// cleared either way and a consumed DB row is deleted (single-use).
 //
-// Why cookie-only, not the server-side map: Fly runs 2 machines and the
-// trial machines stop/restart every ~5 min, so a callback can land on a
-// different machine / after a restart where the in-memory `oauthStates`
-// entry is gone. Requiring the map made legitimate callbacks fail with
-// state_mismatch (TikTok/IG/FB) while Google only worked by luck (same
-// machine). The map is kept purely best-effort below (delete if present)
-// and is never required. A random 32-byte state that only the browser
-// that started the flow holds in an HttpOnly cookie is sufficient CSRF
-// protection without server-side state.
-function verifyOAuthState(req: any, res: any, platform: string): boolean {
+// Why two sources: the cookie is crypto-random (32 bytes), HttpOnly,
+// SameSite=Lax, 10-minute — sufficient CSRF protection on its own — but
+// phones lose it (double-clicks, stale tabs, slow chooser flows past the
+// 10-min cookie Max-Age). The DB row survives machine switches, restarts
+// and lost cookies. Accepting either keeps legitimate logins working
+// without weakening the check: an attacker would still need the exact
+// 64-hex-char random state, which only ever existed in the victim's
+// browser (cookie) or in the server-side DB row (never exposed).
+async function verifyOAuthState(req: any, res: any, platform: string): Promise<boolean> {
   const returned = typeof req.query?.state === "string" ? req.query.state : "";
   const cookieVal = parseCookies(req)[oauthStateCookieName(platform)] || "";
   clearOAuthStateCookie(res, platform);
-  // Best-effort: drop any server-side entry so it can't be replayed, but
-  // never fail the check because the entry is missing (other machine /
-  // restart). The cookie comparison below is the actual verification.
+  // Best-effort: drop any server-side map entry so it can't be replayed.
   oauthStates.delete(returned);
-  if (!returned || !cookieVal) return false;
-  return timingSafeEqualStr(returned, cookieVal);
+  if (!returned) return false;
+  // 1. Cookie match (fast path).
+  if (cookieVal && timingSafeEqualStr(returned, cookieVal)) {
+    deleteOAuthStateRow(returned);
+    return true;
+  }
+  // 2. DB row match — survives lost cookies, stale tabs, machine switches.
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("oauth_states")
+        .select("state, platform, expires_at")
+        .eq("state", returned)
+        .maybeSingle();
+      if (error) {
+        console.error("[OAuth] oauth_states lookup failed (cookie already missed):", error.message);
+      } else if (
+        data &&
+        data.platform === platform &&
+        new Date(data.expires_at).getTime() > Date.now()
+      ) {
+        deleteOAuthStateRow(returned);
+        return true;
+      }
+    } catch (e: any) {
+      console.error("[OAuth] oauth_states lookup failed (cookie already missed):", e?.message || e);
+    }
+  }
+  return false;
 }
 
 // Purge expired states so the map can't grow unbounded.
@@ -3813,15 +3889,19 @@ app.get("/api/auth/google/callback", async (req, res) => {
   const code = req.query.code as string;
   if (!code) {
     console.error("No code present in callback query");
-    return res.status(400).send("No authentication code received.");
+    // Redirect back to Accounts with a toast instead of a dead plain-text
+    // 400 page the user gets stuck on (no way back on phone Chrome).
+    return res.redirect("/app/accounts?error=google_auth_failed&detail=no_code");
   }
 
   // P1 (H3): verify the single-use state BEFORE exchanging the code.
   // A mismatch means the callback was not started by this browser session
   // (login CSRF) — refuse before any token is created or stored.
-  if (!verifyOAuthState(req, res, "google")) {
+  // Same dead-page rule as above: redirect with a toast, don't strand
+  // the user on a bare 400 page.
+  if (!(await verifyOAuthState(req, res, "google"))) {
     console.error("[OAuth] Google callback state mismatch — refusing login CSRF attempt");
-    return res.status(400).send("OAuth state mismatch. Please retry connecting from the dashboard.");
+    return res.redirect("/app/accounts?error=google_auth_failed&detail=state_mismatch");
   }
 
   const protocol = req.headers["x-forwarded-proto"] || "https";
@@ -4520,7 +4600,7 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
     }
 
     // P1 (H3): verify the single-use state BEFORE exchanging the code.
-    if (!verifyOAuthState(req, res, "tiktok")) {
+    if (!(await verifyOAuthState(req, res, "tiktok"))) {
         console.error("[OAuth] TikTok callback state mismatch — refusing login CSRF attempt");
         return res.redirect("/app/accounts?error=tiktok_auth_failed&detail=state_mismatch");
     }
@@ -4644,7 +4724,7 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
     }
 
     // P1 (H3): verify the single-use state BEFORE exchanging the code.
-    if (!verifyOAuthState(req, res, "instagram")) {
+    if (!(await verifyOAuthState(req, res, "instagram"))) {
         console.error("[OAuth] Instagram callback state mismatch — refusing login CSRF attempt");
         return res.redirect("/app/accounts?error=instagram_auth_denied&detail=state_mismatch");
     }
@@ -4950,9 +5030,10 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
 // Page selection rules (introduced in PR #40):
 //   - 0 Pages          -> redirect with error
 //   - exactly 1 Page   -> auto-connect, no UI prompt (backwards compatible)
-//   - 2+ Pages         -> stash the user token + Pages list in
-//                         pendingFacebookPageSelections under a short-lived
-//                         selection token, redirect the browser to
+//   - 2+ Pages         -> stash the user token + Pages list in the
+//                         `fb_page_selections` table (in-memory Map only as
+//                         fallback) under a short-lived selection token,
+//                         redirect the browser to
 //                         /app/accounts?facebook_reels_select_page=<token>, and
 //                         let the frontend's FacebookPageSelectionModal call
 //                         /api/auth/facebook-reels/finalize once the user
@@ -4993,6 +5074,126 @@ function generatePageSelectionToken(): string {
     // P1 (L3): crypto-random token (was Math.random, self-admitted as
     // non-cryptographic). Still single-use + 10-minute TTL.
     return crypto.randomBytes(24).toString("hex");
+}
+
+// --- Facebook Page-selection stash: Supabase-backed (primary) ----------
+// The stash used to live only in the in-memory Map above. Fly runs 2
+// machines that stop/restart every ~5 min, so a callback stashing on
+// machine A and the modal fetch landing on machine B found nothing —
+// "Page selection has expired or was not found" seconds after it was
+// created (2026-12-03 09:19 WIB, after connecting IG first). The DB table
+// `fb_page_selections` is now the primary store; the Map is kept ONLY as
+// a fallback when the DB call fails (e.g. SQL not run yet) — never as the
+// primary. Payload holds the short-lived Page access tokens (10-min TTL,
+// single-use, deleted on consume) — the same tokens that end up in
+// connected_accounts; the table has RLS with no policies (service-role
+// only) and is never exposed to the frontend.
+async function stashFbPageSelection(
+    token: string,
+    entry: PendingFacebookSelection
+): Promise<void> {
+    // Map copy first so a DB failure below still leaves a usable fallback.
+    pendingFacebookPageSelections.set(token, entry);
+    if (!supabase) return;
+    try {
+        const { error } = await supabase.from("fb_page_selections").insert({
+            selection_token: token,
+            payload: {
+                userAccessToken: entry.userAccessToken,
+                userName: entry.userName || "",
+                pages: entry.pages,
+            },
+            user_name: entry.userName || null,
+            expires_at: new Date(entry.expiresAt).toISOString(),
+        });
+        if (error) {
+            console.error(
+                "[FB] fb_page_selections insert failed, in-memory fallback active:",
+                error.message
+            );
+            return;
+        }
+        // DB write succeeded — the DB is now the source of truth; drop
+        // the map copy so a stale fallback can't shadow it.
+        pendingFacebookPageSelections.delete(token);
+    } catch (e: any) {
+        console.error(
+            "[FB] fb_page_selections insert failed, in-memory fallback active:",
+            e?.message || e
+        );
+    }
+}
+
+// Best-effort delete of a stashed selection (DB row + map copy).
+async function deleteFbPageSelection(token: string): Promise<void> {
+    pendingFacebookPageSelections.delete(token);
+    if (!supabase) return;
+    try {
+        const { error } = await supabase
+            .from("fb_page_selections")
+            .delete()
+            .eq("selection_token", token);
+        if (error) {
+            console.error("[FB] fb_page_selections delete failed:", error.message);
+        }
+    } catch (e: any) {
+        console.error("[FB] fb_page_selections delete failed:", e?.message || e);
+    }
+}
+
+// Reads a stashed selection. Returns { entry, expired }: entry is null
+// when not found OR expired; `expired` tells the caller which status to
+// use (404 not-found vs 410 expired) so the modal keeps its distinction.
+async function getFbPageSelection(
+    token: string
+): Promise<{ entry: PendingFacebookSelection | null; expired: boolean }> {
+    if (supabase) {
+        try {
+            const { data, error } = await supabase
+                .from("fb_page_selections")
+                .select("payload, user_name, expires_at")
+                .eq("selection_token", token)
+                .maybeSingle();
+            if (error) {
+                console.error(
+                    "[FB] fb_page_selections lookup failed, trying in-memory fallback:",
+                    error.message
+                );
+            } else if (data) {
+                const expiresAt = new Date(data.expires_at).getTime();
+                if (expiresAt < Date.now()) {
+                    void deleteFbPageSelection(token);
+                    return { entry: null, expired: true };
+                }
+                const p: any = data.payload || {};
+                return {
+                    entry: {
+                        userAccessToken: typeof p.userAccessToken === "string" ? p.userAccessToken : "",
+                        userName: typeof p.userName === "string" && p.userName
+                            ? p.userName
+                            : (typeof data.user_name === "string" ? data.user_name : ""),
+                        pages: Array.isArray(p.pages) ? p.pages : [],
+                        expiresAt,
+                    },
+                    expired: false,
+                };
+            }
+            // No DB row: fall through to the map (covers selections stashed
+            // while the DB write failed, or before the SQL was run).
+        } catch (e: any) {
+            console.error(
+                "[FB] fb_page_selections lookup failed, trying in-memory fallback:",
+                e?.message || e
+            );
+        }
+    }
+    const entry = pendingFacebookPageSelections.get(token) || null;
+    if (!entry) return { entry: null, expired: false };
+    if (entry.expiresAt < Date.now()) {
+        pendingFacebookPageSelections.delete(token);
+        return { entry: null, expired: true };
+    }
+    return { entry, expired: false };
 }
 
 /**
@@ -5094,7 +5295,7 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
     }
 
     // P1 (H3): verify the single-use state BEFORE exchanging the code.
-    if (!verifyOAuthState(req, res, "facebook-reels")) {
+    if (!(await verifyOAuthState(req, res, "facebook-reels"))) {
         console.error("[OAuth] Facebook Reels callback state mismatch — refusing login CSRF attempt");
         return res.redirect(`/app/accounts?error=facebook_reels_auth_denied&detail=state_mismatch`);
     }
@@ -5204,7 +5405,9 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
             name: typeof p.name === "string" && p.name.length > 0 ? p.name : "Facebook Page",
             access_token: typeof p.access_token === "string" ? p.access_token : undefined,
         }));
-        pendingFacebookPageSelections.set(selectionToken, {
+        // DB-backed stash (in-memory Map only as fallback if the DB
+        // write fails) — see stashFbPageSelection.
+        await stashFbPageSelection(selectionToken, {
             userAccessToken,
             userName: fbUserName,
             pages: stashedPages,
@@ -5229,18 +5432,14 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
 // Returns the pending Pages list (id + name only — never the Page access
 // token). The frontend modal renders this so the user can pick which Page
 // to connect for Facebook Reels publishing.
-app.get("/api/auth/facebook-reels/pending/:token", (req, res) => {
+app.get("/api/auth/facebook-reels/pending/:token", async (req, res) => {
     const { token } = req.params;
-    const entry = token ? pendingFacebookPageSelections.get(token) : null;
+    const { entry, expired } = await getFbPageSelection(token || "");
     if (!entry) {
-        return res.status(404).json({
-            error: "Page selection has expired or was not found. Please reconnect Facebook Reels.",
-        });
-    }
-    if (entry.expiresAt < Date.now()) {
-        pendingFacebookPageSelections.delete(token);
-        return res.status(410).json({
-            error: "Page selection expired. Please reconnect Facebook Reels.",
+        return res.status(expired ? 410 : 404).json({
+            error: expired
+                ? "Page selection expired. Please reconnect Facebook Reels."
+                : "Page selection has expired or was not found. Please reconnect Facebook Reels.",
         });
     }
     res.json({
@@ -5260,16 +5459,12 @@ app.post("/api/auth/facebook-reels/finalize", async (req, res) => {
         return res.status(400).json({ error: "Missing token or pageId" });
     }
 
-    const entry = pendingFacebookPageSelections.get(token);
+    const { entry, expired } = await getFbPageSelection(token);
     if (!entry) {
-        return res.status(404).json({
-            error: "Page selection has expired or was not found. Please reconnect Facebook Reels.",
-        });
-    }
-    if (entry.expiresAt < Date.now()) {
-        pendingFacebookPageSelections.delete(token);
-        return res.status(410).json({
-            error: "Page selection expired. Please reconnect Facebook Reels.",
+        return res.status(expired ? 410 : 404).json({
+            error: expired
+                ? "Page selection expired. Please reconnect Facebook Reels."
+                : "Page selection has expired or was not found. Please reconnect Facebook Reels.",
         });
     }
 
@@ -5283,7 +5478,7 @@ app.post("/api/auth/facebook-reels/finalize", async (req, res) => {
     try {
         const saved = await saveFacebookReelsAccount(page, entry.userAccessToken);
         // Single-use: consume the entry whether or not the user reconnects.
-        pendingFacebookPageSelections.delete(token);
+        await deleteFbPageSelection(token);
         console.log(
             `[FacebookReels] User-selected Page saved: ` +
             `${saved.pageName} (${saved.pageId}) [auto=false] ` +

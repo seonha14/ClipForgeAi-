@@ -78,6 +78,10 @@ export default function ConnectedAccounts() {
     } else if (success === 'facebook_reels_connected') {
       toast.success('Facebook Reels account connected successfully!', { id: 'fb-reels-connected' });
       fetchInitialData();
+    } else if (error === 'google_auth_failed') {
+      toast.error(`YouTube authorization failed${detail ? ': ' + detail : ''}. Please try again.`, { id: 'google-auth-failed' });
+    } else if (error === 'google_token_failed') {
+      toast.error(`YouTube token exchange failed${detail ? ': ' + detail : ''}. Please try again.`, { id: 'google-token-failed' });
     } else if (error === 'tiktok_auth_failed') {
       toast.error(`TikTok authorization failed${detail ? ': ' + detail : ''}. Please try again.`, { id: 'tiktok-auth-failed' });
     } else if (error === 'tiktok_token_failed') {
