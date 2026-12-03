@@ -11,6 +11,7 @@ import {
   Clock,
   Link2,
   Library,
+  User,
   Zap
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -26,14 +27,23 @@ interface NavItem {
 }
 
 // The single source of truth for the 5 menus — the sidebar (desktop) and the
-// bottom bar (mobile) both render this list, in this order. Do NOT add a 6th
-// item here without asking: Profile is P3, after register/login is built.
+// bottom bar (mobile) both render this list, in this order. Profile is P3
+// and lives ONLY in the sidebar list below: the mobile bottom bar must stay
+// at 5 items (a 6th would not fit a narrow phone), so Profile on mobile is
+// reached from the Settings page instead (see Settings.tsx).
 export const navItems: NavItem[] = [
   { name: 'Dashboard', shortName: 'Dashboard', id: 'dashboard', path: '/app', icon: LayoutDashboard },
   { name: 'Upload Center', shortName: 'Upload', id: 'upload', path: '/app/upload', icon: Upload },
   { name: 'Distribution Queue', shortName: 'Queue', id: 'queue', path: '/app/queue', icon: Clock },
   { name: 'Connected Accounts', shortName: 'Accounts', id: 'accounts', path: '/app/accounts', icon: Link2 },
   { name: 'Content Library', shortName: 'Library', id: 'library', path: '/app/library', icon: Library },
+];
+
+// Sidebar-only list: the 5 menus + Profile (P3, 6th menu, after Content
+// Library). BottomNav renders navItems, never this list.
+export const sidebarNavItems: NavItem[] = [
+  ...navItems,
+  { name: 'Profile', shortName: 'Profile', id: 'profile', path: '/app/profile', icon: User },
 ];
 
 export default function Sidebar() {
@@ -78,9 +88,10 @@ export default function Sidebar() {
             </Link>
           </div>
 
-          {/* Navigation */}
+          {/* Navigation — sidebar list (6 items incl. Profile, P3); the
+              mobile bottom bar renders navItems (5) instead. */}
           <nav className="flex-1 px-4 space-y-1.5 overflow-y-auto">
-            {navItems.map((item) => {
+            {sidebarNavItems.map((item) => {
               const active = isActive(item.path);
               return (
                 <Link

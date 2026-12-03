@@ -207,6 +207,61 @@ function verifySession(token: string): { id: string; email: string } | null {
   }
 }
 
+// --- Email verification (P3) ------------------------------------------------
+// Register sends a single-use verification link via Resend (transactional
+// email API — user choice 2026-12-03, "Gas P3 via Resend"; Gmail SMTP was
+// rejected for SaaS: a personal account's sending limits + deliverability
+// when emailing strangers). No new dependency: plain fetch (node-fetch,
+// already in the bundle) to https://api.resend.com/emails.
+// RESEND_API_KEY comes from env (Fly secret); if it is unset, register
+// fails closed with 503 — never create an account nobody can verify. The
+// token is crypto-random, stored only as a SHA-256 hash, single-use, 24h
+// expiry, compared with timingSafeEqualStr (same helper as the API key).
+// The token and the link are NEVER logged. Sender is the Resend sandbox
+// address for now — switch RESEND_FROM to noreply@uploadin.app after the
+// domain is verified in Resend (uploadin.app is available; DNS: SPF/DKIM/
+// DMARC records from the Resend dashboard).
+const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
+const RESEND_FROM = "ClipForge <onboarding@resend.dev>";
+const VERIFY_TOKEN_TTL_MS = 24 * 3600 * 1000; // 24h
+
+function hashVerificationToken(token: string): string {
+  return crypto.createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+// Sends the verification email. Returns true on Resend 2xx. On failure
+// returns false (the caller rolls back the unverified account); logs only
+// the HTTP status, never the token, the link, or the response body.
+async function sendVerificationEmail(req: any, email: string, token: string): Promise<boolean> {
+  const protocol = req.headers["x-forwarded-proto"] || "https";
+  const host = req.get("host");
+  const origin = process.env.APP_URL || `${protocol}://${host}`;
+  const link = `${origin}/api/auth/verify-email?token=${encodeURIComponent(token)}`;
+  try {
+    const res: any = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${RESEND_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: RESEND_FROM,
+        to: [email],
+        subject: "Verify your ClipForge email",
+        html: `<p>Click the link below to verify your ClipForge email address. The link expires in 24 hours.</p><p><a href="${link}">Verify my email</a></p><p>If you did not create this account, ignore this email.</p>`,
+      }),
+    });
+    if (!res.ok) {
+      console.error("[auth/verify-email] Resend send failed: HTTP", res.status);
+      return false;
+    }
+    return true;
+  } catch (e: any) {
+    console.error("[auth/verify-email] Resend send error:", e?.message || e);
+    return false;
+  }
+}
+
 // /api/* paths that do NOT need a session. Everything else under /api/*
 // requires one. /api/v1/* is excluded here because it has its own auth
 // (X-API-Key via requireApiKey, mounted below) — the clipper bot has no
@@ -216,6 +271,7 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/register",
   "/api/auth/login",
   "/api/auth/logout",
+  "/api/auth/verify-email",
   "/api/auth/google/callback",
   "/api/auth/tiktok/callback",
   "/api/auth/instagram/callback",
@@ -898,6 +954,12 @@ async function persistQuotaToDb(force = false): Promise<void> {
 // POST /api/auth/register — first (and only) owner self-registers.
 // Only the OWNER_EMAIL address may register, and only while no owner
 // exists yet. No dummy password, no hardcoded password anywhere.
+// P3: collects a WhatsApp number (marketing only, never used for login)
+// and requires email verification via Resend before login works. Register
+// does NOT log the owner in — it creates the account unverified, sends
+// the link, and the owner logs in only after clicking it. If the email
+// cannot be sent, the created row is rolled back so no account is left
+// stranded unverified with no way to verify.
 app.post("/api/auth/register", async (req, res) => {
   if (!AUTH_JWT_SECRET) {
     return res.status(503).json({ error: "Auth is not configured" });
@@ -905,9 +967,16 @@ app.post("/api/auth/register", async (req, res) => {
   const body: any = req.body || {};
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body.password === "string" ? body.password : "";
+  const whatsapp = typeof body.whatsapp === "string" ? body.whatsapp.trim() : "";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     await logAudit(auditActor(req), "auth.register", null, null, { reason: "invalid_email" }, false);
     return res.status(400).json({ error: "Invalid email address" });
+  }
+  // WhatsApp: loose check only (digits, +, spaces, parens, dashes);
+  // stored as given. Required — it is the marketing contact for the owner.
+  if (!/^[+0-9][0-9+ ()-]{5,30}$/.test(whatsapp)) {
+    await logAudit(auditActor(req), "auth.register", null, null, { reason: "invalid_whatsapp" }, false);
+    return res.status(400).json({ error: "Enter a valid WhatsApp number" });
   }
   if (password.length < 10 || password.length > 128) {
     await logAudit(auditActor(req), "auth.register", null, null, { reason: "invalid_password" }, false);
@@ -930,19 +999,82 @@ app.post("/api/auth/register", async (req, res) => {
       await logAudit(auditActor(req), "auth.register", null, null, { email, reason: "owner_exists" }, false);
       return res.status(403).json({ error: "Registration is closed" });
     }
+    // Fail closed before creating anything: without the email service
+    // there is no way for the owner to verify, so do not create the row.
+    if (!RESEND_API_KEY) {
+      await logAudit(auditActor(req), "auth.register", null, null, { email, reason: "email_service_not_configured" }, false);
+      return res.status(503).json({ error: "Email service is not configured" });
+    }
     const passwordHash = await bcrypt.hash(password, 12);
+    const token = crypto.randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + VERIFY_TOKEN_TTL_MS).toISOString();
     const { data: created, error: insertError } = await supabase
       .from("app_users")
-      .insert({ email, password_hash: passwordHash })
+      .insert({
+        email,
+        password_hash: passwordHash,
+        whatsapp,
+        email_verified: false,
+        email_verification_token_hash: hashVerificationToken(token),
+        email_verification_expires_at: expiresAt,
+      })
       .select("id, email")
       .single();
     if (insertError) throw insertError;
-    setAuthCookie(res, signSession({ id: created.id, email: created.email }));
+    const sent = await sendVerificationEmail(req, created.email, token);
+    if (!sent) {
+      // Roll back: no stranded unverified account.
+      await supabase.from("app_users").delete().eq("id", created.id);
+      await logAudit(auditActor(req), "auth.verification_sent", "app_user", created.id, { email: created.email, reason: "send_failed" }, false);
+      return res.status(503).json({ error: "Could not send the verification email. Please try again." });
+    }
     await logAudit({ userId: created.id, ip: auditActor(req).ip }, "auth.register", "app_user", created.id, { email: created.email });
-    res.status(201).json({ email: created.email });
+    await logAudit({ userId: created.id, ip: auditActor(req).ip }, "auth.verification_sent", "app_user", created.id, { email: created.email });
+    res.status(201).json({ email: created.email, verification_sent: true });
   } catch (e: any) {
     console.error("[auth/register] storage error:", e?.message || e);
     res.status(503).json({ error: "Auth storage unavailable" });
+  }
+});
+
+// GET /api/auth/verify-email?token=... — single-use email verification link.
+// Public path (see PUBLIC_API_PATHS). On success marks email_verified=true,
+// clears the token (single-use), and redirects to /login?verified=1. On
+// any failure redirects to /login?verified=0 — the token is never echoed
+// back and nothing about the account is revealed in the response.
+app.get("/api/auth/verify-email", async (req, res) => {
+  const token = typeof req.query.token === "string" ? req.query.token : "";
+  const fail = () => res.redirect("/login?verified=0");
+  if (!token || !supabase) return fail();
+  try {
+    const { data: user, error } = await supabase
+      .from("app_users")
+      .select("id, email, email_verified, email_verification_token_hash, email_verification_expires_at")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    if (!user || user.email_verified) return fail();
+    const storedHash = typeof user.email_verification_token_hash === "string" ? user.email_verification_token_hash : "";
+    const expiresAt = user.email_verification_expires_at ? new Date(user.email_verification_expires_at).getTime() : 0;
+    if (!storedHash || !timingSafeEqualStr(hashVerificationToken(token), storedHash)) {
+      await logAudit(auditActor(req), "auth.email_verified", "app_user", user.id, { reason: "bad_token" }, false);
+      return fail();
+    }
+    if (!expiresAt || Date.now() > expiresAt) {
+      await logAudit(auditActor(req), "auth.email_verified", "app_user", user.id, { reason: "expired_token" }, false);
+      return fail();
+    }
+    const { error: updateError } = await supabase
+      .from("app_users")
+      .update({ email_verified: true, email_verification_token_hash: null, email_verification_expires_at: null })
+      .eq("id", user.id);
+    if (updateError) throw updateError;
+    await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.email_verified", "app_user", user.id, { email: user.email });
+    return res.redirect("/login?verified=1");
+  } catch (e: any) {
+    console.error("[auth/verify-email] storage error:", e?.message || e);
+    return fail();
   }
 });
 
@@ -985,7 +1117,7 @@ app.post("/api/auth/login", async (req, res) => {
   try {
     const { data: user, error } = await supabase
       .from("app_users")
-      .select("id, email, password_hash")
+      .select("id, email, password_hash, email_verified")
       .eq("email", email)
       .single();
     // PostgREST "no rows" for .single() is code PGRST116 — that is the
@@ -1003,6 +1135,14 @@ app.post("/api/auth/login", async (req, res) => {
       recordFailure();
       await logAudit(auditActor(req), "auth.login", "app_user", user.id, { email, reason: "wrong_password" }, false);
       return res.status(401).json({ error: "Invalid email or password" });
+    }
+    // P3: login requires a verified email. Checked AFTER the password so
+    // a wrong password still answers with the generic 401 (no leak). The
+    // strict `=== false` means a NULL value (legacy row, backfill skipped)
+    // is treated as verified — the existing owner is never locked out.
+    if (user.email_verified === false) {
+      await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.login", "app_user", user.id, { email, reason: "email_not_verified" }, false);
+      return res.status(403).json({ error: "Please verify your email first — click the verification link we sent to your inbox." });
     }
     loginFailures.delete(rateKey);
     setAuthCookie(res, signSession({ id: user.id, email: user.email }));
@@ -1030,11 +1170,18 @@ app.post("/api/auth/logout", async (req, res) => {
 });
 
 // GET /api/auth/me — session probe for the AppShell route guard.
-// Returns only the email, never the user id or anything else.
-app.get("/api/auth/me", (req: any, res) => {
-  const user = req.user as { email: string } | undefined;
+// Returns the email + WhatsApp number (P3: Profile page), never the user
+// id or anything else.
+app.get("/api/auth/me", async (req: any, res) => {
+  const user = req.user as { id: string; email: string } | undefined;
   if (!user) return res.status(401).json({ error: "Unauthorized" });
-  res.json({ email: user.email });
+  if (supabase) {
+    try {
+      const { data } = await supabase.from("app_users").select("whatsapp").eq("id", user.id).single();
+      if (data) return res.json({ email: user.email, whatsapp: data.whatsapp ?? null });
+    } catch { /* fall through to email-only */ }
+  }
+  res.json({ email: user.email, whatsapp: null });
 });
 
 // --- Scheduler Logic ---

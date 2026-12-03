@@ -6,13 +6,18 @@
  * POST /api/auth/login sets an httpOnly session cookie; on success the
  * owner lands in /app. A 401 shows a generic message; a 429 means the
  * login rate limit tripped; a 503 means auth is not configured server-side.
+ * P3: ?verified=1 shows the "email verified" banner (the verify-email
+ * endpoint redirects here); ?verified=0 means the link was invalid or
+ * expired; a 403 means the email is not verified yet.
  */
 
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 export default function Login() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const verified = searchParams.get('verified');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -53,6 +58,16 @@ export default function Login() {
           <h1 className="text-2xl font-black text-neo-text">Log in to ClipForge</h1>
           <p className="text-xs text-neo-text/60 font-medium mt-1">Owner access only.</p>
         </div>
+        {verified === '1' && (
+          <p className="text-xs font-bold text-emerald-800 bg-emerald-100 border-2 border-emerald-300 rounded-lg px-3 py-2">
+            Email verified — you can log in now.
+          </p>
+        )}
+        {verified === '0' && (
+          <p className="text-xs font-bold text-rose-700 bg-rose-100 border-2 border-rose-300 rounded-lg px-3 py-2">
+            That verification link is invalid or expired.
+          </p>
+        )}
         {error && (
           <p className="text-xs font-bold text-rose-700 bg-rose-100 border-2 border-rose-300 rounded-lg px-3 py-2">
             {error}
