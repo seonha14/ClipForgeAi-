@@ -18,6 +18,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
+import { version as APP_VERSION } from '../../package.json';
 import toast from 'react-hot-toast';
 import { useStore } from '../store/useStore';
 import { useIsOwner } from '../lib/useIsOwner';
@@ -392,7 +393,7 @@ export default function Settings() {
                     <p className="text-xs text-neo-text/50">Check our documentation or contact support.</p>
                  </div>
               </div>
-              <p className="text-[10px] text-neo-text/30 font-bold uppercase tracking-widest">Version v1.2.4-stable</p>
+              <p className="text-[10px] text-neo-text/30 font-bold uppercase tracking-widest">Version v{APP_VERSION}</p>
            </div>
         </div>
       </div>

@@ -11,6 +11,7 @@ import AppFooter from './AppFooter';
 import { motion } from 'motion/react';
 import { Toaster } from 'react-hot-toast';
 import { Settings as SettingsIcon, ArrowUp } from 'lucide-react';
+import { version as APP_VERSION } from '../../../package.json';
 import { useStore } from '../../store/useStore';
 
 // Eagerly loaded (lightweight, critical-path pages)
@@ -108,7 +109,7 @@ export default function DashboardLayout() {
               className="hidden md:inline-block px-2.5 py-1 bg-brand-lime/30 text-neo-text rounded-md text-[9px] font-black uppercase tracking-wider border-2 border-neo-border"
               style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
             >
-              v1.2.0
+              v{APP_VERSION}
             </span>
           </div>
           
