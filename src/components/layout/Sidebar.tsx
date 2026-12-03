@@ -13,7 +13,9 @@ import {
   Library,
   BarChart3,
   User,
-  ShieldCheck
+  ShieldCheck,
+  ShoppingBag,
+  Lock
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { cn } from '../../lib/utils';
@@ -26,13 +28,21 @@ interface NavItem {
   id: string;
   path: string;
   icon: React.ElementType;
+  /**
+   * Frozen: shown but locked — visibly disabled, never navigates. Used for
+   * menus whose feature does not exist yet (Billing: no payment system).
+   * Unfreeze by removing the flag (and building the page behind it).
+   */
+  frozen?: boolean;
 }
 
-// The single source of truth for the 6 menus — the sidebar (desktop) and the
-// bottom bar (mobile) both render this list, in this order. Profile is P3
-// and lives ONLY in the sidebar list below: the mobile bottom bar must stay
-// at 6 items (a 7th would not fit a narrow phone), so Profile on mobile is
-// reached from the Settings page instead (see Settings.tsx).
+// The single source of truth for the 8 menus — the sidebar (desktop) and the
+// bottom bar (mobile) both render this list, in this order. Profile joined
+// the bottom bar 2026-12-03 (user: "Profil dibuat jadi bottom bar juga"),
+// so it lives here now, not in the sidebar-only list below. Billing joined
+// the same day (user: "Terakhir billing, menu ini dibuat bottom bar tpi Lu
+// freeze dlu buttonnya") — FROZEN: no billing/payment system exists yet, so
+// its button is locked and goes nowhere until billing is built.
 export const navItems: NavItem[] = [
   { name: 'Dashboard', shortName: 'Dashboard', id: 'dashboard', path: '/app', icon: LayoutDashboard },
   { name: 'Upload Center', shortName: 'Upload', id: 'upload', path: '/app/upload', icon: Upload },
@@ -40,13 +50,14 @@ export const navItems: NavItem[] = [
   { name: 'Connected Accounts', shortName: 'Accounts', id: 'accounts', path: '/app/accounts', icon: Link2 },
   { name: 'Content Library', shortName: 'Library', id: 'library', path: '/app/library', icon: Library },
   { name: 'Analytics', shortName: 'Analytics', id: 'analytics', path: '/app/analytics', icon: BarChart3 },
+  { name: 'Profile', shortName: 'Profile', id: 'profile', path: '/app/profile', icon: User },
+  { name: 'Billing', shortName: 'Billing', id: 'billing', path: '/app/billing', icon: ShoppingBag, frozen: true },
 ];
 
-// Sidebar-only list: the 6 menus + Profile (P3, 7th menu, after Content
-// Library) + Admin (8th menu). BottomNav renders navItems, never this list.
+// Sidebar-only list: navItems (8) + AdminWok (9th menu, owner-only).
+// BottomNav renders navItems, never this list.
 export const sidebarNavItems: NavItem[] = [
   ...navItems,
-  { name: 'Profile', shortName: 'Profile', id: 'profile', path: '/app/profile', icon: User },
   { name: 'AdminWok', shortName: 'AdminWok', id: 'admin', path: '/app/adminwok', icon: ShieldCheck },
 ];
 
@@ -97,11 +108,26 @@ export default function Sidebar() {
             </Link>
           </div>
 
-          {/* Navigation — sidebar list (8 items incl. Profile, P3, and Admin);
-              the mobile bottom bar renders navItems (6) instead. */}
+          {/* Navigation — sidebar list (9 items: navItems 8 + AdminWok);
+              the mobile bottom bar renders navItems (8) instead. */}
           <nav className="flex-1 px-4 space-y-1.5 overflow-y-auto">
             {visibleNavItems.map((item) => {
               const active = isActive(item.path);
+              if (item.frozen) {
+                return (
+                  <span
+                    key={item.id}
+                    id={`nav-item-${item.id}`}
+                    title="Coming soon"
+                    aria-disabled="true"
+                    className="w-full flex items-center gap-3 px-4 py-3.5 rounded-lg font-bold text-neo-text/40 border-3 border-transparent cursor-not-allowed"
+                  >
+                    <item.icon size={18} className="transition-colors shrink-0" />
+                    <span className="text-sm font-bold truncate">{item.name}</span>
+                    <Lock size={14} className="shrink-0 ml-auto" />
+                  </span>
+                );
+              }
               return (
                 <Link
                   key={item.id}

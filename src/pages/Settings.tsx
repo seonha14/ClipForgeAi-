@@ -15,7 +15,6 @@ import {
   Instagram,
   Facebook,
   Trash2,
-  User,
   ShieldCheck
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
@@ -146,34 +145,10 @@ export default function Settings() {
 
         {/* Settings Form */}
         <div className="lg:col-span-3 space-y-8">
-           {/* Profile (P3) — the mobile path to it: the bottom bar stays at
-               6 items, so phones reach Profile from here (Settings is one
-               tap away via the header gear). Desktop has the sidebar item. */}
-           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-              <div className="flex items-center justify-between gap-6">
-                 <div className="flex items-center gap-4 min-w-0">
-                    <div className="p-3 bg-neo-bg rounded-lg border-2 border-neo-border text-neo-text/70 shrink-0">
-                       <User size={20} />
-                    </div>
-                    <div className="min-w-0">
-                       <h3 className="text-lg font-black text-neo-text">Profile</h3>
-                       <p className="text-xs text-neo-text/60 font-medium">Your email, WhatsApp number and logout.</p>
-                    </div>
-                 </div>
-                 <button
-                    type="button"
-                    onClick={() => navigate('/app/profile')}
-                    className="shrink-0 px-4 py-2 bg-brand-yellow text-neo-text text-xs font-black rounded-lg border-3 border-neo-border hover:translate-y-[-2px] active:translate-y-[1px] transition-all"
-                    style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-                 >
-                    Open Profile
-                 </button>
-              </div>
-           </div>
-           {/* Admin — same mobile pattern as Profile above: the bottom bar
-               stays at 6 items, so phones reach Admin from here (Settings
-               is one tap away via the header gear). Desktop has the
-               sidebar item. Owner-only: hidden for non-owner sessions. */}
+           {/* Admin — the mobile path to it: the bottom bar has no Admin
+               item, so phones reach Admin from here (Settings is one tap
+               away via the header gear). Desktop has the sidebar item.
+               Owner-only: hidden for non-owner sessions. */}
            {isOwner && (
            <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
               <div className="flex items-center justify-between gap-6">
