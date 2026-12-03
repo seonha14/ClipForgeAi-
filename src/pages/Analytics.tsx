@@ -3,66 +3,199 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+// Analytics page — CHANNEL analytics (Wahdx model, ClipForge brutalism).
+//
+// Views, followers/subscribers and total videos per channel/platform, so
+// the user does not need to open each platform's studio app. Reads ONLY
+// GET /api/analytics/channels (see src/lib/useChannelAnalytics) — never
+// the publishing endpoint and never the old unifiedAnalytics store.
+//
+// DO-NOT-DUPLICATE (user correction 2026-12-04 04:51 WIB): this page
+// contains ZERO Dashboard attributes — no Requests/Attempts/Published/
+// Failed/Success rate, no Published-vs-failed chart, no By-platform
+// publishing table, no Workspace status cards, no Next Post / queue /
+// activity feed. Those stay Dashboard-only.
+//
+// Structure (copied from Wahdx, NOT its dark theme — ClipForge keeps its
+// bright neo-brutalist style): platform pill tabs → snapshot card
+// (date range, Updated + LIVE badge, Refresh, ACCOUNT + PERIOD) → honest
+// note (totals are CURRENT snapshots) → stat cards adapted per platform
+// → Accounts table → Top videos → Daily channel views (YouTube only).
+//
+// Honesty: a metric the token cannot fetch renders "—" + reason + a
+// Reconnect action — never 0, never a placeholder number.
+
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Youtube,
   Music,
   Instagram,
   Facebook,
   RefreshCw,
+  Users,
+  UserPlus,
+  Heart,
+  Video,
+  Eye,
+  Activity,
+  ExternalLink,
 } from 'lucide-react';
-import { SectionHeader } from '../components/ui/Cards';
-import { cn } from '../lib/utils';
+import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
+import { cn, formatNumber } from '../lib/utils';
 import type { Platform } from '../types';
 import {
-  usePublishingAnalytics,
-  publishingRangeLabel,
-  type PublishingPeriod,
-  type PublishingPlatformFilter,
-} from '../lib/usePublishingAnalytics';
+  useChannelAnalytics,
+  type ChannelPlatform,
+  type ChannelPeriod,
+  type ChannelRankBy,
+  type ChannelCard,
+  type ChannelAccountEntry,
+} from '../lib/useChannelAnalytics';
 import {
-  WorkspaceStatusCards,
-  PublishingAnalyticsSection,
-  platformLabel,
-} from '../components/analytics/PublishingAnalytics';
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from 'recharts';
 
-// Analytics page — PUBLISHING analytics (Wahdx dashboard model).
-//
-// Aggregates the owner's scheduled_uploads rows via the shared
-// usePublishingAnalytics hook (GET /api/analytics/publishing) —
-// publishing outcomes, NOT social metrics. Views / likes / followers
-// live on the Overview Dashboard, not here (user correction
-// 2026-12-03 16:42 WIB: "bagian dashboard jangan kasih analytics
-// sosmed tapi analytics schedule post").
-//
-// The Overview Dashboard shows the same sections in their default
-// view (Last 30 days, all platforms); this page adds the Period +
-// Platform controls for detailed filtering.
-//
-// OMITTED ON PURPOSE — "Requests by source": scheduled_uploads has NO
-// source/mode column (no way to tell a v1-API post from a web-UI post),
-// so the card is left out rather than invented.
-
-type PlatformFilter = PublishingPlatformFilter;
-
-const FILTER_TABS: { id: PlatformFilter; label: string; icon?: React.ElementType }[] = [
-  { id: 'all', label: 'All' },
+const PLATFORM_TABS: { id: ChannelPlatform; label: string; icon: React.ElementType }[] = [
   { id: 'youtube', label: 'YouTube', icon: Youtube },
   { id: 'tiktok', label: 'TikTok', icon: Music },
   { id: 'instagram', label: 'Instagram', icon: Instagram },
   { id: 'facebook_reels', label: 'Facebook', icon: Facebook },
 ];
 
-export default function Analytics() {
-  const [selected, setSelected] = useState<PlatformFilter>('all');
-  const [period, setPeriod] = useState<PublishingPeriod>('30d');
-  const { data, loading, error, refresh } = usePublishingAnalytics(period, selected);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+const PLATFORM_META: Record<
+  ChannelPlatform,
+  { title: string; description: string; note: string; openLabel: string }
+> = {
+  youtube: {
+    title: 'YouTube analytics.',
+    description:
+      'Review the current audience snapshot across your YouTube channels, plus daily views and your latest or top-performing videos.',
+    note: 'YouTube analytics are estimates and can lag public counters by up to two days.',
+    openLabel: 'YouTube',
+  },
+  tiktok: {
+    title: 'TikTok analytics.',
+    description:
+      'Review the current audience snapshot across your TikTok accounts, plus your latest or top-performing videos.',
+    note: 'TikTok profile metrics are current totals captured when analytics was fetched; the selected date range does not change these totals.',
+    openLabel: 'TikTok',
+  },
+  instagram: {
+    title: 'Instagram analytics.',
+    description:
+      'Review the current audience snapshot across your Instagram accounts, plus your latest or top-performing videos.',
+    note: 'Instagram profile metrics are current totals captured when analytics was fetched; the selected date range does not change these totals. Video totals count Reels and video posts.',
+    openLabel: 'Instagram',
+  },
+  facebook_reels: {
+    title: 'Facebook analytics.',
+    description:
+      'Review the current audience snapshot across your Facebook Pages, plus your latest or top-performing videos.',
+    note: 'Facebook Page metrics are current totals captured when analytics was fetched; the selected date range does not change these totals. Views are a 28-day total from Page insights.',
+    openLabel: 'Facebook',
+  },
+};
 
-  const handleManualRefresh = async () => {
-    setIsRefreshing(true);
-    await refresh();
-    setIsRefreshing(false);
+function platformLabel(platform: Platform): string {
+  if (platform === 'facebook_reels') return 'Facebook';
+  return platform.charAt(0).toUpperCase() + platform.slice(1);
+}
+
+const CARD_ICONS: Record<string, React.ElementType> = {
+  followers: Users,
+  following: UserPlus,
+  likes: Heart,
+  videos: Video,
+  views: Eye,
+};
+
+function statusBadge(state: ChannelAccountEntry['state']) {
+  if (state === 'ok') return <Badge variant="success">Synced</Badge>;
+  if (state === 'never_synced') return <Badge variant="warning">Not synced</Badge>;
+  if (state === 'expired') return <Badge variant="error">Expired</Badge>;
+  return <Badge variant="error">Needs reconnect</Badge>;
+}
+
+function AccountAvatar({ entry }: { entry: ChannelAccountEntry }) {
+  if (entry.avatarUrl) {
+    return (
+      <img
+        src={entry.avatarUrl}
+        alt=""
+        className="w-10 h-10 rounded-full border-2 border-neo-border object-cover shrink-0"
+      />
+    );
+  }
+  return (
+    <span className="w-10 h-10 rounded-full bg-brand-yellow border-2 border-neo-border flex items-center justify-center text-sm font-black text-neo-text shrink-0">
+      {(entry.name || '?').charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+function ChannelStatCard({ card }: { card: ChannelCard }) {
+  const Icon = CARD_ICONS[card.key] || Activity;
+  const unavailable = card.state !== 'ok';
+  return (
+    <GlassCard className="p-5">
+      <div className="flex justify-between items-start mb-4">
+        <p className="text-neo-text/70 text-xs font-black uppercase tracking-wider">{card.label}</p>
+        <div
+          className="p-2 bg-brand-cyan/20 rounded-lg text-brand-cyan border-2 border-neo-border"
+          style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+        >
+          <Icon size={16} />
+        </div>
+      </div>
+      <h3 className="text-2xl font-black text-neo-text tracking-tight">
+        {card.value === null ? '—' : formatNumber(card.value)}
+      </h3>
+      {unavailable && card.reason && (
+        <p className="text-xs text-neo-text/60 font-bold mt-2 leading-snug">{card.reason}</p>
+      )}
+      {unavailable && (card.state === 'needs_reconnect' || card.state === 'expired') && (
+        <Link
+          to="/app/accounts"
+          className="inline-block mt-2 text-xs font-black text-brand-purple hover:underline"
+        >
+          Reconnect account →
+        </Link>
+      )}
+    </GlassCard>
+  );
+}
+
+export default function Analytics() {
+  const [platform, setPlatform] = useState<ChannelPlatform>('youtube');
+  const [period, setPeriod] = useState<ChannelPeriod>('30d');
+  const [account, setAccount] = useState<string>('all');
+  const [rankBy, setRankBy] = useState<ChannelRankBy>('views');
+  const [limit, setLimit] = useState<number>(10);
+
+  const { data, loading, error, refreshing, refreshErrors, refresh } = useChannelAnalytics(
+    platform,
+    period,
+    account,
+    rankBy,
+    limit
+  );
+
+  const meta = PLATFORM_META[platform];
+  const accounts = data?.accounts ?? [];
+  const effectiveRankBy = data?.rankBy || rankBy;
+  const metricColumn =
+    effectiveRankBy === 'likes' ? 'Likes' : effectiveRankBy === 'newest' ? 'Published' : 'Views';
+
+  const handleTab = (id: ChannelPlatform) => {
+    setPlatform(id);
+    setAccount('all');
   };
 
   return (
@@ -70,17 +203,17 @@ export default function Analytics() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
         <SectionHeader
           title="Analytics"
-          description="Publishing outcomes across your connected accounts."
+          description="Channel performance across your connected accounts — no need to open each platform's studio app."
         />
         <button
-          onClick={handleManualRefresh}
-          disabled={isRefreshing || loading}
+          onClick={refresh}
+          disabled={refreshing || loading}
           className="p-3 bg-neo-surface hover:bg-brand-lime/30 rounded-lg border-2 border-neo-border text-neo-text transition-all disabled:opacity-50 self-start md:self-auto"
           style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
           aria-label="Refresh analytics"
           title="Refresh analytics"
         >
-          <RefreshCw size={18} className={cn((isRefreshing || loading) && 'animate-spin')} />
+          <RefreshCw size={18} className={cn((refreshing || loading) && 'animate-spin')} />
         </button>
       </div>
 
@@ -90,62 +223,461 @@ export default function Analytics() {
         </div>
       )}
 
-      <WorkspaceStatusCards workspace={data?.workspace ?? null} />
+      {/* Platform pill tabs — horizontally scrollable, 4 platforms only */}
+      <div
+        className="flex gap-2 overflow-x-auto scrollbar-hide snap-x pb-1"
+        role="tablist"
+        aria-label="Filter analytics by platform"
+      >
+        {PLATFORM_TABS.map((tab) => {
+          const TabIcon = tab.icon;
+          const active = platform === tab.id;
+          return (
+            <button
+              key={tab.id}
+              role="tab"
+              aria-selected={active}
+              onClick={() => handleTab(tab.id)}
+              className={cn(
+                'px-4 py-2 rounded-lg border-2 border-neo-border text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 snap-start',
+                active
+                  ? 'bg-brand-yellow text-neo-text'
+                  : 'bg-neo-surface text-neo-text/50 hover:text-neo-text'
+              )}
+              style={active ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
+            >
+              <TabIcon size={14} />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
 
-      <PublishingAnalyticsSection
-        data={data}
-        loading={loading}
-        rangeLabel={publishingRangeLabel(period)}
-        platformChip={selected === 'all' ? 'All platforms' : platformLabel(selected as Platform)}
-        controls={
-          <div className="flex items-end gap-4">
-            <label className="flex flex-col gap-1">
-              <span className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
-                Period
+      {/* Per-platform title + description */}
+      <div>
+        <h2 className="text-3xl font-black text-neo-text mb-2">{meta.title}</h2>
+        <p className="text-neo-text/80 text-base font-medium max-w-2xl">{meta.description}</p>
+      </div>
+
+      {loading && !data ? (
+        <div className="py-10 text-center">
+          <p className="text-neo-text/50 text-sm font-bold">Loading channel analytics…</p>
+        </div>
+      ) : (
+        <>
+          {/* Current profile snapshot */}
+          <GlassCard className="p-6" hoverable={false}>
+            <div className="flex flex-wrap items-center gap-3 mb-4">
+              <span className="px-3 py-1 bg-brand-cyan/20 text-neo-text text-[10px] font-black uppercase tracking-widest rounded-md border-2 border-neo-border">
+                {platformLabel(platform)}
               </span>
-              <select
-                value={period}
-                onChange={(e) => setPeriod(e.target.value as PublishingPeriod)}
-                className="px-3 py-2 bg-neo-surface border-2 border-neo-border rounded-lg text-xs font-black text-neo-text"
-                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-              >
-                <option value="7d">Last 7 days</option>
-                <option value="30d">Last 30 days</option>
-              </select>
-            </label>
-          </div>
-        }
-        tabs={
-          <div
-            className="flex flex-wrap gap-2"
-            role="tablist"
-            aria-label="Filter analytics by platform"
-          >
-            {FILTER_TABS.map((tab) => {
-              const TabIcon = tab.icon;
-              const active = selected === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setSelected(tab.id)}
-                  className={cn(
-                    'px-3 py-1.5 rounded-lg border-2 border-neo-border text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-1.5',
-                    active
-                      ? 'bg-brand-yellow text-neo-text'
-                      : 'bg-neo-surface text-neo-text/50 hover:text-neo-text'
-                  )}
-                  style={active ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
+              <h3 className="text-xl font-black text-neo-text">Current profile snapshot</h3>
+            </div>
+            <p className="text-sm font-bold text-neo-text/70">{data?.rangeLabel}</p>
+            <p className="text-sm font-bold text-neo-text/70 mt-1 flex flex-wrap items-center gap-2">
+              Updated {data?.updatedLabel ?? '—'}
+              <Badge variant="success">Live</Badge>
+            </p>
+            <button
+              onClick={refresh}
+              disabled={refreshing || loading}
+              className="mt-5 w-full sm:w-auto px-5 py-2.5 bg-neo-surface hover:bg-brand-lime/30 rounded-lg border-2 border-neo-border text-sm font-black text-neo-text transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+              style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+            >
+              <RefreshCw size={16} className={cn(refreshing && 'animate-spin')} />
+              Refresh
+            </button>
+            <div className="flex flex-col sm:flex-row gap-4 mt-5">
+              <label className="flex flex-col gap-1 flex-1">
+                <span className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
+                  Account
+                </span>
+                <select
+                  value={account}
+                  onChange={(e) => setAccount(e.target.value)}
+                  className="px-3 py-2 bg-neo-surface border-2 border-neo-border rounded-lg text-xs font-black text-neo-text"
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                 >
-                  {TabIcon && <TabIcon size={12} />}
-                  {tab.label}
-                </button>
-              );
-            })}
+                  <option value="all">All accounts</option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 flex-1">
+                <span className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
+                  Period
+                </span>
+                <select
+                  value={period}
+                  onChange={(e) => setPeriod(e.target.value as ChannelPeriod)}
+                  className="px-3 py-2 bg-neo-surface border-2 border-neo-border rounded-lg text-xs font-black text-neo-text"
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                >
+                  <option value="7d">Last 7 days</option>
+                  <option value="30d">Last 30 days</option>
+                </select>
+              </label>
+            </div>
+            {refreshErrors && refreshErrors.length > 0 && (
+              <div className="mt-4 p-3 border-2 border-amber-500 bg-amber-50 rounded-lg text-xs font-bold text-amber-800 space-y-1">
+                <p>Refresh partially complete:</p>
+                {refreshErrors.map((e, i) => (
+                  <p key={i}>• {e}</p>
+                ))}
+              </div>
+            )}
+          </GlassCard>
+
+          {/* Honest note — totals are CURRENT snapshots, not period totals */}
+          <div className="p-5 bg-brand-cyan/15 border-3 border-neo-border rounded-lg text-sm font-bold text-neo-text leading-relaxed"
+            style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+          >
+            {meta.note}
           </div>
-        }
-      />
+
+          {/* Stat cards — per platform, server-defined */}
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-6">
+            {(data?.cards ?? []).map((card) => (
+              <ChannelStatCard key={card.key} card={card} />
+            ))}
+            {(!data || data.cards.length === 0) && !loading && (
+              <p className="col-span-full text-sm font-bold text-neo-text/50">
+                No accounts connected for this platform yet.{' '}
+                <Link to="/app/accounts" className="text-brand-purple hover:underline">
+                  Connect one →
+                </Link>
+              </p>
+            )}
+          </div>
+
+          {/* Accounts table */}
+          <div className="space-y-6">
+            <div>
+              <h3 className="text-xl font-black text-neo-text">Accounts</h3>
+              <p className="text-xs text-neo-text/50 font-bold">
+                Current profile snapshot totals for each account.
+              </p>
+            </div>
+            <GlassCard className="p-6 overflow-x-auto" hoverable={false}>
+              <table className="w-full text-left min-w-[560px]">
+                <thead>
+                  <tr className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest border-b-2 border-neo-border">
+                    <th className="pb-3 pr-4">Account</th>
+                    <th className="pb-3 pr-4 text-right">
+                      {platform === 'youtube' ? 'Subscribers' : 'Followers'}
+                    </th>
+                    <th className="pb-3 pr-4 text-right">Videos</th>
+                    <th className="pb-3 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {accounts.map((a) => (
+                    <tr
+                      key={a.id}
+                      className="border-b-2 border-neo-border/10 last:border-b-0 text-sm font-bold text-neo-text"
+                    >
+                      <td className="py-3 pr-4">
+                        <span className="flex items-center gap-3">
+                          <AccountAvatar entry={a} />
+                          <span>
+                            <span className="block">{a.name}</span>
+                            {a.state !== 'ok' && a.stateReason && (
+                              <span className="block text-xs font-bold text-neo-text/50 mt-0.5">
+                                {a.stateReason}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                      </td>
+                      <td className="py-3 pr-4 text-right">
+                        {a.stats.followers === null ? '—' : formatNumber(a.stats.followers)}
+                      </td>
+                      <td className="py-3 pr-4 text-right">
+                        {a.stats.videos === null ? '—' : formatNumber(a.stats.videos)}
+                      </td>
+                      <td className="py-3 text-right">
+                        <span className="inline-flex flex-col items-end gap-1">
+                          {statusBadge(a.state)}
+                          {(a.state === 'needs_reconnect' || a.state === 'expired') && (
+                            <Link
+                              to="/app/accounts"
+                              className="text-xs font-black text-brand-purple hover:underline"
+                            >
+                              Reconnect →
+                            </Link>
+                          )}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  {accounts.length === 0 && !loading && (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-sm font-bold text-neo-text/50">
+                        No {platformLabel(platform)} account connected yet.{' '}
+                        <Link to="/app/accounts" className="text-brand-purple hover:underline">
+                          Connect one →
+                        </Link>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </GlassCard>
+          </div>
+
+          {/* Top videos */}
+          <div className="space-y-6">
+            <div>
+              <h3 className="text-xl font-black text-neo-text">
+                Top {platformLabel(platform)} videos
+              </h3>
+              <p className="text-xs text-neo-text/50 font-bold">
+                Videos published in this period; metrics are lifetime totals.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-4">
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
+                  Rank by
+                </span>
+                <select
+                  value={effectiveRankBy}
+                  onChange={(e) => setRankBy(e.target.value as ChannelRankBy)}
+                  className="px-3 py-2 bg-neo-surface border-2 border-neo-border rounded-lg text-xs font-black text-neo-text"
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                >
+                  {(data?.rankOptions ?? []).map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
+                  Show
+                </span>
+                <select
+                  value={limit}
+                  onChange={(e) => setLimit(Number(e.target.value))}
+                  className="px-3 py-2 bg-neo-surface border-2 border-neo-border rounded-lg text-xs font-black text-neo-text"
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                >
+                  <option value={5}>5 posts</option>
+                  <option value={10}>10 posts</option>
+                  <option value={20}>20 posts</option>
+                </select>
+              </label>
+            </div>
+            <GlassCard className="p-6 overflow-x-auto" hoverable={false}>
+              {data?.topVideosState === 'needs_reconnect' ? (
+                <div className="py-8 text-center space-y-3">
+                  <p className="text-sm font-black text-neo-text">Top videos need a reconnect</p>
+                  <p className="text-sm font-bold text-neo-text/60 max-w-md mx-auto">
+                    {data.topVideosReason}
+                  </p>
+                  <Link
+                    to="/app/accounts"
+                    className="inline-block px-4 py-2 bg-brand-yellow rounded-lg border-2 border-neo-border text-xs font-black text-neo-text"
+                    style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                  >
+                    Reconnect account →
+                  </Link>
+                </div>
+              ) : (
+                <table className="w-full text-left min-w-[640px]">
+                  <thead>
+                    <tr className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest border-b-2 border-neo-border">
+                      <th className="pb-3 pr-4">Rank</th>
+                      <th className="pb-3 pr-4">Account</th>
+                      <th className="pb-3 pr-4">Post</th>
+                      <th className="pb-3 text-right">{metricColumn}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(data?.topVideos ?? []).map((v) => (
+                      <tr
+                        key={`${v.accountId}-${v.rank}`}
+                        className="border-b-2 border-neo-border/10 last:border-b-0 text-sm font-bold text-neo-text align-top"
+                      >
+                        <td className="py-4 pr-4">{v.rank}</td>
+                        <td className="py-4 pr-4">{v.accountName}</td>
+                        <td className="py-4 pr-4">
+                          <span className="flex items-start gap-3">
+                            {v.thumbnailUrl ? (
+                              <img
+                                src={v.thumbnailUrl}
+                                alt=""
+                                className="w-16 h-16 rounded-lg border-2 border-neo-border object-cover shrink-0"
+                              />
+                            ) : (
+                              <span className="w-16 h-16 rounded-lg bg-brand-yellow border-2 border-neo-border flex items-center justify-center shrink-0">
+                                <Video size={20} />
+                              </span>
+                            )}
+                            <span>
+                              <span className="block line-clamp-3 max-w-[220px]">
+                                {v.title || '(no title)'}
+                              </span>
+                              <span className="block text-xs font-bold text-neo-text/50 mt-1">
+                                Video
+                              </span>
+                              {v.permalinkUrl && (
+                                <a
+                                  href={v.permalinkUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-xs font-black text-brand-purple hover:underline mt-1"
+                                >
+                                  Open on {v.platformLabel}
+                                  <ExternalLink size={12} />
+                                </a>
+                              )}
+                            </span>
+                          </span>
+                        </td>
+                        <td className="py-4 text-right">
+                          {effectiveRankBy === 'likes'
+                            ? v.likes === null
+                              ? '—'
+                              : formatNumber(v.likes)
+                            : effectiveRankBy === 'newest'
+                              ? v.publishedAt
+                                ? new Date(v.publishedAt).toLocaleDateString('en-US', {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    year: 'numeric',
+                                    timeZone: 'UTC',
+                                  })
+                                : '—'
+                              : v.views === null
+                                ? '—'
+                                : formatNumber(v.views)}
+                        </td>
+                      </tr>
+                    ))}
+                    {(data?.topVideos ?? []).length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="py-8 text-center text-sm font-bold text-neo-text/50">
+                          {data?.topVideosReason || 'No videos in this period yet.'}
+                          {accounts.length > 0 && data?.topVideosState === 'empty' && (
+                            <>
+                              {' '}
+                              <button
+                                onClick={refresh}
+                                className="text-brand-purple hover:underline font-black"
+                              >
+                                Tap Refresh to fetch.
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </GlassCard>
+          </div>
+
+          {/* Daily channel views — YouTube only (Analytics API) */}
+          {platform === 'youtube' && (
+            <div className="space-y-6">
+              <GlassCard className="p-6 md:p-8 flex flex-col" hoverable={false}>
+                <h3 className="text-xl font-black text-neo-text">Daily channel views</h3>
+                <p className="text-xs text-neo-text/50 font-bold mt-1">
+                  Views per UTC day. Today is a partial day.
+                </p>
+                <p className="text-xs font-bold text-amber-700 mt-1">
+                  YouTube analytics are estimates and can lag public counters by up to two days.
+                </p>
+                <div className="h-[300px] w-full mt-6">
+                  {loading && !data ? (
+                    <div className="h-full flex items-center justify-center">
+                      <p className="text-neo-text/50 text-sm font-bold">Loading daily views…</p>
+                    </div>
+                  ) : data?.dailyViewsState === 'ok' && data.dailyViews ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={data.dailyViews}>
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          vertical={false}
+                          stroke="rgba(26,26,26,0.1)"
+                        />
+                        <XAxis
+                          dataKey="label"
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: '#1a1a1a', fontSize: 10, fontWeight: 700 }}
+                          dy={10}
+                        />
+                        <YAxis
+                          allowDecimals={false}
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: '#1a1a1a', fontSize: 10, fontWeight: 700 }}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#ffffff',
+                            border: '3px solid #1a1a1a',
+                            borderRadius: '8px',
+                            boxShadow: '4px 4px 0px 0px #1a1a1a',
+                          }}
+                          itemStyle={{ color: '#1a1a1a', fontWeight: 700 }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="views"
+                          name="Views"
+                          stroke="#1a1a1a"
+                          strokeWidth={3}
+                          dot={false}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  ) : data?.dailyViewsState === 'needs_enable' ? (
+                    <div className="h-full flex flex-col items-center justify-center border-3 border-dashed border-neo-border rounded-lg gap-3 p-6 text-center">
+                      <Activity size={32} className="text-neo-text/20" />
+                      <p className="text-neo-text/60 text-sm font-bold max-w-md">
+                        {data.dailyViewsReason}
+                      </p>
+                      {data.dailyViewsEnableUrl && (
+                        <a
+                          href={data.dailyViewsEnableUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-sm font-black text-brand-purple hover:underline"
+                        >
+                          Enable YouTube Analytics API <ExternalLink size={14} />
+                        </a>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="h-full flex flex-col items-center justify-center border-3 border-dashed border-neo-border rounded-lg gap-3 p-6 text-center">
+                      <Activity size={32} className="text-neo-text/20" />
+                      <p className="text-neo-text/50 text-sm font-bold">
+                        {data?.dailyViewsReason || 'No profile activity in this period.'}
+                      </p>
+                      {data?.dailyViewsState === 'needs_reconnect' && (
+                        <Link
+                          to="/app/accounts"
+                          className="text-sm font-black text-brand-purple hover:underline"
+                        >
+                          Reconnect account →
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </GlassCard>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

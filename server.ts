@@ -3395,6 +3395,1183 @@ app.get("/api/analytics/top-content", async (req, res) => {
     }
 });
 
+// --- Channel analytics (Wahdx model, 2026-12-04) ---------------------------
+// The Analytics page is CHANNEL analytics (views, followers/subscribers,
+// total videos per channel/platform) — NOT publishing analytics. The
+// Dashboard keeps the publishing sections; this page must contain ZERO
+// of: Requests/Attempts/Published/Failed/Success rate, Published-vs-failed
+// chart, By-platform publishing table, Workspace status cards, Next Post,
+// queue, activity feed.
+//
+// Data flow (feasibility research 2026-12-04):
+//   POST /api/analytics/refresh — heavy paginated aggregation per
+//     account: one platform_analytics_snapshots row ('real') + one
+//     content_platform_analytics row per video. Throttled to once per
+//     15 min per account (CACHE_TTL, same map as YouTube).
+//   GET /api/analytics/channels — the ONLY endpoint the Analytics page
+//     reads. Totals/counts come from the snapshots + content rows; cheap
+//     single-call profile stats (YouTube channels.list, TikTok user.info,
+//     IG profile, FB Page info) and Top-videos lists are fetched live,
+//     cached 15 min, so a page view never pays the paginated cost.
+//     YouTube daily views come from the Analytics API (10 quota units,
+//     cached 15 min). Top videos are live (not from the content table)
+//     because that table has NO permalink column — stored rows cannot
+//     link out ("Open on TikTok" needs share_url / permalink).
+//   Per-platform metric availability (current tokens, 2026-12-04):
+//     YouTube   — everything works now (subs/views/videos + daily chart).
+//     TikTok    — followers/likes/videos/views need user.info.stats +
+//                 video.list (added to the authorize URL 2026-12-04;
+//                 reconnect kehidupan+62; ALSO verify both scopes are
+//                 enabled for the TikTok app in the portal — under review,
+//                 the authorize URL may silently drop unapproved scopes).
+//     Instagram — followers/following/videos/likes work now (both paths);
+//                 total views need instagram_business_manage_insights
+//                 (direct) / instagram_manage_insights (legacy).
+//     Facebook  — followers/videos work now; views need read_insights
+//                 (28-day Page-insights window, labelled as such).
+//   A metric the token cannot fetch is NEVER shown as 0: snapshots store
+//   NULL for unknown totals and the endpoint returns a needs_reconnect
+//   state with the missing scope; the UI renders "—" + reason + a
+//   Reconnect action. (Caveat: the orphaned /api/analytics/overview
+//   endpoint coerces NULL to 0 when summing — no page renders it since
+//   the Dashboard moved to publishing analytics.)
+
+// Error carrying a reconnect action: the token lacks a scope (or the
+// scope was never granted). The refresh loop records it; the channels
+// endpoint surfaces it per account/metric.
+function channelScopeError(message: string, missingScope: string): any {
+  const e: any = new Error(message);
+  e.needsReconnect = true;
+  e.missingScope = missingScope;
+  return e;
+}
+
+// Classify a platform error object: "scope" (permission/scope —
+// reconnect with a wider scope), "expired" (token dead — reconnect),
+// "quota" (YouTube quota guard), "needs_enable" (Analytics API not
+// enabled in the Google project), anything else "other".
+function channelErrorKind(err: any): "scope" | "expired" | "quota" | "needs_enable" | "other" {
+  const code = err?.code;
+  const msg = String(err?.message || err?.error?.message || err || "");
+  const hay = `${code ?? ""} ${msg}`.toLowerCase();
+  if (code === 190 || /token.*expired|expired.*token|invalid.*token/i.test(msg)) return "expired";
+  if (/quota|exceeded/i.test(msg)) return "quota";
+  if (/not been used in project|has not been used|api.*not enabled|disabled/i.test(msg)) return "needs_enable";
+  if (
+    code === 200 || code === 10 ||
+    /scope|permission|not authorized|unauthorized|insufficient/i.test(hay)
+  ) return "scope";
+  return "other";
+}
+
+// --- TikTok channel fetch (refresh) ---
+async function refreshTikTokChannel(account: any, ownerId: string): Promise<void> {
+  if (!supabase) throw new Error("Supabase is not initialized");
+  const cacheKey = `ref_tt_${account.id}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return;
+
+  const accessToken = await getValidTikTokAccessToken(account as TikTokAccountRow);
+  // Profile stats need user.info.stats (authorize URL, 2026-12-04).
+  // user.info.basic alone returns NO stats at all.
+  const infoRes = await fetch(
+    "https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url,follower_count,following_count,likes_count,video_count",
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  const infoData: any = await infoRes.json().catch(() => ({}));
+  const infoErr = infoData?.error;
+  if (!infoRes.ok || infoErr || !infoData?.data?.user) {
+    const kind = channelErrorKind(infoErr || { message: `HTTP ${infoRes.status}` });
+    if (kind === "scope") {
+      throw channelScopeError(
+        "TikTok stats need the 'user.info.stats' permission — reconnect the TikTok account to enable it.",
+        "user.info.stats"
+      );
+    }
+    if (kind === "expired") throw new Error("TikTok access token is expired. Please reconnect.");
+    throw new Error(`TikTok profile fetch failed: ${infoErr?.message || infoErr?.code || `HTTP ${infoRes.status}`}`);
+  }
+  const user = infoData.data.user;
+
+  // Video list needs video.list (authorize URL, 2026-12-04). Page through
+  // all public videos (20/page, capped at 10 pages / 200 videos) to sum
+  // views and store per-video rows. If the scope is missing, the snapshot
+  // below still records the real followers/likes — but total_views stays
+  // NULL (unknown, never 0) and the scope error is thrown after the
+  // insert so the refresh response records the gap.
+  let videos: any[] = [];
+  let cursor: any = 0;
+  let hasMore = true;
+  let pages = 0;
+  let videoListBlocked: any = null;
+  while (hasMore && pages < 10) {
+    pages++;
+    const listRes = await fetch("https://open.tiktokapis.com/v2/video/list/", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        max_count: 20,
+        cursor,
+        fields: ["id", "title", "cover_image_url", "share_url", "view_count", "like_count", "comment_count", "share_count", "create_time"],
+      }),
+    });
+    const listData: any = await listRes.json().catch(() => ({}));
+    const listErr = listData?.error;
+    if (!listRes.ok || listErr) {
+      const kind = channelErrorKind(listErr || { message: `HTTP ${listRes.status}` });
+      if (kind === "scope") {
+        videoListBlocked = channelScopeError(
+          "TikTok videos need the 'video.list' permission — reconnect the TikTok account to enable it.",
+          "video.list"
+        );
+        break;
+      }
+      throw new Error(`TikTok video list failed: ${listErr?.message || listErr?.code || `HTTP ${listRes.status}`}`);
+    }
+    videos = videos.concat(listData?.data?.videos || []);
+    hasMore = !!listData?.data?.has_more;
+    cursor = listData?.data?.cursor;
+    if (cursor === undefined || cursor === null) hasMore = false;
+  }
+
+  const sum = (key: string) => videos.reduce((a, v) => a + (Number(v[key]) || 0), 0);
+  await supabase.from("platform_analytics_snapshots").insert({
+    platform: "tiktok",
+    account_id: account.id,
+    user_id: ownerId,
+    total_views: videoListBlocked ? null : sum("view_count"),
+    total_followers: Number(user.follower_count) || 0,
+    total_likes: Number(user.likes_count) || 0,
+    total_comments: videoListBlocked ? null : sum("comment_count"),
+    total_shares: videoListBlocked ? null : sum("share_count"),
+    data_status: "real",
+  });
+  for (const v of videos) {
+    await supabase.from("content_platform_analytics").upsert({
+      platform: "tiktok",
+      account_id: account.id,
+      user_id: ownerId,
+      external_content_id: String(v.id),
+      title: v.title || "",
+      thumbnail_url: v.cover_image_url || null,
+      posted_at: v.create_time ? new Date(Number(v.create_time) * 1000).toISOString() : null,
+      views: Number(v.view_count) || 0,
+      likes: Number(v.like_count) || 0,
+      comments: Number(v.comment_count) || 0,
+      shares: Number(v.share_count) || 0,
+      data_status: "real",
+    }, { onConflict: "account_id,external_content_id" });
+  }
+  youtubeMetadataCache.set(cacheKey, { data: true, timestamp: Date.now() });
+  if (videoListBlocked) throw videoListBlocked;
+}
+
+// Instagram host switch, same as publishToInstagram: direct-login rows
+// (payload.auth_method = "instagram_direct") use graph.instagram.com
+// with /me; legacy Facebook-Page rows use graph.facebook.com with the
+// IG user id.
+function igGraphForAccount(account: any): { host: string; userPath: string; isDirect: boolean } {
+  const isDirect = (account as any)?.payload?.auth_method === "instagram_direct";
+  return {
+    host: isDirect ? "graph.instagram.com" : "graph.facebook.com",
+    userPath: isDirect ? "me" : String(account.external_id),
+    isDirect,
+  };
+}
+
+// GET helper for IG reads (profile / media / insights). Throws an error
+// with .kind set (see channelErrorKind).
+async function igGet(account: any, accessToken: string, path: string): Promise<any> {
+  const { host, userPath } = igGraphForAccount(account);
+  const url = `https://${host}/v23.0/${userPath}${path}${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(accessToken)}`;
+  const res = await fetch(url, { method: "GET" });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    const err: any = new Error(data?.error?.message || `HTTP ${res.status}`);
+    err.graphError = data?.error;
+    err.kind = channelErrorKind(data?.error || {});
+    throw err;
+  }
+  return data;
+}
+
+// Per-media total views (lifetime) via the insights API. Needs
+// instagram_business_manage_insights (direct) / instagram_manage_insights
+// (legacy) — a permission error here is a scope gap, not a zero.
+async function igInsightsViews(account: any, accessToken: string, mediaId: string): Promise<number> {
+  const { host } = igGraphForAccount(account);
+  const url = `https://${host}/v23.0/${encodeURIComponent(mediaId)}/insights?metric=views&access_token=${encodeURIComponent(accessToken)}`;
+  const res = await fetch(url, { method: "GET" });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    const err: any = new Error(data?.error?.message || `HTTP ${res.status}`);
+    err.graphError = data?.error;
+    err.kind = channelErrorKind(data?.error || {});
+    throw err;
+  }
+  const values = data?.data?.[0]?.values || [];
+  return values.reduce((a: number, v: any) => a + (Number(v.value) || 0), 0);
+}
+
+// --- Instagram channel fetch (refresh) ---
+async function refreshInstagramChannel(account: any, ownerId: string): Promise<void> {
+  if (!supabase) throw new Error("Supabase is not initialized");
+  const cacheKey = `ref_ig_${account.id}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return;
+  const { accessToken } = decryptAccountTokens(account);
+  if (!accessToken) throw new Error("Instagram account has no access token. Please reconnect.");
+  if (account.expires_at && new Date(account.expires_at).getTime() < Date.now()) {
+    throw new Error("Instagram access token is expired. Please reconnect.");
+  }
+  const { isDirect } = igGraphForAccount(account);
+  const insightsScope = isDirect ? "instagram_business_manage_insights" : "instagram_manage_insights";
+
+  // Profile: followers/following/media counts work with the basic scopes
+  // on both paths.
+  let profile: any;
+  try {
+    profile = await igGet(account, accessToken, "?fields=id,username,followers_count,follows_count,media_count");
+  } catch (e: any) {
+    if (e.kind === "scope") {
+      throw channelScopeError(
+        "Instagram profile needs the basic Instagram permission — reconnect the account to enable it.",
+        isDirect ? "instagram_business_basic" : "instagram_basic"
+      );
+    }
+    throw e;
+  }
+
+  // Media: page through all media (limit 100/page, cap 2 pages / 200
+  // items). Only VIDEO / REELS rows are stored — ClipForge is a Reels
+  // clipper, and the Videos card counts Reels/video posts.
+  const mediaFields = "id,caption,media_type,media_product_type,thumbnail_url,timestamp,like_count,comments_count,permalink";
+  let media: any[] = [];
+  let after: string | null = null;
+  let mediaPages = 0;
+  do {
+    mediaPages++;
+    const page = await igGet(account, accessToken, `/media?fields=${mediaFields}&limit=100${after ? `&after=${after}` : ""}`);
+    media = media.concat(page?.data || []);
+    after = page?.paging?.cursors?.after || null;
+  } while (after && mediaPages < 2);
+  const videos = media.filter((m: any) => m.media_type === "VIDEO" || m.media_product_type === "REELS");
+
+  // Total views need the insights scope (added 2026-12-04). Probe the
+  // first video: a permission error means the scope is missing — store
+  // rows with views NULL (unknown, never 0) and throw after the insert
+  // so the refresh response records the gap.
+  let viewsBlocked: any = null;
+  const viewsById = new Map<string, number>();
+  if (videos.length > 0) {
+    try {
+      viewsById.set(String(videos[0].id), await igInsightsViews(account, accessToken, videos[0].id));
+      for (let i = 1; i < videos.length; i += 10) {
+        const batch = videos.slice(i, i + 10);
+        const results = await Promise.all(batch.map(async (v: any) => {
+          try { return [String(v.id), await igInsightsViews(account, accessToken, v.id)] as const; }
+          catch { return [String(v.id), null] as const; }
+        }));
+        for (const [id, val] of results) if (val !== null) viewsById.set(id, val);
+      }
+    } catch (e: any) {
+      if (e.kind === "scope") {
+        viewsBlocked = channelScopeError(
+          `Instagram views need the '${insightsScope}' permission — reconnect the account to enable it.`,
+          insightsScope
+        );
+      } else { throw e; }
+    }
+  }
+  const totalViews = viewsBlocked ? null : [...viewsById.values()].reduce((a, b) => a + b, 0);
+  const totalLikes = videos.reduce((a, v) => a + (Number(v.like_count) || 0), 0);
+
+  await supabase.from("platform_analytics_snapshots").insert({
+    platform: "instagram",
+    account_id: account.id,
+    user_id: ownerId,
+    total_views: totalViews,
+    total_followers: Number(profile.followers_count) || 0,
+    total_likes: totalLikes,
+    total_comments: videos.reduce((a, v) => a + (Number(v.comments_count) || 0), 0),
+    total_shares: null,
+    data_status: "real",
+  });
+  for (const v of videos) {
+    await supabase.from("content_platform_analytics").upsert({
+      platform: "instagram",
+      account_id: account.id,
+      user_id: ownerId,
+      external_content_id: String(v.id),
+      title: v.caption || "",
+      thumbnail_url: v.thumbnail_url || null,
+      posted_at: v.timestamp || null,
+      views: viewsById.has(String(v.id)) ? viewsById.get(String(v.id))! : null,
+      likes: Number(v.like_count) || 0,
+      comments: Number(v.comments_count) || 0,
+      shares: null,
+      data_status: "real",
+    }, { onConflict: "account_id,external_content_id" });
+  }
+  youtubeMetadataCache.set(cacheKey, { data: true, timestamp: Date.now() });
+  if (viewsBlocked) throw viewsBlocked;
+}
+
+// Facebook Page views (28-day window) via Page insights. Needs
+// read_insights (added 2026-12-04). Tries page_media_view first, then
+// page_video_views — metric names differ across Graph versions. The
+// card is labelled "Views (28 days)", never a lifetime total.
+async function fbPageViews28d(pageId: string, pageAccessToken: string): Promise<number> {
+  for (const metric of ["page_media_view", "page_video_views"]) {
+    const res = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(pageId)}/insights?metric=${metric}&period=days_28&access_token=${encodeURIComponent(pageAccessToken)}`, { method: "GET" });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok || data?.error) {
+      if (channelErrorKind(data?.error || {}) === "scope") {
+        const err: any = new Error(data?.error?.message || "Insights permission missing");
+        err.kind = "scope";
+        throw err;
+      }
+      continue; // unknown metric name etc. — try the next one
+    }
+    const values = data?.data?.[0]?.values || [];
+    return values.reduce((a: number, v: any) => a + (Number(v.value) || 0), 0);
+  }
+  const err: any = new Error("Facebook Page views are not available for this Page.");
+  err.kind = "other";
+  throw err;
+}
+
+// --- Facebook channel fetch (refresh) ---
+async function refreshFacebookChannel(account: any, ownerId: string): Promise<void> {
+  if (!supabase) throw new Error("Supabase is not initialized");
+  const cacheKey = `ref_fb_${account.id}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return;
+  const pageAccessToken = decryptAccountTokens(account).accessToken;
+  if (!pageAccessToken) throw new Error("Facebook Page has no access token. Please reconnect.");
+  if (account.expires_at && new Date(account.expires_at).getTime() < Date.now()) {
+    throw new Error("Facebook Page access token is expired. Please reconnect.");
+  }
+  const pageId = account.external_id;
+  if (!pageId) throw new Error("Facebook Reels account missing external_id (Page ID). Please reconnect.");
+
+  const fbGet = async (path: string): Promise<any> => {
+    const sep = path.includes("?") ? "&" : "?";
+    const res = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(pageId)}${path}${sep}access_token=${encodeURIComponent(pageAccessToken)}`, { method: "GET" });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok || data?.error) {
+      const err: any = new Error(data?.error?.message || `HTTP ${res.status}`);
+      err.graphError = data?.error;
+      err.kind = channelErrorKind(data?.error || {});
+      throw err;
+    }
+    return data;
+  };
+
+  // Followers work with pages_read_engagement (current scope).
+  let pageInfo: any;
+  try {
+    pageInfo = await fbGet("?fields=id,name,followers_count");
+  } catch (e: any) {
+    if (e.kind === "scope") {
+      throw channelScopeError(
+        "Facebook followers need the 'pages_read_engagement' permission — reconnect the Page to enable it.",
+        "pages_read_engagement"
+      );
+    }
+    throw e;
+  }
+
+  // Videos: page through all (limit 100/page, cap 3 pages / 300). Rows
+  // carry no view counts without read_insights.
+  let videos: any[] = [];
+  let after: string | null = null;
+  let videoPages = 0;
+  do {
+    videoPages++;
+    const page = await fbGet(`/videos?fields=id,title,description,created_time,permalink_url,picture&limit=100${after ? `&after=${after}` : ""}`);
+    videos = videos.concat(page?.data || []);
+    after = page?.paging?.cursors?.after || null;
+  } while (after && videoPages < 3);
+
+  // Total views need read_insights (added 2026-12-04). On a scope gap
+  // total_views stays NULL (unknown, never 0) and the error is thrown
+  // after the insert so the refresh response records the gap.
+  let viewsBlocked: any = null;
+  let totalViews: number | null = null;
+  try {
+    totalViews = await fbPageViews28d(pageId, pageAccessToken);
+  } catch (e: any) {
+    if (e.kind === "scope") {
+      viewsBlocked = channelScopeError(
+        "Facebook views need the 'read_insights' permission — reconnect the Page to enable it.",
+        "read_insights"
+      );
+    } else { throw e; }
+  }
+
+  await supabase.from("platform_analytics_snapshots").insert({
+    platform: "facebook_reels",
+    account_id: account.id,
+    user_id: ownerId,
+    total_views: totalViews,
+    total_followers: Number(pageInfo.followers_count) || 0,
+    total_likes: null,
+    total_comments: null,
+    total_shares: null,
+    data_status: "real",
+  });
+  for (const v of videos) {
+    await supabase.from("content_platform_analytics").upsert({
+      platform: "facebook_reels",
+      account_id: account.id,
+      user_id: ownerId,
+      external_content_id: String(v.id),
+      title: v.title || v.description || "",
+      thumbnail_url: v.picture || null,
+      posted_at: v.created_time || null,
+      views: null,
+      likes: null,
+      comments: null,
+      shares: null,
+      data_status: "real",
+    }, { onConflict: "account_id,external_content_id" });
+  }
+  youtubeMetadataCache.set(cacheKey, { data: true, timestamp: Date.now() });
+  if (viewsBlocked) throw viewsBlocked;
+}
+
+// --- Live helpers for GET /api/analytics/channels --------------------------
+// Cheap single calls, cached 15 min (same map as the refresh throttle).
+// The paginated aggregation stays in refresh; these only fill the gaps
+// the snapshot tables cannot hold (profile stats, top-video permalinks,
+// YouTube daily views).
+
+function sortTopVideos(list: any[], rankBy: string): any[] {
+  const arr = [...list];
+  if (rankBy === "likes") arr.sort((a, b) => (b.likes ?? 0) - (a.likes ?? 0));
+  else if (rankBy === "newest") arr.sort((a, b) => String(b.publishedAt || "").localeCompare(String(a.publishedAt || "")));
+  else arr.sort((a, b) => (b.views ?? 0) - (a.views ?? 0));
+  return arr;
+}
+
+async function fetchTikTokUserInfoLive(account: any): Promise<any> {
+  const cacheKey = `ch_tt_info_${account.id}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
+  const accessToken = await getValidTikTokAccessToken(account as TikTokAccountRow);
+  const res = await fetch(
+    "https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url,follower_count,following_count,likes_count,video_count",
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  const data: any = await res.json().catch(() => ({}));
+  const err = data?.error;
+  if (!res.ok || err || !data?.data?.user) {
+    const e: any = new Error(err?.message || err?.code || `HTTP ${res.status}`);
+    e.kind = channelErrorKind(err || {});
+    e.missingScope = e.kind === "scope" ? "user.info.stats" : null;
+    throw e;
+  }
+  youtubeMetadataCache.set(cacheKey, { data: data.data.user, timestamp: Date.now() });
+  return data.data.user;
+}
+
+async function fetchIgProfileLive(account: any): Promise<any> {
+  const cacheKey = `ch_ig_prof_${account.id}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
+  const { accessToken } = decryptAccountTokens(account);
+  if (!accessToken) {
+    const e: any = new Error("Instagram account has no access token. Please reconnect.");
+    e.kind = "expired";
+    throw e;
+  }
+  const profile = await igGet(account, accessToken, "?fields=id,username,followers_count,follows_count,media_count");
+  youtubeMetadataCache.set(cacheKey, { data: profile, timestamp: Date.now() });
+  return profile;
+}
+
+async function fetchFbPageLive(account: any): Promise<any> {
+  const cacheKey = `ch_fb_page_${account.id}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
+  const pageAccessToken = decryptAccountTokens(account).accessToken;
+  if (!pageAccessToken) {
+    const e: any = new Error("Facebook Page has no access token. Please reconnect.");
+    e.kind = "expired";
+    throw e;
+  }
+  const pageId = account.external_id;
+  const res = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(pageId)}?fields=id,name,followers_count,picture&access_token=${encodeURIComponent(pageAccessToken)}`, { method: "GET" });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    const e: any = new Error(data?.error?.message || `HTTP ${res.status}`);
+    e.kind = channelErrorKind(data?.error || {});
+    throw e;
+  }
+  youtubeMetadataCache.set(cacheKey, { data, timestamp: Date.now() });
+  return data;
+}
+
+async function fetchYtChannelLive(accountId: string): Promise<any> {
+  const cacheKey = `ch_yt_chan_${accountId}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
+  trackQuota(1);
+  const youtube = await getAuthenticatedYoutube(accountId);
+  const res = await youtube.channels.list({ part: ["snippet", "statistics"], mine: true });
+  const channel = res.data.items?.[0];
+  if (!channel) throw new Error("YouTube channel not found");
+  const out = {
+    title: channel.snippet?.title || "",
+    thumbnail: channel.snippet?.thumbnails?.default?.url || null,
+    subscriberCount: channel.statistics?.subscriberCount ?? null,
+    viewCount: channel.statistics?.viewCount ?? null,
+    videoCount: channel.statistics?.videoCount ?? null,
+  };
+  youtubeMetadataCache.set(cacheKey, { data: out, timestamp: Date.now() });
+  return out;
+}
+
+// Daily views per UTC day via the YouTube Analytics API (10 quota units,
+// cached 15 min). Days the API omits (zero views) are filled with 0 —
+// the UI note covers the ~2-day lag ("Today is a partial day").
+async function fetchYtDailyViews(accountId: string, startDate: string, endDate: string): Promise<{ rows: { date: string; label: string; views: number }[] }> {
+  if (!supabase) throw new Error("Supabase is not initialized");
+  const cacheKey = `ch_yt_daily_${accountId}_${startDate}_${endDate}`;
+  const cached = analyticsCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
+  const { data: snap } = await owned(supabase
+    .from("platform_analytics_snapshots")
+    .select("data_status")
+    .eq("account_id", accountId)
+    .order("created_at", { ascending: false })
+    .limit(1), await getOwnerId());
+  if (snap?.[0]?.data_status === "quota_limited" || !isQuotaSafe()) {
+    const e: any = new Error("YouTube Analytics disabled (Quota-Safe Mode active).");
+    e.kind = "quota";
+    throw e;
+  }
+  trackQuota(10);
+  const analytics = await getAuthenticatedYoutubeAnalytics(accountId);
+  let response: any;
+  try {
+    response = await analytics.reports.query({
+      ids: "channel==MINE",
+      startDate,
+      endDate,
+      metrics: "views",
+      dimensions: "day",
+      sort: "day",
+    });
+  } catch (e: any) {
+    const msg = e.response?.data?.error?.message || e.message || "";
+    if (/quota|exceeded/i.test(msg)) {
+      const q: any = new Error("YouTube Analytics quota reached.");
+      q.kind = "quota";
+      throw q;
+    }
+    if (/not been used in project|disabled/i.test(msg)) {
+      const enableUrl = msg.match(/https:\/\/console\.developers\.google\.com\/apis\/api\/youtubeanalytics\.googleapis\.com\/overview\?project=\d+/)?.[0] || null;
+      const n: any = new Error("YouTube Analytics API is not enabled for your Google Cloud Project.");
+      n.kind = "needs_enable";
+      n.enableUrl = enableUrl;
+      throw n;
+    }
+    if (/scope/i.test(msg)) {
+      const s: any = new Error("YouTube Analytics permission is required. Please reconnect your account and grant Analytics access.");
+      s.kind = "scope";
+      throw s;
+    }
+    throw e;
+  }
+  const rows = (response.data.rows || []).map((r: any[]) => {
+    const d = String(r[0]);
+    const label = new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    return { date: d, label, views: Number(r[1]) || 0 };
+  });
+  const filled: { date: string; label: string; views: number }[] = [];
+  const byDate = new Map<string, { date: string; label: string; views: number }>();
+  for (const r of rows) byDate.set(r.date, r);
+  const cur = new Date(`${startDate}T00:00:00Z`);
+  const end = new Date(`${endDate}T00:00:00Z`);
+  while (cur <= end) {
+    const key = cur.toISOString().slice(0, 10);
+    const label = cur.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    filled.push(byDate.get(key) || { date: key, label, views: 0 });
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  const out = { rows: filled };
+  analyticsCache.set(cacheKey, { data: out, timestamp: Date.now() });
+  return out;
+}
+
+async function fetchYtTopVideos(accountId: string, rankBy: string, limit: number): Promise<any[]> {
+  const cacheKey = `ch_yt_top_${accountId}_${rankBy}_${limit}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
+  const youtube = await getAuthenticatedYoutube(accountId);
+  trackQuota(1);
+  const meta = await youtube.channels.list({ part: ["contentDetails"], mine: true });
+  const uploadsId = meta.data.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+  if (!uploadsId) return [];
+  trackQuota(1);
+  const listRes = await youtube.playlistItems.list({ part: ["snippet"], playlistId: uploadsId, maxResults: 50 });
+  const ids = (listRes.data.items || []).map((v: any) => v.snippet?.resourceId?.videoId).filter(Boolean);
+  if (ids.length === 0) return [];
+  trackQuota(1);
+  const detailsRes = await youtube.videos.list({ part: ["snippet", "statistics"], id: ids });
+  let videos = (detailsRes.data.items || []).map((v: any) => ({
+    title: v.snippet?.title || "",
+    thumbnailUrl: v.snippet?.thumbnails?.medium?.url || v.snippet?.thumbnails?.default?.url || null,
+    permalinkUrl: `https://www.youtube.com/watch?v=${v.id}`,
+    platformLabel: "YouTube",
+    views: Number(v.statistics?.viewCount) || 0,
+    likes: Number(v.statistics?.likeCount) || 0,
+    publishedAt: v.snippet?.publishedAt || null,
+  }));
+  videos = sortTopVideos(videos, rankBy).slice(0, limit);
+  youtubeMetadataCache.set(cacheKey, { data: videos, timestamp: Date.now() });
+  return videos;
+}
+
+async function fetchTikTokTopVideos(account: any, rankBy: string, limit: number): Promise<any[]> {
+  const cacheKey = `ch_tt_top_${account.id}_${rankBy}_${limit}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
+  const accessToken = await getValidTikTokAccessToken(account as TikTokAccountRow);
+  const res = await fetch("https://open.tiktokapis.com/v2/video/list/", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      max_count: 20,
+      cursor: 0,
+      fields: ["id", "title", "cover_image_url", "share_url", "view_count", "like_count", "comment_count", "share_count", "create_time"],
+    }),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  const err = data?.error;
+  if (!res.ok || err) {
+    const e: any = new Error(err?.message || err?.code || `HTTP ${res.status}`);
+    e.kind = channelErrorKind(err || {});
+    e.missingScope = e.kind === "scope" ? "video.list" : null;
+    throw e;
+  }
+  let videos = (data?.data?.videos || []).map((v: any) => ({
+    title: v.title || "",
+    thumbnailUrl: v.cover_image_url || null,
+    permalinkUrl: v.share_url || null,
+    platformLabel: "TikTok",
+    views: Number(v.view_count) || 0,
+    likes: Number(v.like_count) || 0,
+    publishedAt: v.create_time ? new Date(Number(v.create_time) * 1000).toISOString() : null,
+  }));
+  videos = sortTopVideos(videos, rankBy).slice(0, limit);
+  youtubeMetadataCache.set(cacheKey, { data: videos, timestamp: Date.now() });
+  return videos;
+}
+
+async function fetchIgTopVideos(account: any, rankBy: string, limit: number, viewsById: Map<string, number>): Promise<any[]> {
+  const cacheKey = `ch_ig_top_${account.id}_${rankBy}_${limit}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
+  const { accessToken } = decryptAccountTokens(account);
+  if (!accessToken) {
+    const e: any = new Error("Instagram account has no access token. Please reconnect.");
+    e.kind = "expired";
+    throw e;
+  }
+  const mediaFields = "id,caption,media_type,media_product_type,thumbnail_url,timestamp,like_count,comments_count,permalink";
+  const page = await igGet(account, accessToken, `/media?fields=${mediaFields}&limit=50`);
+  let videos = (page?.data || [])
+    .filter((m: any) => m.media_type === "VIDEO" || m.media_product_type === "REELS")
+    .map((m: any) => ({
+      title: m.caption || "",
+      thumbnailUrl: m.thumbnail_url || null,
+      permalinkUrl: m.permalink || null,
+      platformLabel: "Instagram",
+      views: viewsById.get(String(m.id)) ?? null,
+      likes: Number(m.like_count) || 0,
+      publishedAt: m.timestamp || null,
+    }));
+  if (rankBy === "views" && !videos.some((v: any) => v.views !== null)) {
+    const e: any = new Error("Instagram views need the insights permission — reconnect the account to enable it.");
+    e.kind = "scope";
+    e.missingScope = (account as any)?.payload?.auth_method === "instagram_direct"
+      ? "instagram_business_manage_insights"
+      : "instagram_manage_insights";
+    throw e;
+  }
+  videos = sortTopVideos(videos, rankBy).slice(0, limit);
+  youtubeMetadataCache.set(cacheKey, { data: videos, timestamp: Date.now() });
+  return videos;
+}
+
+async function fetchFbTopVideos(account: any, rankBy: string, limit: number): Promise<any[]> {
+  const cacheKey = `ch_fb_top_${account.id}_${rankBy}_${limit}`;
+  const cached = youtubeMetadataCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
+  const pageAccessToken = decryptAccountTokens(account).accessToken;
+  if (!pageAccessToken) {
+    const e: any = new Error("Facebook Page has no access token. Please reconnect.");
+    e.kind = "expired";
+    throw e;
+  }
+  const pageId = account.external_id;
+  const res = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(pageId)}/videos?fields=id,title,description,created_time,permalink_url,picture&limit=20&access_token=${encodeURIComponent(pageAccessToken)}`, { method: "GET" });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    const e: any = new Error(data?.error?.message || `HTTP ${res.status}`);
+    e.kind = channelErrorKind(data?.error || {});
+    throw e;
+  }
+  let videos = (data?.data || []).map((v: any) => ({
+    title: v.title || v.description || "",
+    thumbnailUrl: v.picture || null,
+    permalinkUrl: v.permalink_url || null,
+    platformLabel: "Facebook",
+    views: null as number | null,
+    likes: null as number | null,
+    publishedAt: v.created_time || null,
+    _id: String(v.id),
+  }));
+  if (rankBy === "views") {
+    // Per-video insights need read_insights. Probe the latest 10.
+    const candidates = videos.slice(0, 10);
+    try {
+      const withViews = await Promise.all(candidates.map(async (v: any) => {
+        const r = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(v._id)}/video_insights?metric=total_video_views&access_token=${encodeURIComponent(pageAccessToken)}`, { method: "GET" });
+        const d: any = await r.json().catch(() => ({}));
+        if (!r.ok || d?.error) {
+          const e: any = new Error(d?.error?.message || `HTTP ${r.status}`);
+          e.kind = channelErrorKind(d?.error || {});
+          throw e;
+        }
+        const vals = d?.data?.[0]?.values || [];
+        return { ...v, views: vals.reduce((a: number, x: any) => a + (Number(x.value) || 0), 0) };
+      }));
+      videos = withViews.concat(videos.slice(10));
+    } catch (e: any) {
+      if (e.kind === "scope") {
+        const s: any = new Error("Facebook video views need the 'read_insights' permission — reconnect the Page to enable it.");
+        s.kind = "scope";
+        s.missingScope = "read_insights";
+        throw s;
+      }
+      throw e;
+    }
+  }
+  videos = sortTopVideos(videos, rankBy).slice(0, limit).map(({ _id, ...rest }: any) => rest);
+  youtubeMetadataCache.set(cacheKey, { data: videos, timestamp: Date.now() });
+  return videos;
+}
+
+// Latest 'real'/'quota_limited' snapshot for one account, or null.
+async function channelAccountSnapshot(accountId: string, ownerId: string): Promise<any | null> {
+  if (!supabase) return null;
+  const { data, error } = await owned(supabase
+    .from("platform_analytics_snapshots")
+    .select("*")
+    .eq("account_id", accountId)
+    .in("data_status", ["real", "quota_limited"])
+    .order("created_at", { ascending: false })
+    .limit(1), ownerId);
+  if (error) return null;
+  return data?.[0] || null;
+}
+
+// How many content rows are stored for one account (IG/FB "Videos" card:
+// the refresh stores video rows only, so the row count IS the video
+// count; TikTok/YouTube use the live profile totals instead).
+async function channelContentCount(accountId: string, ownerId: string): Promise<number> {
+  if (!supabase) return 0;
+  const { data, error } = await owned(supabase
+    .from("content_platform_analytics")
+    .select("id")
+    .eq("account_id", accountId), ownerId);
+  if (error) return 0;
+  return (data || []).length;
+}
+
+// external_content_id -> stored views, for the IG top-videos-by-views
+// merge (live media rows carry no view counts).
+async function channelContentViewsById(accountId: string, ownerId: string): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (!supabase) return map;
+  const { data, error } = await owned(supabase
+    .from("content_platform_analytics")
+    .select("external_content_id, views")
+    .eq("account_id", accountId)
+    .not("views", "is", null), ownerId);
+  if (error) return map;
+  for (const row of data || []) map.set(String(row.external_content_id), Number(row.views) || 0);
+  return map;
+}
+
+// One account's row for the channels response: live profile stats +
+// snapshot totals, with an honest state when either is missing.
+async function buildChannelAccount(account: any, platform: string, ownerId: string): Promise<any> {
+  const snapshot = await channelAccountSnapshot(account.id, ownerId);
+  const contentCount = await channelContentCount(account.id, ownerId);
+  const entry: any = {
+    id: account.id,
+    name: account.account_name || account.platform,
+    handle: null,
+    avatarUrl: null,
+    status: account.status || "active",
+    state: snapshot ? "ok" : "never_synced",
+    stateReason: snapshot ? null : "No analytics synced yet — tap Refresh to fetch this account.",
+    missingScope: null,
+    stats: { followers: null, following: null, likes: null, videos: null, views: null },
+    snapshotAt: snapshot?.created_at || null,
+  };
+  if (account.status === "expired") {
+    entry.state = "expired";
+    entry.stateReason = "Token expired — reconnect this account.";
+  }
+  try {
+    if (platform === "youtube") {
+      const live = await fetchYtChannelLive(account.id);
+      entry.name = live.title || entry.name;
+      entry.avatarUrl = live.thumbnail;
+      entry.stats.followers = live.subscriberCount !== null && live.subscriberCount !== undefined ? Number(live.subscriberCount) : null;
+      entry.stats.views = live.viewCount !== null && live.viewCount !== undefined ? Number(live.viewCount) : null;
+      entry.stats.videos = live.videoCount !== null && live.videoCount !== undefined ? Number(live.videoCount) : null;
+      // A hidden subscriber count comes back null — fall back to the
+      // last synced snapshot instead of showing nothing.
+      if (entry.stats.followers === null && snapshot) entry.stats.followers = snapshot.total_followers ?? null;
+      if (entry.stats.views === null && snapshot) entry.stats.views = snapshot.total_views ?? null;
+    } else if (platform === "tiktok") {
+      const user = await fetchTikTokUserInfoLive(account);
+      entry.name = user.display_name || entry.name;
+      entry.avatarUrl = user.avatar_url || null;
+      entry.stats.followers = Number(user.follower_count) || 0;
+      entry.stats.following = Number(user.following_count) || 0;
+      entry.stats.likes = Number(user.likes_count) || 0;
+      entry.stats.videos = Number(user.video_count) || 0;
+      entry.stats.views = snapshot?.total_views ?? null;
+      if (snapshot && snapshot.total_views === null) {
+        entry.viewsState = "needs_reconnect";
+        entry.viewsReason = "Total views need the 'video.list' permission.";
+        entry.missingScope = "video.list";
+      }
+    } else if (platform === "instagram") {
+      const profile = await fetchIgProfileLive(account);
+      entry.name = profile.username ? `@${profile.username}` : entry.name;
+      entry.stats.followers = Number(profile.followers_count) || 0;
+      entry.stats.following = Number(profile.follows_count) || 0;
+      entry.stats.videos = contentCount;
+      entry.stats.likes = snapshot?.total_likes ?? null;
+      entry.stats.views = snapshot?.total_views ?? null;
+      if (snapshot && snapshot.total_views === null) {
+        entry.viewsState = "needs_reconnect";
+        entry.viewsReason = "Total views need the insights permission.";
+        entry.missingScope = (account as any)?.payload?.auth_method === "instagram_direct"
+          ? "instagram_business_manage_insights"
+          : "instagram_manage_insights";
+      }
+    } else if (platform === "facebook_reels") {
+      const page = await fetchFbPageLive(account);
+      entry.name = page.name || entry.name;
+      entry.avatarUrl = page.picture?.data?.url || null;
+      entry.stats.followers = Number(page.followers_count) || 0;
+      entry.stats.videos = contentCount;
+      entry.stats.views = snapshot?.total_views ?? null;
+      if (snapshot && snapshot.total_views === null) {
+        entry.viewsState = "needs_reconnect";
+        entry.viewsReason = "Total views need the 'read_insights' permission.";
+        entry.missingScope = "read_insights";
+      }
+    }
+  } catch (e: any) {
+    // Live profile fetch failed — the snapshot (if any) still stands.
+    if (e.kind === "scope") {
+      entry.state = "needs_reconnect";
+      entry.stateReason = e.message || "This account needs a reconnect to show analytics.";
+      entry.missingScope = e.missingScope || null;
+    } else if (e.kind === "expired") {
+      entry.state = "expired";
+      entry.stateReason = e.message || "Token expired — reconnect this account.";
+    } else {
+      entry.state = snapshot ? "ok" : "never_synced";
+      entry.stateReason = snapshot
+        ? null
+        : `Could not fetch this account (${e.message || "unknown error"}) — tap Refresh to retry.`;
+    }
+    if (snapshot) {
+      if (entry.stats.followers === null) entry.stats.followers = snapshot.total_followers ?? null;
+      if (entry.stats.views === null) entry.stats.views = snapshot.total_views ?? null;
+      if (entry.stats.likes === null) entry.stats.likes = snapshot.total_likes ?? null;
+      if (platform !== "youtube" && platform !== "tiktok" && entry.stats.videos === null) entry.stats.videos = contentCount;
+    }
+  }
+  return entry;
+}
+
+// GET /api/analytics/channels?platform=youtube|tiktok|instagram|facebook_reels&period=7d|30d&account=all|<id>&rankBy=views|likes|newest&limit=5|10|20
+// The Analytics page's ONLY data source. Totals/counts come from the
+// snapshots written by POST /api/analytics/refresh; profile stats, Top
+// videos and (YouTube) daily views are fetched live and cached 15 min.
+// A metric the token cannot fetch comes back null with a needs_reconnect
+// state — never 0, never invented.
+app.get("/api/analytics/channels", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Supabase offline" });
+  try {
+    const ownerId = await ownerIdForReq(req);
+    const PLATFORMS = ["youtube", "tiktok", "instagram", "facebook_reels"] as const;
+    const rawPlatform = typeof req.query.platform === "string" ? req.query.platform : "youtube";
+    const platform = (PLATFORMS as readonly string[]).includes(rawPlatform) ? rawPlatform : "youtube";
+    const period = req.query.period === "7d" ? "7d" : "30d";
+    const days = period === "7d" ? 7 : 30;
+    const accountFilter = typeof req.query.account === "string" ? req.query.account : "all";
+    const rankBy = ["views", "likes", "newest"].includes(String(req.query.rankBy)) ? String(req.query.rankBy) : "views";
+    const limitRaw = Number(req.query.limit);
+    const limit = [5, 10, 20].includes(limitRaw) ? limitRaw : 10;
+
+    const start = new Date();
+    start.setUTCDate(start.getUTCDate() - (days - 1));
+    start.setUTCHours(0, 0, 0, 0);
+    const end = new Date();
+    const startIso = start.toISOString();
+    const fmtDay = (d: Date) =>
+      d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+    const rangeLabel = `${fmtDay(start)} – ${fmtDay(end)} UTC`;
+    const now = new Date();
+    const updatedLabel = now.toLocaleString("en-US", {
+      month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC",
+    });
+
+    const { data: accountRows, error: acctErr } = await owned(
+      supabase
+        .from("connected_accounts")
+        .select("id, platform, account_name, status, external_id, access_token, refresh_token, expires_at, payload")
+        .eq("platform", platform)
+        .order("account_name", { ascending: true }),
+      ownerId
+    );
+    if (acctErr) throw acctErr;
+    let accounts = accountRows || [];
+    if (accountFilter !== "all") accounts = accounts.filter((a: any) => a.id === accountFilter);
+
+    const entries: any[] = [];
+    for (const account of accounts) entries.push(await buildChannelAccount(account, platform, ownerId));
+
+    const sumStat = (key: string) => {
+      let total = 0;
+      let any = false;
+      for (const e of entries) {
+        const v = e.stats?.[key];
+        if (typeof v === "number") { total += v; any = true; }
+      }
+      return any ? total : null;
+    };
+    const totals = {
+      followers: sumStat("followers"),
+      following: sumStat("following"),
+      likes: sumStat("likes"),
+      videos: sumStat("videos"),
+      views: sumStat("views"),
+    };
+
+    // Cards per platform — server-defined so the UI renders whatever the
+    // platform actually has (YouTube 3, TikTok 5, Instagram 5, Facebook
+    // 3), never a fixed 4 and never a fake number.
+    const gap = (): { state: string; reason: string } => {
+      if (entries.some((e: any) => e.state === "needs_reconnect")) {
+        return {
+          state: "needs_reconnect",
+          reason: entries.find((e: any) => e.state === "needs_reconnect")?.stateReason || "Reconnect this account to enable analytics.",
+        };
+      }
+      if (entries.some((e: any) => e.state === "expired")) {
+        return { state: "expired", reason: "Token expired — reconnect this account." };
+      }
+      if (entries.length === 0) return { state: "unavailable", reason: "No account connected for this platform." };
+      if (entries.every((e: any) => e.state === "never_synced")) {
+        return { state: "unavailable", reason: "No analytics synced yet — tap Refresh to fetch." };
+      }
+      return { state: "unavailable", reason: "Not available." };
+    };
+    const mkCard = (key: string, label: string, value: number | null, reason?: string | null) => {
+      if (value !== null) return { key, label, value, state: "ok", reason: null };
+      const g = gap();
+      return { key, label, value: null, state: g.state, reason: reason || g.reason };
+    };
+    let cards: any[] = [];
+    if (platform === "youtube") {
+      cards = [
+        mkCard("followers", "Subscribers", totals.followers),
+        mkCard("views", "Views", totals.views),
+        mkCard("videos", "Videos", totals.videos),
+      ];
+    } else if (platform === "tiktok") {
+      cards = [
+        mkCard("followers", "Followers", totals.followers),
+        mkCard("following", "Following", totals.following),
+        mkCard("likes", "Likes", totals.likes),
+        mkCard("videos", "Videos", totals.videos),
+        mkCard("views", "Views", totals.views, "Total views need the 'video.list' permission — reconnect TikTok to enable it."),
+      ];
+    } else if (platform === "instagram") {
+      cards = [
+        mkCard("followers", "Followers", totals.followers),
+        mkCard("following", "Following", totals.following),
+        mkCard("likes", "Likes", totals.likes),
+        mkCard("videos", "Videos", totals.videos),
+        mkCard("views", "Views", totals.views, "Total views need the insights permission — reconnect Instagram to enable it."),
+      ];
+    } else {
+      cards = [
+        mkCard("followers", "Followers", totals.followers),
+        mkCard("videos", "Videos", totals.videos),
+        mkCard("views", "Views (28 days)", totals.views, "Total views need the 'read_insights' permission — reconnect the Page to enable it."),
+      ];
+    }
+
+    // Top videos — live per-platform fetch (cached 15 min), ranked by
+    // the requested metric, filtered to the selected period. "Videos
+    // published in this period; metrics are lifetime totals."
+    const rankOptions =
+      platform === "youtube"
+        ? [{ id: "views", label: "Top views" }, { id: "likes", label: "Top likes" }, { id: "newest", label: "Newest" }]
+        : platform === "tiktok"
+          ? [{ id: "views", label: "Top views" }, { id: "likes", label: "Top likes" }, { id: "newest", label: "Newest" }]
+          : platform === "instagram"
+            ? [{ id: "likes", label: "Top likes" }, { id: "newest", label: "Newest" }, { id: "views", label: "Top views" }]
+            : [{ id: "newest", label: "Newest" }, { id: "views", label: "Top views" }];
+    const effectiveRankBy = rankOptions.some((o) => o.id === rankBy) ? rankBy : rankOptions[0].id;
+    let topVideos: any[] = [];
+    let topVideosState = "ok";
+    let topVideosReason: string | null = null;
+    let topVideosMissingScope: string | null = null;
+    if (accounts.length === 0) {
+      topVideosState = "empty";
+      topVideosReason = "No account connected for this platform.";
+    } else {
+      const jobs = accounts.map(async (a: any) => {
+        try {
+          if (platform === "youtube") return (await fetchYtTopVideos(a.id, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: a.account_name || a.platform }));
+          if (platform === "tiktok") return (await fetchTikTokTopVideos(a, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: a.account_name || a.platform }));
+          if (platform === "instagram") {
+            const viewsById = await channelContentViewsById(a.id, ownerId);
+            return (await fetchIgTopVideos(a, effectiveRankBy, limit, viewsById)).map((v: any) => ({ ...v, accountId: a.id, accountName: a.account_name || a.platform }));
+          }
+          return (await fetchFbTopVideos(a, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: a.account_name || a.platform }));
+        } catch (e: any) {
+          return { __error: e };
+        }
+      });
+      const settled = await Promise.all(jobs);
+      let scopeErr: any = null;
+      let otherErr: any = null;
+      for (const r of settled) {
+        if (Array.isArray(r)) topVideos.push(...r);
+        else if ((r as any)?.__error) {
+          const e = (r as any).__error;
+          if (e.kind === "scope" && !scopeErr) scopeErr = e;
+          else if (!otherErr) otherErr = e;
+        }
+      }
+      // "Videos published in this period" — drop rows older than the
+      // period (rows with no date are kept: the date is unknown, not old).
+      topVideos = topVideos.filter((v: any) => !v.publishedAt || v.publishedAt >= startIso);
+      topVideos = sortTopVideos(topVideos, effectiveRankBy).slice(0, limit);
+      topVideos.forEach((v: any, i: number) => { v.rank = i + 1; });
+      if (topVideos.length === 0) {
+        if (scopeErr) {
+          topVideosState = "needs_reconnect";
+          topVideosReason = scopeErr.message;
+          topVideosMissingScope = scopeErr.missingScope || null;
+        } else if (otherErr) {
+          topVideosState = "empty";
+          topVideosReason = `Could not load top videos (${otherErr.message || "unknown error"}).`;
+        } else {
+          topVideosState = "empty";
+          topVideosReason = "No videos in this period yet.";
+        }
+      }
+    }
+
+    // Daily channel views — YouTube only (Analytics API). Other
+    // platforms have no historical series in v1 (no daily snapshots).
+    let dailyViews: any[] | null = null;
+    let dailyViewsState = "unsupported";
+    let dailyViewsReason: string | null = "Daily views are only available for YouTube in this version.";
+    let dailyViewsEnableUrl: string | null = null;
+    if (platform === "youtube") {
+      if (accounts.length === 0) {
+        dailyViewsState = "empty";
+        dailyViewsReason = "No YouTube account connected.";
+      } else {
+        try {
+          const perAccount = await Promise.all(
+            accounts.map((a: any) =>
+              fetchYtDailyViews(a.id, start.toISOString().slice(0, 10), end.toISOString().slice(0, 10))
+            )
+          );
+          const merged = new Map<string, { date: string; label: string; views: number }>();
+          for (const d of perAccount) {
+            for (const row of d.rows) {
+              const prev = merged.get(row.date);
+              merged.set(row.date, prev ? { ...row, views: prev.views + row.views } : { ...row });
+            }
+          }
+          dailyViews = [...merged.values()].sort((a, b) => a.date.localeCompare(b.date));
+          dailyViewsState = dailyViews.some((r: any) => r.views > 0) ? "ok" : "empty";
+          if (dailyViewsState === "empty") dailyViewsReason = "No profile activity in this period.";
+        } catch (e: any) {
+          if (e.kind === "needs_enable") {
+            dailyViewsState = "needs_enable";
+            dailyViewsReason = e.message;
+            dailyViewsEnableUrl = e.enableUrl || null;
+          } else if (e.kind === "quota") {
+            dailyViewsState = "quota_limited";
+            dailyViewsReason = e.message;
+          } else if (e.kind === "scope") {
+            dailyViewsState = "needs_reconnect";
+            dailyViewsReason = e.message;
+          } else {
+            dailyViewsState = "empty";
+            dailyViewsReason = `Could not load daily views (${e.message || "unknown error"}).`;
+          }
+        }
+      }
+    }
+
+    const snapshotAt = entries
+      .map((e: any) => e.snapshotAt)
+      .filter(Boolean)
+      .sort()
+      .pop() || null;
+
+    res.json({
+      platform,
+      period,
+      rangeLabel,
+      updatedAt: now.toISOString(),
+      updatedLabel: `${updatedLabel} UTC`,
+      snapshotAt,
+      accounts: entries,
+      totals,
+      cards,
+      rankOptions,
+      rankBy: effectiveRankBy,
+      limit,
+      topVideos,
+      topVideosState,
+      topVideosReason,
+      topVideosMissingScope,
+      dailyViews,
+      dailyViewsState,
+      dailyViewsReason,
+      dailyViewsEnableUrl,
+    });
+  } catch (e: any) {
+    console.error("Channel analytics error:", e);
+    res.status(500).json({ error: e.message || "Failed to fetch channel analytics" });
+  }
+});
+
 app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
@@ -3444,7 +4621,7 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                             const videosRes = await youtube.playlistItems.list({ 
                                 part: ["snippet"], 
                                 playlistId: uploadsPlaylistId, 
-                                maxResults: 5 // Aggressive limit for background refresh
+                                maxResults: 50 // Top-10 needs headroom; playlistItems costs 1 unit
                             });
                             const videoIds = videosRes.data.items?.map(v => v.snippet?.resourceId?.videoId).filter(Boolean) as string[];
                             
@@ -3516,12 +4693,36 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                         errors.push(`YouTube Error: ${errorMsg}`);
                     }
                 }
+            } else if (account.platform === 'tiktok') {
+                // Channel analytics (2026-12-04): profile stats + video
+                // list. A scope gap (user.info.stats / video.list) throws
+                // with needsReconnect — recorded in errors, never faked.
+                try {
+                    await refreshTikTokChannel(account, ownerId);
+                    refreshCount++;
+                } catch (e: any) {
+                    errors.push(`TikTok Error (${account.account_name || account.id}): ${e.message || 'Unknown error'}`);
+                }
+            } else if (account.platform === 'instagram') {
+                // Channel analytics (2026-12-04): profile + video media;
+                // total views need the insights scope (see helper).
+                try {
+                    await refreshInstagramChannel(account, ownerId);
+                    refreshCount++;
+                } catch (e: any) {
+                    errors.push(`Instagram Error (${account.account_name || account.id}): ${e.message || 'Unknown error'}`);
+                }
+            } else if (account.platform === 'facebook_reels') {
+                // Channel analytics (2026-12-04): Page followers + videos;
+                // total views need read_insights (see helper).
+                try {
+                    await refreshFacebookChannel(account, ownerId);
+                    refreshCount++;
+                } catch (e: any) {
+                    errors.push(`Facebook Error (${account.account_name || account.id}): ${e.message || 'Unknown error'}`);
+                }
             } else {
-                // No real analytics fetch exists for this platform (no extra
-                // OAuth scopes are added for it). Never invent numbers: skip
-                // the account entirely so the Dashboard honestly shows "no
-                // data" instead of fake views. refreshCount is NOT incremented.
-                console.log(`[Analytics] Skipping ${account.platform} (${account.id}): no real fetch available, no snapshot written.`);
+                console.log(`[Analytics] Skipping ${account.platform} (${account.id}): no analytics fetch available.`);
             }
         }
 
@@ -5655,7 +6856,11 @@ app.get("/api/auth/tiktok", (req, res) => {
     // profile instead of in the TikTok Inbox / drafts. Existing tokens that
     // were issued before this change won't have it; the publish path detects
     // that and asks the operator to reconnect.
-    url += "&scope=user.info.basic,video.upload,video.publish";
+    // Analytics (2026-12-04): user.info.stats (follower/following/likes/
+    // video counts) + video.list (per-video views + Top videos) were added
+    // for the channel-analytics page. Tokens issued before that lack them;
+    // the analytics endpoints detect the gap and ask for a reconnect.
+    url += "&scope=user.info.basic,user.info.stats,video.upload,video.publish,video.list";
     url += "&response_type=code";
     url += `&redirect_uri=${encodeURIComponent(TIKTOK_REDIRECT_URI || "")}`;
     url += `&state=${csrfState}`;
@@ -5792,7 +6997,10 @@ app.get("/api/auth/instagram", (req, res) => {
 
     // Instagram OAuth uses the Facebook/Meta authorization dialog
     // Required scopes for Instagram Reels: instagram_basic, instagram_content_publish, pages_show_list
-    const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement";
+    // Analytics (2026-12-04): instagram_manage_insights added for total
+    // views (per-media insights). Tokens issued before that lack it; the
+    // analytics endpoints detect the gap and ask for a reconnect.
+    const scopes = "instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement";
     // P1 (H3): crypto-random single-use state (was Math.random, never verified).
     const state = issueOAuthState(res, "instagram");
 
@@ -6088,7 +7296,10 @@ app.get("/api/auth/instagram-direct", (req, res) => {
     }
 
     // Scopes for the Instagram API with Instagram Login (comma-separated).
-    const scopes = "instagram_business_basic,instagram_business_content_publish";
+    // Analytics (2026-12-04): instagram_business_manage_insights added
+    // for total views (per-media insights). Tokens issued before that lack
+    // it; the analytics endpoints detect the gap and ask for a reconnect.
+    const scopes = "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights";
     // enable_fb_login=0 forces the pure Instagram consent screen — no
     // Facebook-login fallback that would silently route to the Page flow.
     const state = issueOAuthState(res, "instagram-direct");
@@ -6612,7 +7823,10 @@ app.get("/api/auth/facebook-reels", (req, res) => {
     // Note: publish_video was removed because it is invalid for this app configuration and blocks
     // the OAuth login entirely. If Meta rejects actual publishing due to missing permissions,
     // the Graph API error will surface during publishToFacebookReels() instead.
-    const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts";
+    // Analytics (2026-12-04): read_insights added for total views (Page
+    // insights) + per-video views. Tokens issued before that lack it; the
+    // analytics endpoints detect the gap and ask for a reconnect.
+    const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts,read_insights";
     // P1 (H3): crypto-random single-use state (was Math.random, never verified).
     const state = issueOAuthState(res, "facebook-reels");
 
