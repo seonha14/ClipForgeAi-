@@ -100,9 +100,12 @@ const getStatusVariant = (status: string): 'success' | 'info' | 'default' | 'err
 };
 
 // Format an ms duration as "Xh Ym Zs" (skipping zero leading parts).
-// Defensive: returns 'Publishing now…' for non-positive values.
+// Defensive: returns 'Due — waiting for slot' for non-positive values.
+// Only used in the pending (queued/scheduled) branch, where the row is by
+// definition NOT publishing yet — a passed scheduled time means the
+// scheduler hasn't picked it up, not that it is publishing now.
 function formatCountdown(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return 'Publishing now…';
+  if (!Number.isFinite(ms) || ms <= 0) return 'Due — waiting for slot';
   const totalSeconds = Math.floor(ms / 1000);
   const days = Math.floor(totalSeconds / 86400);
   const hours = Math.floor((totalSeconds % 86400) / 3600);

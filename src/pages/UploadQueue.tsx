@@ -37,7 +37,15 @@ function CountdownTimer({ targetDate, status }: { targetDate: string; status?: s
       const diff = target.getTime() - now.getTime();
 
       if (diff <= 0) {
-        setTimeLeft('Publishing now...');
+        // The scheduled time has passed but the row is still queued: the
+        // scheduler (or a manual tap) has not started it yet. Only a row
+        // the server reports as 'uploading' may claim it is publishing —
+        // a queued row whose time passed must say it is waiting, never
+        // "Publishing now...". (There is no optimistic local publishing
+        // flag in publishNow; this countdown was the only source of the
+        // stuck text, and a rejected tap no longer leaves it behind
+        // because the row stays 'queued' and the queue is re-fetched.)
+        setTimeLeft(status === 'uploading' ? 'Publishing now...' : 'Due — waiting for slot');
         return;
       }
 
@@ -51,7 +59,7 @@ function CountdownTimer({ targetDate, status }: { targetDate: string; status?: s
     tick();
     const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
-  }, [targetDate]);
+  }, [targetDate, status]);
 
   // If the item is actively uploading, override with a clear message
   if (status === 'uploading') {
