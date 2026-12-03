@@ -10,7 +10,7 @@ import BottomNav from './BottomNav';
 import AppFooter from './AppFooter';
 import { motion } from 'motion/react';
 import { Toaster } from 'react-hot-toast';
-import { Settings as SettingsIcon } from 'lucide-react';
+import { Settings as SettingsIcon, ArrowUp } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 
 // Eagerly loaded (lightweight, critical-path pages)
@@ -115,10 +115,11 @@ export default function DashboardLayout() {
           <div className="flex items-center gap-3 lg:gap-6 shrink-0">
             <button 
               onClick={() => navigate('/app/upload')}
-              className="btn-primary cta-glow press-scale flex items-center gap-2"
+              aria-label="Create Content"
+              title="Create Content"
+              className="w-9 h-9 flex items-center justify-center text-neo-text/70 hover:text-neo-text transition-colors shrink-0"
             >
-              <img src="/icons/icon-192.png" alt="Uploadin" className="w-5 h-5" />
-              <span className="hidden sm:inline">Create Content</span>
+              <ArrowUp size={18} />
             </button>
 
             {/* Settings — the only header entry to /app/settings. The sidebar
@@ -128,8 +129,7 @@ export default function DashboardLayout() {
               onClick={() => navigate('/app/settings')}
               aria-label="Settings"
               title="Settings"
-              className={`w-9 h-9 rounded-lg border-3 border-neo-border flex items-center justify-center transition-all press-scale shrink-0 ${location.pathname === '/app/settings' ? 'bg-brand-yellow text-neo-text' : 'bg-neo-surface text-neo-text/70 hover:text-neo-text hover:bg-brand-lime/20'}`}
-              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+              className="w-9 h-9 flex items-center justify-center text-neo-text/70 hover:text-neo-text transition-colors shrink-0"
             >
               <SettingsIcon size={18} />
             </button>
