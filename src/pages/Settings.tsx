@@ -261,29 +261,6 @@ export default function Settings() {
               </div>
            </div>
 
-           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-              <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">Automation Presets</h3>
-              <div className="space-y-6">
-                 <div>
-                    <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block">Global Default Hashtags</label>
-                    <input 
-                      type="text" 
-                      placeholder="#shorts #trending #clipforge" 
-                      className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan"
-                    />
-                    <p className="text-[10px] text-neo-text/50 mt-2 italic">These will be appended to every new upload unless modified.</p>
-                 </div>
-                 <div>
-                    <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block">Caption Template</label>
-                    <textarea 
-                       rows={4}
-                       placeholder="🔥 Check out the link in bio for more! \n\n {DESCRIPTION_GOES_HERE}"
-                       className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan resize-none font-mono text-sm"
-                    />
-                 </div>
-              </div>
-           </div>
-
            <div className="pt-10 flex items-center justify-between">
               <div className="flex items-center gap-3">
                  <div className="p-2 bg-neo-bg rounded-lg border-2 border-neo-border text-neo-text/60">
