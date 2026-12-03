@@ -314,21 +314,32 @@ function persistOAuthStateRow(state: string, platform: string): void {
     });
 }
 
-// Best-effort single-use cleanup of a DB state row. Fire-and-forget.
-function deleteOAuthStateRow(state: string): void {
+// Best-effort single-use marking of a DB state row: set used_at instead
+// of deleting the row, so a replayed callback (reload / stale tab /
+// bfcache re-request of the same ?state=...&code=... URL) can be
+// recognised as "already consumed" instead of failing as a mismatch.
+// Also opportunistically deletes long-expired rows so the table stays
+// small. Fire-and-forget; never fails the flow.
+function markOAuthStateRowUsed(state: string): void {
   if (!supabase || !state) return;
   supabase
     .from("oauth_states")
-    .delete()
+    .update({ used_at: new Date().toISOString() })
     .eq("state", state)
     .then(({ error }: any) => {
       if (error) {
-        console.error("[OAuth] oauth_states delete failed:", error.message);
+        console.error("[OAuth] oauth_states mark-used failed:", error.message);
       }
     })
     .catch((e: any) => {
-      console.error("[OAuth] oauth_states delete failed:", e?.message || e);
+      console.error("[OAuth] oauth_states mark-used failed:", e?.message || e);
     });
+  supabase
+    .from("oauth_states")
+    .delete()
+    .lt("expires_at", new Date().toISOString())
+    .then(() => undefined)
+    .catch(() => undefined);
 }
 
 function issueOAuthState(res: any, platform: string): string {
@@ -339,10 +350,19 @@ function issueOAuthState(res: any, platform: string): string {
   return state;
 }
 
-// Returns true when the `state` query param matches EITHER the httpOnly
+// Returns "ok" when the `state` query param matches EITHER the httpOnly
 // cookie for this platform (timing-safe compare, fast path) OR a live,
-// unexpired row in `oauth_states` for this platform. The cookie is
-// cleared either way and a consumed DB row is deleted (single-use).
+// unexpired, unused row in `oauth_states` for this platform. Returns
+// "replay" when the state was already consumed for this platform within
+// its TTL — i.e. the same callback URL was hit a second time (user
+// reloaded the Connected! tab, switched back to a stale callback tab, or
+// the browser re-requested it from bfcache/history). On replay the
+// account was already connected by the first hit and the provider's
+// `code` is single-use/spent, so callers must NOT re-exchange it — they
+// redirect to /app/accounts with a success indicator instead of showing
+// a state_mismatch error for an account that is already linked.
+// Returns "fail" for a state that never existed, is expired, or belongs
+// to another platform.
 //
 // Why two sources: the cookie is crypto-random (32 bytes), HttpOnly,
 // SameSite=Lax, 10-minute — sufficient CSRF protection on its own — but
@@ -351,42 +371,49 @@ function issueOAuthState(res: any, platform: string): string {
 // and lost cookies. Accepting either keeps legitimate logins working
 // without weakening the check: an attacker would still need the exact
 // 64-hex-char random state, which only ever existed in the victim's
-// browser (cookie) or in the server-side DB row (never exposed).
-async function verifyOAuthState(req: any, res: any, platform: string): Promise<boolean> {
+// browser (cookie) or in the server-side DB row (never exposed). A
+// consumed row is marked used_at (not deleted) so replays are
+// recognisable; if the `used_at` column doesn't exist yet (migration not
+// run) the DB lookup errors, is logged, and verification falls back to
+// the cookie path — the flow never fails because of the DB.
+async function verifyOAuthState(
+  req: any,
+  res: any,
+  platform: string
+): Promise<"ok" | "replay" | "fail"> {
   const returned = typeof req.query?.state === "string" ? req.query.state : "";
   const cookieVal = parseCookies(req)[oauthStateCookieName(platform)] || "";
   clearOAuthStateCookie(res, platform);
   // Best-effort: drop any server-side map entry so it can't be replayed.
   oauthStates.delete(returned);
-  if (!returned) return false;
+  if (!returned) return "fail";
   // 1. Cookie match (fast path).
   if (cookieVal && timingSafeEqualStr(returned, cookieVal)) {
-    deleteOAuthStateRow(returned);
-    return true;
+    markOAuthStateRowUsed(returned);
+    return "ok";
   }
   // 2. DB row match — survives lost cookies, stale tabs, machine switches.
   if (supabase) {
     try {
       const { data, error } = await supabase
         .from("oauth_states")
-        .select("state, platform, expires_at")
+        .select("state, platform, expires_at, used_at")
         .eq("state", returned)
         .maybeSingle();
       if (error) {
         console.error("[OAuth] oauth_states lookup failed (cookie already missed):", error.message);
-      } else if (
-        data &&
-        data.platform === platform &&
-        new Date(data.expires_at).getTime() > Date.now()
-      ) {
-        deleteOAuthStateRow(returned);
-        return true;
+      } else if (data && data.platform === platform) {
+        const unexpired = new Date(data.expires_at).getTime() > Date.now();
+        if (!unexpired) return "fail";
+        if (data.used_at) return "replay";
+        markOAuthStateRowUsed(returned);
+        return "ok";
       }
     } catch (e: any) {
       console.error("[OAuth] oauth_states lookup failed (cookie already missed):", e?.message || e);
     }
   }
-  return false;
+  return "fail";
 }
 
 // Purge expired states so the map can't grow unbounded.
@@ -3878,6 +3905,10 @@ app.get("/api/auth/google/url", (req, res) => {
 
 // 2. Google OAuth Callback
 app.get("/api/auth/google/callback", async (req, res) => {
+  // Callback URLs carry single-use ?state=...&code=... — never let the
+  // browser cache or replay them from history/bfcache.
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.set("Pragma", "no-cache");
   console.log("OAuth Callback hit with query:", req.query);
 
   if (!oauth2Client || !supabase) {
@@ -3899,7 +3930,15 @@ app.get("/api/auth/google/callback", async (req, res) => {
   // (login CSRF) — refuse before any token is created or stored.
   // Same dead-page rule as above: redirect with a toast, don't strand
   // the user on a bare 400 page.
-  if (!(await verifyOAuthState(req, res, "google"))) {
+  // "replay" = this exact callback URL was already consumed (reload /
+  // stale tab / bfcache): the account is already linked and the code is
+  // spent, so skip the exchange and report success instead of an error.
+  const stateResult = await verifyOAuthState(req, res, "google");
+  if (stateResult === "replay") {
+    console.log("[OAuth] Google callback replay — account already connected, redirecting with success");
+    return res.redirect("/app/accounts?success=youtube_connected");
+  }
+  if (stateResult !== "ok") {
     console.error("[OAuth] Google callback state mismatch — refusing login CSRF attempt");
     return res.redirect("/app/accounts?error=google_auth_failed&detail=state_mismatch");
   }
@@ -3959,6 +3998,7 @@ app.get("/api/auth/google/callback", async (req, res) => {
 
     res.send(`
       <html>
+        <head><meta http-equiv="refresh" content="2;url=/app/accounts" /></head>
         <body style="background: #020617; color: #f1f5f9; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; text-align: center;">
           <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); backdrop-filter: blur(10px); padding: 40px; border-radius: 32px; max-width: 400px; width: 80%;">
              <div style="background: rgba(16, 185, 129, 0.1); width: 64px; height: 64px; border-radius: 20px; display: flex; align-items: center; justify-content: center; margin: 0 auto 24px; border: 1px solid rgba(16, 185, 129, 0.2);">
@@ -4593,6 +4633,10 @@ app.get("/api/auth/tiktok", (req, res) => {
 });
 
 app.get("/api/auth/tiktok/callback", async (req, res) => {
+    // Callback URLs carry single-use ?state=...&code=... — never let the
+    // browser cache or replay them from history/bfcache.
+    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Pragma", "no-cache");
     const { code, state } = req.query;
 
     if (!code) {
@@ -4600,7 +4644,15 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
     }
 
     // P1 (H3): verify the single-use state BEFORE exchanging the code.
-    if (!(await verifyOAuthState(req, res, "tiktok"))) {
+    // "replay" = this callback URL was already consumed (reload / stale
+    // tab): the account is already linked and the code is spent, so skip
+    // the exchange and report success instead of an error.
+    const stateResult = await verifyOAuthState(req, res, "tiktok");
+    if (stateResult === "replay") {
+        console.log("[OAuth] TikTok callback replay — account already connected, redirecting with success");
+        return res.redirect("/app/accounts?success=tiktok_connected");
+    }
+    if (stateResult !== "ok") {
         console.error("[OAuth] TikTok callback state mismatch — refusing login CSRF attempt");
         return res.redirect("/app/accounts?error=tiktok_auth_failed&detail=state_mismatch");
     }
@@ -4716,6 +4768,10 @@ app.get("/api/auth/instagram", (req, res) => {
 });
 
 app.get("/api/auth/instagram/callback", async (req, res) => {
+    // Callback URLs carry single-use ?state=...&code=... — never let the
+    // browser cache or replay them from history/bfcache.
+    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Pragma", "no-cache");
     const { code, error: oauthError, error_description } = req.query;
 
     if (oauthError || !code) {
@@ -4724,7 +4780,15 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
     }
 
     // P1 (H3): verify the single-use state BEFORE exchanging the code.
-    if (!(await verifyOAuthState(req, res, "instagram"))) {
+    // "replay" = this callback URL was already consumed (reload / stale
+    // tab): the account is already linked and the code is spent, so skip
+    // the exchange and report success instead of an error.
+    const stateResult = await verifyOAuthState(req, res, "instagram");
+    if (stateResult === "replay") {
+        console.log("[OAuth] Instagram callback replay — account already connected, redirecting with success");
+        return res.redirect("/app/accounts?success=instagram_connected");
+    }
+    if (stateResult !== "ok") {
         console.error("[OAuth] Instagram callback state mismatch — refusing login CSRF attempt");
         return res.redirect("/app/accounts?error=instagram_auth_denied&detail=state_mismatch");
     }
@@ -5278,6 +5342,10 @@ app.get("/api/auth/facebook-reels", (req, res) => {
 });
 
 app.get("/api/auth/facebook-reels/callback", async (req, res) => {
+    // Callback URLs carry single-use ?state=...&code=... — never let the
+    // browser cache or replay them from history/bfcache.
+    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Pragma", "no-cache");
     const { code, error: oauthError, error_description } = req.query;
 
     if (oauthError || !code) {
@@ -5295,7 +5363,15 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
     }
 
     // P1 (H3): verify the single-use state BEFORE exchanging the code.
-    if (!(await verifyOAuthState(req, res, "facebook-reels"))) {
+    // "replay" = this callback URL was already consumed (reload / stale
+    // tab): the account is already linked and the code is spent, so skip
+    // the exchange and report success instead of an error.
+    const stateResult = await verifyOAuthState(req, res, "facebook-reels");
+    if (stateResult === "replay") {
+        console.log("[OAuth] Facebook Reels callback replay — account already connected, redirecting with success");
+        return res.redirect("/app/accounts?success=facebook_reels_connected");
+    }
+    if (stateResult !== "ok") {
         console.error("[OAuth] Facebook Reels callback state mismatch — refusing login CSRF attempt");
         return res.redirect(`/app/accounts?error=facebook_reels_auth_denied&detail=state_mismatch`);
     }

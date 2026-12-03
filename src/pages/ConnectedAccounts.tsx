@@ -69,7 +69,10 @@ export default function ConnectedAccounts() {
       setFbPageSelectionToken(fbSelectToken);
     }
 
-    if (success === 'tiktok_connected') {
+    if (success === 'youtube_connected') {
+      toast.success('YouTube account connected successfully!', { id: 'youtube-connected' });
+      fetchInitialData(); // Refresh accounts list
+    } else if (success === 'tiktok_connected') {
       toast.success('TikTok account connected successfully!', { id: 'tiktok-connected' });
       fetchInitialData(); // Refresh accounts list
     } else if (success === 'instagram_connected') {
