@@ -3892,6 +3892,10 @@ app.get("/api/auth/google/callback", async (req, res) => {
             if (window.opener) {
               window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', platform: 'youtube' }, '*');
               setTimeout(() => window.close(), 2000);
+            } else {
+              // Same-tab callback (phone Chrome): no opener to close into,
+              // so auto-redirect back to Accounts — no manual tab closing.
+              setTimeout(() => { window.location.href = '/app/accounts'; }, 2000);
             }
           </script>
         </body>
@@ -4625,12 +4629,7 @@ app.get("/api/auth/instagram", (req, res) => {
         + `&redirect_uri=${encodeURIComponent(INSTAGRAM_REDIRECT_URI)}`
         + `&scope=${encodeURIComponent(scopes)}`
         + `&response_type=code`
-        + `&state=${state}`
-        // Meta's documented `auth_type=reauthenticate`: forces the dialog
-        // to ask for the Facebook password again instead of silently
-        // reusing the logged-in session — the dialog then offers the
-        // switch-account path, so the user can pick another FB/IG login.
-        + `&auth_type=reauthenticate`;
+        + `&state=${state}`;
 
     console.log("[Instagram] Redirecting to Meta OAuth:", authUrl);
     res.redirect(authUrl);
@@ -5071,12 +5070,7 @@ app.get("/api/auth/facebook-reels", (req, res) => {
         + `&redirect_uri=${encodeURIComponent(redirectUri)}`
         + `&scope=${encodeURIComponent(scopes)}`
         + `&response_type=code`
-        + `&state=${state}`
-        // Meta's documented `auth_type=reauthenticate`: forces the dialog
-        // to ask for the Facebook password again instead of silently
-        // reusing the logged-in session — the dialog then offers the
-        // switch-account path, so the user can pick another FB login.
-        + `&auth_type=reauthenticate`;
+        + `&state=${state}`;
 
     console.log("[FacebookReels] Redirecting to Meta OAuth:", authUrl);
     res.redirect(authUrl);
