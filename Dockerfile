@@ -13,6 +13,10 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN mkdir -p uploads
 RUN npm run build
+# File verifikasi URL TikTok: vite mengosongkan dist/ saat build, jadi salin
+# lagi ke dist — tanpa ini image hasil Actions menyajikan index.html di URL
+# verifikasi itu (pernah kejadian di v33).
+RUN cp tiktok8OxxmAk00UH2gcaO6rm1MPpm4122TQ0R.txt dist/
 
 # Fly.io menyuntik PORT lewat env; nilai default di sini hanya fallback
 # (server.ts membaca process.env.PORT || 3000).
