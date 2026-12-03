@@ -3447,6 +3447,115 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
     }
 });
 
+// --- Publishing analytics (Wahdx dashboard model, 2026-12-03) -------------
+// GET /api/analytics/publishing?period=7d|30d&platform=all|youtube|tiktok|instagram|facebook_reels
+// Aggregates the owner's scheduled_uploads rows — publishing outcomes, NOT
+// social metrics (views/likes/followers live on the Dashboard / social
+// analytics). Definitions (kept honest, labelled in the UI):
+//   requests    = rows CREATED in the period (created_at, UTC bucketing).
+//                 A row created before the period but published inside it
+//                 does not count here — there is no published_at column.
+//   attempts    = rows that left `queued`: published + failed + uploading.
+//   published / failed = rows in that terminal status.
+//   successRate = published / attempts (null when attempts is 0).
+// Daily series buckets rows by created_at date (UTC); "Today is a
+// partial day." Workspace status comes from connected_accounts (real
+// counts; plan is the literal string "Free" — ClipForge has no billing,
+// so no quota denominator is ever shown).
+app.get("/api/analytics/publishing", async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: "Supabase offline" });
+    try {
+        const ownerId = await ownerIdForReq(req);
+        const period = req.query.period === "7d" ? "7d" : "30d";
+        const rawPlatform = typeof req.query.platform === "string" ? req.query.platform : "all";
+        const PLATFORMS = ["youtube", "tiktok", "instagram", "facebook_reels"];
+        const platform = ["all", ...PLATFORMS].includes(rawPlatform) ? rawPlatform : "all";
+        const days = period === "7d" ? 7 : 30;
+        const start = new Date();
+        start.setUTCDate(start.getUTCDate() - (days - 1));
+        start.setUTCHours(0, 0, 0, 0);
+        const startIso = start.toISOString();
+
+        // Fetch the owner's rows created in the period, paged (supabase-js
+        // caps a single select at 1000 rows).
+        let rows: any[] = [];
+        let from = 0;
+        const PAGE = 1000;
+        for (;;) {
+            let q = supabase
+                .from("scheduled_uploads")
+                .select("id, platform, status, created_at")
+                .gte("created_at", startIso)
+                .order("created_at", { ascending: true })
+                .range(from, from + PAGE - 1);
+            if (platform !== "all") q = q.eq("platform", platform);
+            const { data, error } = await owned(q, ownerId);
+            if (error) {
+                if (error.code === "42P01" || error.code === "PGRST205") { rows = []; break; }
+                throw error;
+            }
+            rows = rows.concat(data || []);
+            if (!data || data.length < PAGE) break;
+            from += PAGE;
+        }
+
+        const countSet = (list: any[]) => {
+            const published = list.filter((r) => r.status === "published").length;
+            const failed = list.filter((r) => r.status === "failed").length;
+            const attempts = published + failed + list.filter((r) => r.status === "uploading").length;
+            return { requests: list.length, attempts, published, failed };
+        };
+        const rate = (published: number, attempts: number) =>
+            attempts > 0 ? Math.round((published / attempts) * 1000) / 10 : null;
+
+        const totals = countSet(rows);
+        const daily: any[] = [];
+        for (let i = days - 1; i >= 0; i--) {
+            const d = new Date();
+            d.setUTCDate(d.getUTCDate() - i);
+            const key = d.toISOString().slice(0, 10);
+            const dayRows = rows.filter((r) => (r.created_at || "").slice(0, 10) === key);
+            daily.push({
+                date: key,
+                label: d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }),
+                published: dayRows.filter((r) => r.status === "published").length,
+                failed: dayRows.filter((r) => r.status === "failed").length,
+            });
+        }
+
+        const byPlatform = PLATFORMS.map((p) => {
+            const c = countSet(rows.filter((r) => r.platform === p));
+            return { platform: p, attempts: c.attempts, published: c.published, failed: c.failed, rate: rate(c.published, c.attempts) };
+        });
+
+        const { data: accounts } = await owned(
+            supabase.from("connected_accounts").select("id, platform, status"),
+            ownerId
+        );
+        const acctList = accounts || [];
+        const activeAccts = acctList.filter((a: any) => a.status === "active");
+        const workspace = {
+            plan: "Free",
+            uploadsThisPeriod: totals.published,
+            connectedAccounts: acctList.length,
+            connectedActive: activeAccts.length,
+            platformsActive: new Set(activeAccts.map((a: any) => a.platform)).size,
+        };
+
+        res.json({
+            period,
+            platform,
+            totals: { ...totals, successRate: rate(totals.published, totals.attempts) },
+            daily,
+            byPlatform,
+            workspace,
+        });
+    } catch (e: any) {
+        console.error("Publishing analytics error:", e);
+        res.status(500).json({ error: e.message || "Failed to fetch publishing analytics" });
+    }
+});
+
 // --- API Routes for Queue ---
 
 app.get("/api/scheduled-uploads", async (req, res) => {

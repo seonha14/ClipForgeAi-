@@ -5,44 +5,49 @@
 
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  Video, 
-  Clock, 
-  CheckCircle2, 
-  AlertCircle, 
-  TrendingUp, 
-  Eye, 
-  Heart, 
-  Percent,
+import {
+  Video,
+  Clock,
   Play,
-  ArrowRight,
-  Zap,
-  Users,
-  Music,
-  Youtube,
-  Instagram,
   RefreshCw,
   Loader2,
   Trash2,
-  Activity
+  Music,
+  Youtube,
+  Instagram,
 } from 'lucide-react';
-import { StatCard, SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
+import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { ConfirmModal } from '../components/ui/Modal';
 import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import { useStore } from '../store/useStore';
 import { QuotaMonitor } from '../components/QuotaMonitor';
-import { formatNumber, cn } from '../lib/utils';
+import { cn } from '../lib/utils';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
-import type { Content, ScheduledUpload, ContentStatus, Platform } from '../types';
-import { 
-  AreaChart, 
-  Area, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  ResponsiveContainer
-} from 'recharts';
+import type { Content, ScheduledUpload, ContentStatus } from '../types';
+import {
+  usePublishingAnalytics,
+  publishingRangeLabel,
+} from '../lib/usePublishingAnalytics';
+import {
+  WorkspaceStatusCards,
+  PublishingAnalyticsSection,
+} from '../components/analytics/PublishingAnalytics';
+
+// Overview Dashboard — Wahdx dashboard STRUCTURE, ClipForge brutalism
+// STYLE (yellow #FFD600 / black borders / hard shadows; NOT Wahdx's
+// dark theme).
+//
+// Workspace overview + publishing analytics (same shared sections as
+// the Analytics page, default view: Last 30 days, all platforms) +
+// YouTube Quota + Next Post + Active Queue + Activity Feed.
+//
+// Social analytics (Total Views / Likes / Followers / Engagement,
+// Performance Statistics chart, Top Performing Content) were REMOVED
+// 2026-12-03 per the user ("bagian dashboard jangan kasih analytics
+// sosmed tapi analytics schedule post") — those live on the Analytics
+// page's social endpoints / the old snapshots, not here. Every number
+// on this page comes from GET /api/analytics/publishing or the queue
+// store — never fabricated, mocked, or random-generated.
 
 // Map queue status to the Distribution Queue filter tabs. Mirrors the
 // helper in ContentCalendar so deep-links land on a consistent tab.
@@ -97,118 +102,27 @@ function queueItemToContent(q: ScheduledUpload): Content {
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { 
-    stats, 
-    contents, 
-    uploadLogs, 
+  const {
+    contents,
+    uploadLogs,
     scheduledQueue,
-    isLoading: storeLoading, 
-    retryUpload, 
-    deleteContent, 
     cancelUpload,
     publishNow,
-    lastRefresh, 
-    unifiedAnalytics,
-    activePlatforms,
-    togglePlatformFilter,
-    refreshUnifiedAnalytics,
-    fetchUnifiedAnalytics,
-    accounts,
     isBackendOnline,
-    fetchQuotaStatus
+    fetchQuotaStatus,
   } = useStore();
   const [nextPostTimer, setNextPostTimer] = useState<string>('');
-  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Publishing analytics — shared with the Analytics page (same
+  // endpoint, default view: Last 30 days, all platforms).
+  const { data: pubData, loading: pubLoading, error: pubError } =
+    usePublishingAnalytics('30d', 'all');
 
   // Active Queue interaction state. Two distinct slots so the detail modal
   // and the delete confirmation modal can never be open at the same time
   // and don't fight for the same backdrop.
   const [selectedQueueItem, setSelectedQueueItem] = useState<ScheduledUpload | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<ScheduledUpload | null>(null);
-
-  // ─── Real metrics: platform-filtered overview + trends ──────────────
-  const filteredOverview = React.useMemo(() => {
-    if (!unifiedAnalytics) return null;
-    const overview = unifiedAnalytics.overview;
-    const platforms = unifiedAnalytics.platforms;
-    // If all active, return the aggregate overview
-    const allPlatforms: Platform[] = ['youtube', 'tiktok', 'instagram', 'facebook_reels'];
-    const isAll = allPlatforms.every(p => activePlatforms.includes(p)) || activePlatforms.length === 0;
-    if (isAll) return overview;
-
-    // Otherwise sum only the selected platform snapshots
-    let totalViews = 0, totalLikes = 0, totalSubscribers = 0, totalComments = 0;
-    let contentCount = 0;
-    for (const p of activePlatforms) {
-      const snap = platforms[p];
-      if (snap) {
-        totalViews += snap.totalViews ?? 0;
-        totalLikes += snap.totalLikes ?? 0;
-        totalSubscribers += snap.totalSubscribers ?? 0;
-        totalComments += snap.totalComments ?? 0;
-      }
-    }
-    // Also count content from the filtered platforms
-    const filteredContent = unifiedAnalytics.content.filter(c => activePlatforms.includes(c.platform));
-    contentCount = filteredContent.length;
-    const engagementRate = totalViews > 0 ? ((totalLikes + totalComments) / totalViews) * 100 : 0;
-
-    return { ...overview, totalViews, totalLikes, totalSubscribers, engagementRate, contentCount };
-  }, [unifiedAnalytics, activePlatforms]);
-
-  const hasRealData = !!unifiedAnalytics && (
-    (unifiedAnalytics.overview.totalViews > 0) ||
-    (unifiedAnalytics.content.length > 0)
-  );
-
-  // Honest empty state: when a single platform is selected and that platform
-  // has NO snapshot at all in the platforms map, the stat cards must show
-  // '--' (no data), not 0. hasRealData is aggregate-based, so it stays true
-  // from other platforms' data even when the selected one has nothing.
-  const hasFilteredData = React.useMemo(() => {
-    if (!unifiedAnalytics) return false;
-    const allPlatforms: Platform[] = ['youtube', 'tiktok', 'instagram', 'facebook_reels'];
-    const isAll = allPlatforms.every(p => activePlatforms.includes(p)) || activePlatforms.length === 0;
-    if (isAll) return hasRealData;
-    return activePlatforms.some(p => !!unifiedAnalytics.platforms?.[p]);
-  }, [unifiedAnalytics, activePlatforms, hasRealData]);
-
-  // Compute real trends from content postedAt dates (current 7d vs previous 7d)
-  const viewsTrend = React.useMemo(() => {
-    if (!unifiedAnalytics?.content || unifiedAnalytics.content.length === 0) return null;
-    const content = unifiedAnalytics.content.filter(c => activePlatforms.includes(c.platform));
-    const now = Date.now();
-    const sevenDays = 7 * 24 * 60 * 60 * 1000;
-    const current = content.filter(c => (now - new Date(c.postedAt).getTime()) < sevenDays);
-    const prev = content.filter(c => {
-      const age = now - new Date(c.postedAt).getTime();
-      return age >= sevenDays && age < sevenDays * 2;
-    });
-    const currentViews = current.reduce((s, c) => s + c.views, 0);
-    const prevViews = prev.reduce((s, c) => s + c.views, 0);
-    if (prevViews === 0 && currentViews === 0) return null;
-    if (prevViews === 0) return { value: 100, isPositive: true };
-    const change = ((currentViews - prevViews) / prevViews) * 100;
-    return { value: Math.round(Math.abs(change) * 10) / 10, isPositive: change >= 0 };
-  }, [unifiedAnalytics, activePlatforms]);
-
-  const likesTrend = React.useMemo(() => {
-    if (!unifiedAnalytics?.content || unifiedAnalytics.content.length === 0) return null;
-    const content = unifiedAnalytics.content.filter(c => activePlatforms.includes(c.platform));
-    const now = Date.now();
-    const sevenDays = 7 * 24 * 60 * 60 * 1000;
-    const current = content.filter(c => (now - new Date(c.postedAt).getTime()) < sevenDays);
-    const prev = content.filter(c => {
-      const age = now - new Date(c.postedAt).getTime();
-      return age >= sevenDays && age < sevenDays * 2;
-    });
-    const currentLikes = current.reduce((s, c) => s + c.likes, 0);
-    const prevLikes = prev.reduce((s, c) => s + c.likes, 0);
-    if (prevLikes === 0 && currentLikes === 0) return null;
-    if (prevLikes === 0) return { value: 100, isPositive: true };
-    const change = ((currentLikes - prevLikes) / prevLikes) * 100;
-    return { value: Math.round(Math.abs(change) * 10) / 10, isPositive: change >= 0 };
-  }, [unifiedAnalytics, activePlatforms]);
 
   // Navigate to the Distribution Queue with filter + focus params so the
   // queue page's existing scroll/highlight flow (PR #21) takes over.
@@ -219,27 +133,10 @@ export default function Dashboard() {
     navigate(`/app/queue?${params.toString()}`);
   };
 
-  const getStatusColor = (status: string) => {
-    switch(status) {
-      case 'real': return 'bg-emerald-200 text-emerald-800 border-neo-border';
-      case 'stale': return 'bg-amber-200 text-amber-800 border-neo-border';
-      case 'mock': return 'bg-cyan-200 text-cyan-800 border-neo-border';
-      case 'quota_limited': return 'bg-rose-200 text-rose-800 border-neo-border';
-      default: return 'bg-neo-bg text-neo-text/50 border-neo-border';
-    }
-  };
-
   useEffect(() => {
-    fetchUnifiedAnalytics();
     fetchQuotaStatus();
-  }, [fetchUnifiedAnalytics, fetchQuotaStatus]);
+  }, [fetchQuotaStatus]);
 
-  const handleManualRefresh = async () => {
-    setIsRefreshing(true);
-    await refreshUnifiedAnalytics();
-    setIsRefreshing(false);
-  };
-  
   useEffect(() => {
     const calculateTime = () => {
       const upcoming = [...scheduledQueue]
@@ -282,279 +179,81 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, [scheduledQueue]);
 
-  const getChartData = () => {
-    if (unifiedAnalytics && unifiedAnalytics.content.length > 0) {
-      const filteredContent = unifiedAnalytics.content.filter(c => activePlatforms.includes(c.platform));
-      const days = Array.from({ length: 7 }).map((_, i) => {
-        const d = new Date();
-        d.setDate(d.getDate() - (6 - i));
-        return d.toISOString().split('T')[0];
-      });
-
-      return days.map(day => {
-        const entry = filteredContent.filter(v => (v.postedAt || '').startsWith(day));
-        const views = entry.reduce((acc, curr) => acc + curr.views, 0);
-        return {
-          name: new Date(day).toLocaleDateString([], { weekday: 'short' }),
-          views
-        };
-      });
-    }
-
-    return Array.from({ length: 7 }).map((_, i) => ({ name: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i], views: 0 }));
-  };
-
-  const currentChartData = getChartData();
-  const topContent = [...(unifiedAnalytics?.content || [])]
-    .filter(c => activePlatforms.includes(c.platform))
-    .sort((a, b) => b.views - a.views).slice(0, 3);
   const processingCount = contents.filter(c => c.status === 'processing').length;
 
   return (
     <div className="space-y-10">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="space-y-4">
-          <SectionHeader 
-            title="Overview Dashboard" 
-            description="Your content performance at a glance."
-          />
-          <div className="flex flex-wrap items-center gap-3">
-             <QuotaMonitor />
-             {unifiedAnalytics && (
-                <div className={cn(
-                  "flex items-center gap-2 px-2.5 py-1 rounded-md text-[9px] font-black uppercase tracking-wider border-2 border-neo-border",
-                  isRefreshing ? "bg-cyan-200 text-cyan-800" : 
-                  (Date.now() - new Date(unifiedAnalytics.lastRefresh).getTime() < 60000) ? "bg-emerald-200 text-emerald-800" : 
-                  "bg-amber-200 text-amber-800"
-                )}
-                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-                >
-                  {isRefreshing ? <RefreshCw size={10} className="animate-spin" /> : <Clock size={10} />}
-                  {(Date.now() - new Date(unifiedAnalytics.lastRefresh).getTime() < 60000) ? "Live Sync Active" : "Cache Active"}
-                </div>
-             )}
-             {!isBackendOnline && (
-               <div 
-                 className="px-2.5 py-1 bg-rose-200 text-rose-800 border-2 border-neo-border rounded-md text-[9px] font-black uppercase tracking-wider"
-                 style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-               >
-                 Offline Mode
-               </div>
-             )}
-          </div>
-          {Object.values(unifiedAnalytics?.platforms || {}).some((s: any) => s?.dataStatus === 'quota_limited') && (
-            <div 
-              className="flex items-center gap-2 px-3 py-2 bg-rose-200 border-2 border-neo-border rounded-lg text-rose-800 text-[10px] w-fit"
-              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-            >
-              <Zap size={12} className="fill-current" />
-              <span className="font-black uppercase tracking-wider">YouTube quota limit reached</span>
-              <span className="opacity-50">|</span>
-              <span className="font-bold">Displaying cached analytics</span>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {(['youtube', 'tiktok', 'instagram'] as const).map((platform) => (
-              <button
-                key={platform}
-                onClick={() => togglePlatformFilter(platform)}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg border-2 border-neo-border text-[10px] font-black uppercase tracking-widest transition-all",
-                  activePlatforms.includes(platform)
-                    ? "bg-brand-yellow text-neo-text"
-                    : "bg-neo-surface text-neo-text/50 hover:text-neo-text"
-                )}
-                style={activePlatforms.includes(platform) ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
-              >
-                {platform}
-              </button>
-            ))}
-          </div>
-        </div>
-        
-        <div className="flex items-center gap-4">
-          {lastRefresh && (
-            <div className="flex flex-col items-end">
-              <p className="text-[10px] font-bold text-neo-text/50 uppercase tracking-widest hidden md:block">
-                 Sync: {new Date(lastRefresh).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </p>
-              <div className="flex gap-2 mt-1">
-                 {(Object.entries(unifiedAnalytics?.platforms || {}) as [string, any][]).map(([p, snap]) => (
-                   snap && (
-                     <div key={p} className={cn("px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-tighter border-2", getStatusColor(snap.dataStatus))}>
-                       {p}: {snap.dataStatus}
-                     </div>
-                   )
-                 ))}
-              </div>
-            </div>
-          )}
-          <button 
-            onClick={handleManualRefresh} 
-            disabled={isRefreshing}
-            className="p-3 bg-neo-surface hover:bg-brand-lime/30 rounded-lg border-2 border-neo-border text-neo-text transition-all disabled:opacity-50"
-            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+      {/* Workspace overview — Wahdx dashboard heading + actions */}
+      <div className="space-y-6">
+        <SectionHeader
+          title="Workspace overview."
+          description="Track your publishing activity and account health from one place. Manage connections in Connected Accounts."
+        />
+        <div className="flex flex-col sm:flex-row gap-4">
+          <button
+            onClick={() => navigate('/app/upload')}
+            className="btn-primary cta-glow press-scale px-6 py-4 text-base font-black w-full sm:w-auto"
           >
-            <RefreshCw size={18} className={cn((isRefreshing || storeLoading) && "animate-spin")} />
+            Create New Post
           </button>
-          <div 
+          <button
+            onClick={() => navigate('/app/accounts')}
+            className="px-6 py-4 bg-neo-surface border-3 border-neo-border rounded-lg text-base font-black text-neo-text press-scale w-full sm:w-auto hover:bg-brand-lime/20 transition-all"
+            style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+          >
+            Manage Social Accounts
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <QuotaMonitor />
+          <div
             className="px-5 py-3 bg-neo-surface border-3 border-neo-border rounded-lg flex items-center gap-4"
             style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
           >
-            <div 
+            <div
               className="p-2 bg-brand-purple/20 rounded-lg border-2 border-neo-border text-brand-purple"
               style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
             >
-               <Clock size={18} className={cn(processingCount > 0 && "animate-spin")} />
+              <Clock size={18} className={cn(processingCount > 0 && 'animate-spin')} />
             </div>
             <div>
-               <p className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">Next Post In</p>
-               <p className="text-sm font-black text-neo-text font-mono">{nextPostTimer}</p>
+              <p className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest">Next Post In</p>
+              <p className="text-sm font-black text-neo-text font-mono">{nextPostTimer}</p>
             </div>
           </div>
+          {!isBackendOnline && (
+            <div
+              className="px-2.5 py-1 bg-rose-200 text-rose-800 border-2 border-neo-border rounded-md text-[9px] font-black uppercase tracking-wider"
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+            >
+              Offline Mode
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Loading Overlay */}
-      {storeLoading && !unifiedAnalytics && (
-        <div className="fixed inset-0 bg-neo-bg/80 z-[100] flex items-center justify-center">
-          <div 
-            className="flex flex-col items-center gap-4 bg-neo-surface p-8 rounded-lg border-3 border-neo-border"
-            style={{ boxShadow: '6px 6px 0px 0px #1a1a1a' }}
-          >
-             <div className="w-12 h-12 border-4 border-brand-cyan/30 border-t-brand-cyan rounded-full animate-spin" />
-             <p className="text-neo-text font-black text-sm tracking-widest uppercase">Syncing Dashboard...</p>
-          </div>
+      {pubError && (
+        <div className="p-4 border-3 border-rose-500 bg-rose-50 rounded-lg text-sm font-bold text-rose-800">
+          {pubError}
         </div>
       )}
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <StatCard
-          label="Total Views"
-          value={hasFilteredData ? formatNumber(filteredOverview?.totalViews ?? 0) : '--'}
-          icon={Eye}
-          trend={viewsTrend ?? undefined}
-        />
-        <StatCard
-          label="Total Likes"
-          value={hasFilteredData ? formatNumber(filteredOverview?.totalLikes ?? 0) : '--'}
-          icon={Heart}
-          trend={likesTrend ?? undefined}
-        />
-        <StatCard
-          label="Followers"
-          value={hasFilteredData ? formatNumber(filteredOverview?.totalSubscribers ?? 0) : '--'}
-          icon={Users}
-        />
-        <StatCard
-          label="Avg Engagement"
-          value={hasFilteredData ? `${(filteredOverview?.engagementRate ?? 0).toFixed(1)}%` : '--'}
-          icon={Percent}
-        />
-      </div>
-      {!hasRealData && unifiedAnalytics === null && !storeLoading && (
-        <div className="text-center py-2">
-          <p className="text-[10px] font-bold text-neo-text/40 uppercase tracking-widest">
-            Connect platforms and sync to see real performance data
-          </p>
-        </div>
-      )}
+      <WorkspaceStatusCards workspace={pubData?.workspace ?? null} />
 
-      {/* Top Performing Content */}
-      {topContent.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {topContent.map((item, idx) => (
-            <GlassCard key={item.id} className="p-4 group overflow-hidden relative">
-              <div className="absolute top-3 right-3">
-                <span 
-                  className="text-[8px] font-black text-neo-text uppercase tracking-widest bg-brand-yellow px-2 py-1 rounded border-2 border-neo-border"
-                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-                >
-                  Rank #{idx + 1}
-                </span>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-lg overflow-hidden shrink-0 border-2 border-neo-border">
-                   {item.thumbnailUrl ? (
-                     <img src={item.thumbnailUrl} alt="" className="w-full h-full object-cover" />
-                   ) : (
-                     <div className="w-full h-full bg-neo-bg flex items-center justify-center">
-                       <Play size={16} className="text-neo-text/30" />
-                     </div>
-                   )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 mb-1">
-                    {item.platform === 'youtube' && <Youtube size={12} className="text-rose-500" />}
-                    {item.platform === 'tiktok' && <Music size={12} className="text-cyan-600" />}
-                    {item.platform === 'instagram' && <Instagram size={12} className="text-purple-600" />}
-                    <h4 className="text-sm font-black text-neo-text truncate">{item.title}</h4>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-1">
-                      <Eye size={10} className="text-neo-text/50" />
-                      <span className="text-xs font-bold text-neo-text">{formatNumber(item.views)}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <Heart size={10} className="text-neo-text/50" />
-                      <span className="text-xs font-bold text-neo-text">{formatNumber(item.likes)}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </GlassCard>
-          ))}
-        </div>
-      )}
+      <PublishingAnalyticsSection
+        data={pubData}
+        loading={pubLoading}
+        rangeLabel={publishingRangeLabel('30d')}
+        platformChip="All platforms"
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Main Content & Charts */}
+        {/* Main Content — Active Queue */}
         <div className="lg:col-span-8 space-y-10">
-          <GlassCard className="h-[400px] flex flex-col p-8">
-            <div className="flex items-center justify-between mb-10">
-              <div>
-                <h3 className="text-xl font-black text-neo-text">Performance Statistics</h3>
-                <p className="text-xs text-neo-text/50 font-bold">Views over the last 7 days</p>
-              </div>
-              <div className="flex gap-2">
-                 <Badge variant="info">Views</Badge>
-              </div>
-            </div>
-            <div className="flex-1 w-full">
-              {currentChartData.every(d => d.views === 0) ? (
-                <div className="h-full flex flex-col items-center justify-center border-3 border-dashed border-neo-border rounded-lg gap-3">
-                  <Activity size={32} className="text-neo-text/20" />
-                  <p className="text-neo-text/50 text-sm font-bold">No view data yet</p>
-                  <p className="text-neo-text/30 text-xs font-medium">Publish content and sync to see performance here.</p>
-                </div>
-              ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={currentChartData}>
-                  <defs>
-                    <linearGradient id="colorViews" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4}/>
-                      <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.05}/>
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(26,26,26,0.1)" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#1a1a1a', fontSize: 10, fontWeight: 700}} dy={10} />
-                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#1a1a1a', fontSize: 10, fontWeight: 700}} />
-                  <Tooltip 
-                    contentStyle={{ backgroundColor: '#ffffff', border: '3px solid #1a1a1a', borderRadius: '8px', boxShadow: '4px 4px 0px 0px #1a1a1a' }}
-                    itemStyle={{ color: '#1a1a1a', fontWeight: 700 }}
-                  />
-                  <Area type="monotone" dataKey="views" stroke="#06b6d4" strokeWidth={3} fillOpacity={1} fill="url(#colorViews)" />
-                </AreaChart>
-              </ResponsiveContainer>
-              )}
-            </div>
-          </GlassCard>
-
           <div className="space-y-6">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-black text-neo-text uppercase tracking-widest">Active Queue</h3>
-              <button 
+              <button
                 onClick={() => navigate('/app/queue')}
                 className="text-xs text-brand-purple font-black hover:underline transition-all"
               >
@@ -563,7 +262,7 @@ export default function Dashboard() {
             </div>
             <div className="space-y-4">
               {scheduledQueue.filter(c => ['queued', 'uploading', 'failed'].includes(c.status)).length === 0 ? (
-                <div 
+                <div
                   className="p-10 border-3 border-dashed border-neo-border rounded-lg text-center"
                 >
                   <Video className="mx-auto text-neo-text/30 mb-4" size={32} />
@@ -571,8 +270,8 @@ export default function Dashboard() {
                 </div>
               ) : (
                 scheduledQueue.filter(c => ['queued', 'uploading', 'failed'].includes(c.status)).slice(0, 5).map((item) => (
-                  <div 
-                    key={item.id} 
+                  <div
+                    key={item.id}
                     role="button"
                     tabIndex={0}
                     onClick={() => setSelectedQueueItem(item)}
@@ -619,10 +318,10 @@ export default function Dashboard() {
                         <span className="text-[10px] text-neo-text/50 font-bold">Planned: {formatScheduledAt(item.scheduledAt, 'MMM dd @ HH:mm')}</span>
                       </div>
                     </div>
-                    
+
                     <div className="flex items-center gap-2">
                       {item.status === 'failed' && (
-                        <button 
+                        <button
                           onClick={(e) => { e.stopPropagation(); publishNow(item.id); }}
                           className="p-2 bg-cyan-200 hover:bg-cyan-300 text-cyan-800 rounded-lg border-2 border-neo-border transition-all"
                           style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
@@ -631,7 +330,7 @@ export default function Dashboard() {
                         </button>
                       )}
                       {item.status === 'queued' && (
-                        <button 
+                        <button
                           onClick={(e) => { e.stopPropagation(); setPendingRemoval(item); }}
                           className="p-2 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-lg border-2 border-neo-border transition-all"
                           title="Remove from queue"
@@ -678,7 +377,8 @@ export default function Dashboard() {
                 ))
               )}
             </div>
-            <button 
+            <button
+              onClick={() => navigate('/app/queue')}
               className="w-full mt-6 py-2 border-2 border-neo-border rounded-lg text-[10px] font-black text-neo-text/60 hover:text-neo-text hover:bg-brand-lime/20 transition-all"
               style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
             >
