@@ -46,7 +46,7 @@ export const navItems: NavItem[] = [
 export const sidebarNavItems: NavItem[] = [
   ...navItems,
   { name: 'Profile', shortName: 'Profile', id: 'profile', path: '/app/profile', icon: User },
-  { name: 'Admin', shortName: 'Admin', id: 'admin', path: '/app/admin', icon: ShieldCheck },
+  { name: 'AdminWok', shortName: 'AdminWok', id: 'admin', path: '/app/adminwok', icon: ShieldCheck },
 ];
 
 export default function Sidebar() {

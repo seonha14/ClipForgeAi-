@@ -6,7 +6,7 @@
  * (is_owner: session email === OWNER_EMAIL). Defaults to false until the
  * server says otherwise, so owner-only UI (Admin menu / card) stays hidden
  * for non-owner sessions. This only hides UI — the real guard is the route
- * (Admin.tsx redirects non-owners) and the API (/api/admin/overview
+ * (Admin.tsx redirects non-owners) and the API (/api/adminwok/overview
  * returns 403 for non-owners).
  */
 

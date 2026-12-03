@@ -63,7 +63,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/app/queue': 'Distribution Queue',
   '/app/settings': 'Settings',
   '/app/profile': 'Profile',
-  '/app/admin': 'Admin',
+  '/app/adminwok': 'AdminWok',
 };
 
 export default function DashboardLayout() {
@@ -168,7 +168,7 @@ export default function DashboardLayout() {
               <Route path="/queue" element={<UploadQueue />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/profile" element={<Suspense fallback={<PageLoader />}><Profile /></Suspense>} />
-              <Route path="/admin" element={<Suspense fallback={<PageLoader />}><Admin /></Suspense>} />
+              <Route path="/adminwok" element={<Suspense fallback={<PageLoader />}><Admin /></Suspense>} />
               <Route path="*" element={<Navigate to="/app" replace />} />
             </Routes>
           </motion.div>

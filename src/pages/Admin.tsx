@@ -2,15 +2,15 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Admin Dashboard v1. Read-only overview for the owner: registered users
+ * AdminWok Dashboard v1. Read-only overview for the owner: registered users
  * (app_users), connected social accounts (connected_accounts) and the
- * latest audit_log entries — all from GET /api/admin/overview. No
+ * latest audit_log entries — all from GET /api/adminwok/overview. No
  * destructive actions in v1; management (disconnect, etc.) still lives on
  * the Connected Accounts page and in the Supabase dashboard.
  *
  * OWNER-ONLY: the route renders for the owner session only. On load the
  * page checks GET /api/auth/me (is_owner) and redirects non-owners to
- * /app; a 403 from /api/admin/overview redirects too. The menu entries
+ * /app; a 403 from /api/adminwok/overview redirects too. The menu entries
  * (sidebar + Settings card) are hidden for non-owners via useIsOwner, but
  * hiding is cosmetic only — route + API are the real guards. No
  * add-admin / invite-admin / role mechanism exists in v1.
@@ -95,7 +95,7 @@ export default function Admin() {
           navigate('/app', { replace: true });
           return;
         }
-        const res = await fetch('/api/admin/overview', { credentials: 'same-origin' });
+        const res = await fetch('/api/adminwok/overview', { credentials: 'same-origin' });
         if (res.status === 403) {
           navigate('/app', { replace: true });
           return;
@@ -103,7 +103,7 @@ export default function Admin() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         setData(await res.json());
       } catch {
-        setError('Could not load the admin overview. Please try again.');
+        setError('Could not load the AdminWok overview. Please try again.');
       } finally {
         setLoading(false);
       }
@@ -118,7 +118,7 @@ export default function Admin() {
     <div className="space-y-8 max-w-5xl">
       <div>
         <h1 className="text-2xl font-black text-neo-text flex items-center gap-3">
-          <ShieldCheck size={24} /> Admin
+          <ShieldCheck size={24} /> AdminWok
         </h1>
         <p className="text-xs text-neo-text/60 font-medium mt-1">
           Registered users, connected accounts and recent activity.

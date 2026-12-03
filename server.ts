@@ -1175,7 +1175,7 @@ app.post("/api/auth/logout", async (req, res) => {
 app.get("/api/auth/me", async (req: any, res) => {
   const user = req.user as { id: string; email: string } | undefined;
   if (!user) return res.status(401).json({ error: "Unauthorized" });
-  // is_owner: the Admin Dashboard (route + menu) is owner-only — the owner
+  // is_owner: the AdminWok Dashboard (route + menu) is owner-only — the owner
   // is the session whose email is OWNER_EMAIL (the register-time owner
   // identity). No other admin account exists in v1.
   const isOwner = user.email.toLowerCase() === OWNER_EMAIL;
@@ -6138,7 +6138,7 @@ app.get("/api/app-data", async (req, res) => {
   }
 });
 
-// GET /api/admin/overview — Admin Dashboard v1 (read-only overview).
+// GET /api/adminwok/overview — AdminWok Dashboard v1 (read-only overview).
 // OWNER-ONLY: requireAuth alone is not enough — the session must belong to
 // the owner. Verified two ways (either passes): the session user id is the
 // single owner id from getOwnerId() (P2 ownership pattern), or the session
@@ -6150,7 +6150,7 @@ app.get("/api/app-data", async (req, res) => {
 // audit_log entries. Never returns password hashes or email-verification
 // token hashes — the app_users select lists only safe columns. No new
 // tables, no migration.
-app.get("/api/admin/overview", async (req: any, res) => {
+app.get("/api/adminwok/overview", async (req: any, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   const sessionUser = req.user as { id?: string; email?: string } | undefined;
   const ownerId = await getOwnerId();
@@ -6201,8 +6201,8 @@ app.get("/api/admin/overview", async (req: any, res) => {
       recentActivity: auditRes.data || [],
     });
   } catch (e: any) {
-    console.error("[admin/overview] load error:", e?.message || e);
-    res.status(500).json({ error: "Failed to load admin overview" });
+    console.error("[adminwok/overview] load error:", e?.message || e);
+    res.status(500).json({ error: "Failed to load AdminWok overview" });
   }
 });
 

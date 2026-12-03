@@ -182,17 +182,17 @@ export default function Settings() {
                        <ShieldCheck size={20} />
                     </div>
                     <div className="min-w-0">
-                       <h3 className="text-lg font-black text-neo-text">Admin</h3>
+                       <h3 className="text-lg font-black text-neo-text">AdminWok</h3>
                        <p className="text-xs text-neo-text/60 font-medium">Users, connected accounts and recent activity.</p>
                     </div>
                  </div>
                  <button
                     type="button"
-                    onClick={() => navigate('/app/admin')}
+                    onClick={() => navigate('/app/adminwok')}
                     className="shrink-0 px-4 py-2 bg-brand-yellow text-neo-text text-xs font-black rounded-lg border-3 border-neo-border hover:translate-y-[-2px] active:translate-y-[1px] transition-all"
                     style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                  >
-                    Open Admin
+                    Open AdminWok
                  </button>
               </div>
            </div>
