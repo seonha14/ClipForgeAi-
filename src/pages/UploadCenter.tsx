@@ -40,7 +40,6 @@ import { motion, AnimatePresence } from 'motion/react';
 interface UploadFormData {
   title: string;
   description: string;
-  caption: string;
   hashtags: string;
   platforms: ('youtube' | 'tiktok' | 'instagram' | 'facebook_reels')[];
   scheduleDate: string;
@@ -52,7 +51,6 @@ interface UploadFormData {
 const initialForm: UploadFormData = {
   title: '',
   description: '',
-  caption: '',
   hashtags: '',
   platforms: [],
   scheduleDate: '',
@@ -68,7 +66,6 @@ interface RepurposeState {
   contentId?: string;
   title?: string;
   description?: string;
-  caption?: string;
   // Loose typing on purpose: callers (Library) may hand us either an
   // already-normalized array or a raw legacy string. We re-normalize on
   // ingest below.
@@ -414,7 +411,6 @@ export default function UploadCenter() {
       ...prev,
       title: r.title ?? prev.title,
       description: r.description ?? prev.description,
-      caption: r.caption ?? prev.caption,
       hashtags: incomingHashtags.length ? incomingHashtags.join(', ') : prev.hashtags,
       thumbnailUrl: r.thumbnailUrl ?? prev.thumbnailUrl,
       platforms: r.platforms?.length ? r.platforms : prev.platforms,
@@ -679,7 +675,6 @@ export default function UploadCenter() {
         id: contentId,
         title: formData.title || 'Untitled Video',
         description: formData.description,
-        caption: formData.caption,
         hashtags: formData.hashtags.split(',').map(h => h.trim()).filter(h => h),
         thumbnailUrl: finalThumbnailUrl || '',
         videoUrl: finalVideoUrl,
@@ -876,7 +871,7 @@ export default function UploadCenter() {
                     Using existing uploaded media from Content Library
                   </p>
                   <p className="text-[11px] text-neo-text/60 font-medium mt-0.5 leading-relaxed">
-                    Edit the title, caption, hashtags, platforms, or schedule below.
+                    Edit the title, hashtags, platforms, or schedule below.
                     The original video will be reused without re-uploading.
                   </p>
                 </div>
@@ -1010,16 +1005,6 @@ export default function UploadCenter() {
                       onChange={(e) => setFormData({...formData, hashtags: e.target.value})}
                     />
                   </div>
-                </div>
-                <div>
-                  <label className="text-sm font-bold text-neo-text/60 mb-2 block">Caption (Overlay Text)</label>
-                  <textarea 
-                    placeholder="Enter short punchy caption for overlays..." 
-                    rows={5}
-                    className="neo-input w-full h-full min-h-[140px] bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan transition-all resize-none"
-                    value={formData.caption}
-                    onChange={(e) => setFormData({...formData, caption: e.target.value})}
-                  />
                 </div>
               </div>
 

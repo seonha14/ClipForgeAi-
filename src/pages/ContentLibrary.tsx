@@ -136,7 +136,6 @@ export default function ContentLibrary() {
           contentId: item.id,
           title: item.title,
           description: item.description,
-          caption: item.caption,
           // Existing library rows can store hashtags as either an array
           // or a single space/comma-separated string. Normalize before
           // sending into the navigate(...).state payload so UploadCenter

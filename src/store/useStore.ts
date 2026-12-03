@@ -1095,7 +1095,6 @@ export const useStore = create<AppState>((set, get) => ({
         body: JSON.stringify({
           title: contentData.title,
           description: contentData.description,
-          caption: contentData.caption,
           hashtags: contentData.hashtags,
           thumbnail_url: contentData.thumbnailUrl,
           video_url: contentData.videoUrl,
