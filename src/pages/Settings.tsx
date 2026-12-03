@@ -7,14 +7,8 @@ import React, { useState, useEffect } from 'react';
 import { 
   Settings as SettingsIcon, 
   Lock, 
-  Upload, 
   HelpCircle, 
-  Palette,
-  Languages,
   Clock,
-  Database,
-  CheckCircle2,
-  AlertCircle,
   Youtube,
   Music,
   Instagram,
@@ -28,7 +22,6 @@ import { cn } from '../lib/utils';
 
 export default function Settings() {
   const { accounts, connectPlatform, disconnectAccount, fetchInitialData } = useStore();
-  const [dbStatus, setDbStatus] = useState<'testing' | 'connected' | 'error'>('testing');
 
   // 10-minute stagger ON/OFF (user 2026-12-03 10:22 WIB) — server-persisted
   // setting in Supabase app_settings. Loaded once here; the switch below
@@ -75,27 +68,6 @@ export default function Settings() {
     } finally {
       setStaggerSaving(false);
     }
-  };
-
-  useEffect(() => {
-    // P0: the browser no longer talks to Supabase directly. Connection
-    // health is probed via the server instead (GET /api/health is public
-    // and minimal; a 200 means the server is up).
-    async function checkConnection() {
-      try {
-        const res = await fetch('/api/health');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setDbStatus('connected');
-      } catch (err) {
-        console.error('Connection check failed:', err);
-        setDbStatus('error');
-      }
-    }
-    checkConnection();
-  }, []);
-
-  const handleSave = () => {
-    toast.success('Settings saved successfully!');
   };
 
   return (
@@ -167,44 +139,6 @@ export default function Settings() {
 
         {/* Settings Form */}
         <div className="lg:col-span-3 space-y-8">
-           {/* Connection Status Card */}
-           <div className="bg-neo-surface border-3 border-cyan-400 rounded-lg p-6" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 bg-cyan-200 rounded-lg text-cyan-700 border-2 border-cyan-400">
-                    <Database size={20} />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-neo-text">Supabase Connection</h3>
-                    <p className="text-xs text-neo-text/50">Real-time database status</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {dbStatus === 'testing' && <span className="text-xs text-neo-text/50 animate-pulse">Checking sync...</span>}
-                  {dbStatus === 'connected' && (
-                    <div className="flex items-center gap-2 px-3 py-1 bg-emerald-200 text-emerald-800 rounded-lg border-2 border-emerald-400 text-xs font-bold">
-                      <CheckCircle2 size={12} /> Live Sync
-                    </div>
-                  )}
-                  {dbStatus === 'error' && (
-                    <div className="flex items-center gap-2 px-3 py-1 bg-rose-200 text-rose-800 rounded-lg border-2 border-rose-400 text-xs font-bold">
-                      <AlertCircle size={12} /> Sync Failed
-                    </div>
-                  )}
-                </div>
-              </div>
-              {dbStatus === 'error' && (
-                <div className="mt-4 text-[10px] text-rose-700 bg-rose-100 p-4 rounded-lg border-2 border-rose-300 space-y-2">
-                  <p className="font-bold uppercase tracking-wider">Troubleshooting:</p>
-                  <ul className="list-disc pl-4 space-y-1">
-                    <li>Make sure the server is running and you are logged in.</li>
-                    <li>Check the server logs for database errors.</li>
-                    <li>Verify your table names match: <i>contents</i>, <i>connected_accounts</i>, etc.</li>
-                  </ul>
-                </div>
-              )}
-           </div>
-
            <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
               <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">Connected Accounts</h3>
               <div className="space-y-4">
@@ -301,55 +235,6 @@ export default function Settings() {
            </div>
 
            <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-              <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">General Preferences</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                 <div className="space-y-6">
-                    <div>
-                       <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block flex items-center gap-2">
-                          <Languages size={14} /> Primary Language
-                       </label>
-                       <select className="w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan">
-                          <option>English (United States)</option>
-                          <option>Spanish</option>
-                          <option>French</option>
-                       </select>
-                    </div>
-                    <div>
-                       <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block flex items-center gap-2">
-                          <Clock size={14} /> Timezone
-                       </label>
-                       <select className="w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan">
-                          <option>(UTC-08:00) Pacific Time</option>
-                          <option>(UTC+00:00) London</option>
-                          <option>(UTC+05:30) Mumbai</option>
-                       </select>
-                    </div>
-                 </div>
-                 <div className="space-y-6">
-                    <div>
-                       <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block flex items-center gap-2">
-                          <Palette size={14} /> UI Theme
-                       </label>
-                       <div className="grid grid-cols-2 gap-3">
-                          <button className="py-3 bg-brand-yellow border-2 border-neo-border rounded-lg text-neo-text font-bold text-xs uppercase" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>Neo Brutal</button>
-                          <button className="py-3 bg-neo-bg border-2 border-neo-border rounded-lg text-neo-text/50 font-bold text-xs uppercase">Classic</button>
-                       </div>
-                    </div>
-                    <div>
-                       <label className="text-xs font-black text-neo-text/50 uppercase tracking-widest mb-3 block flex items-center gap-2">
-                          <Upload size={14} /> Default Visibility
-                       </label>
-                       <div className="flex gap-3">
-                          <span className="px-2 py-1 bg-cyan-200 text-cyan-800 text-[10px] font-black uppercase rounded border-2 border-cyan-400">Public</span>
-                          <span className="px-2 py-1 bg-neo-bg text-neo-text/40 text-[10px] font-black uppercase rounded border-2 border-neo-border opacity-50">Private</span>
-                          <span className="px-2 py-1 bg-neo-bg text-neo-text/40 text-[10px] font-black uppercase rounded border-2 border-neo-border opacity-50">Unlisted</span>
-                       </div>
-                    </div>
-                 </div>
-              </div>
-           </div>
-
-           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
               <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">Publish Delay</h3>
               <div className="flex items-start justify-between gap-6">
                  <div>
@@ -397,17 +282,6 @@ export default function Settings() {
                     />
                  </div>
               </div>
-           </div>
-
-           <div className="flex justify-end gap-4">
-              <button className="px-8 py-3 bg-neo-bg hover:bg-brand-lime/20 text-neo-text font-bold rounded-lg border-2 border-neo-border transition-all">Cancel</button>
-              <button 
-                onClick={handleSave}
-                className="px-8 py-3 bg-brand-yellow text-neo-text font-black rounded-lg border-3 border-neo-border hover:translate-y-[-2px] active:translate-y-[1px] transition-all"
-                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
-              >
-                Save Changes
-              </button>
            </div>
 
            <div className="pt-10 flex items-center justify-between">

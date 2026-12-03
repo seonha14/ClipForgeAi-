@@ -24,6 +24,7 @@ import {
   Zap,
   Recycle,
   Info,
+  List,
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { cn } from '../lib/utils';
@@ -314,7 +315,7 @@ export default function UploadCenter() {
         description: formData.description,
         caption: formData.caption,
         hashtags: formData.hashtags.split(',').map(h => h.trim()).filter(h => h),
-        thumbnailUrl: finalThumbnailUrl || 'https://images.unsplash.com/photo-1626814026160-2237a95fc5a0?w=400&q=80',
+        thumbnailUrl: finalThumbnailUrl || '',
         videoUrl: finalVideoUrl,
         platforms: formData.platforms,
         scheduleDate: formData.scheduleDate,
@@ -850,6 +851,12 @@ export default function UploadCenter() {
                  className="w-full bg-neo-bg hover:bg-brand-lime/20 text-neo-text font-bold py-4 rounded-lg border-2 border-neo-border transition-all"
               >
                 Save as Draft
+              </button>
+              <button
+                 onClick={() => navigate('/app/queue')}
+                 className="w-full bg-neo-bg hover:bg-brand-lime/20 text-neo-text font-bold py-4 rounded-lg flex items-center justify-center gap-2 border-2 border-neo-border transition-all"
+              >
+                <List size={18} /> Lihat Distribution Queue
               </button>
             </div>
           </div>

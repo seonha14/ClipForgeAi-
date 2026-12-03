@@ -92,16 +92,16 @@ class StorageService {
 
   /**
    * Generate a thumbnail by capturing the first frame of the selected
-   * video on the client. Returns a data: URL on success, or a stable
-   * placeholder if frame capture fails (e.g. unsupported codec).
+   * video on the client. Returns a data: URL on success, or '' if frame
+   * capture fails — callers fall back to the video's first frame
+   * (Queue/Library render SignedVideo), so an empty string is always
+   * better than a remote placeholder: a remote URL cannot load on a
+   * slow connection and shows as a broken image.
    *
    * No new dependencies — uses the platform <video> + <canvas> APIs.
    */
   async generateThumbnail(videoFile: File): Promise<string> {
-    const fallback =
-      'https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=800&q=80';
-
-    if (typeof document === 'undefined') return fallback;
+    if (typeof document === 'undefined') return '';
 
     const objectUrl = URL.createObjectURL(videoFile);
     try {
@@ -117,6 +117,27 @@ class StorageService {
           video.load();
         };
 
+        // Capture one frame at the given size. Returns '' on any failure
+        // (no 2d context, draw error, or empty data URL).
+        const tryCapture = (maxWidth: number, quality: number): string => {
+          try {
+            const canvas = document.createElement('canvas');
+            // Downscale: the thumbnail is display-only (publishers never
+            // use it), so full-res is pure payload.
+            const srcW = video.videoWidth || 640;
+            const srcH = video.videoHeight || 360;
+            const scale = Math.min(1, maxWidth / srcW);
+            canvas.width = Math.round(srcW * scale);
+            canvas.height = Math.round(srcH * scale);
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return '';
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            return canvas.toDataURL('image/jpeg', quality) || '';
+          } catch {
+            return '';
+          }
+        };
+
         video.onloadeddata = () => {
           // Seek slightly past 0 to avoid all-black opening frames.
           try {
@@ -127,41 +148,26 @@ class StorageService {
         };
 
         video.onseeked = () => {
-          try {
-            const canvas = document.createElement('canvas');
-            // Downscale to max 320px wide: the thumbnail is display-only
-            // (publishers never use it), so full-res is pure payload.
-            const srcW = video.videoWidth || 640;
-            const srcH = video.videoHeight || 360;
-            const scale = Math.min(1, 320 / srcW);
-            canvas.width = Math.round(srcW * scale);
-            canvas.height = Math.round(srcH * scale);
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
-              cleanup();
-              resolve(fallback);
-              return;
-            }
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+          // Cap the payload: a full-res data URL is 100-400KB and blows
+          // past Express's 100kb JSON limit (HTTP 413 on schedule). A
+          // 320px thumb is ~8-20KB and is all the UI ever displays.
+          const dataUrl = tryCapture(320, 0.6);
+          if (dataUrl && dataUrl.length <= 60000) {
             cleanup();
-            // Cap the payload: a full-res data URL is 100-400KB and blows
-            // past Express's 100kb JSON limit (HTTP 413 on schedule). A
-            // 320px thumb is ~8-20KB and is all the UI ever displays.
-            if (!dataUrl || dataUrl.length > 60000) {
-              resolve(fallback);
-              return;
-            }
             resolve(dataUrl);
-          } catch {
-            cleanup();
-            resolve(fallback);
+            return;
           }
+          // Oversize (or empty) — retry once at 160px / quality 0.5.
+          // If that still fails, return '' so the UI falls back to the
+          // video's first frame instead of a remote placeholder.
+          const small = tryCapture(160, 0.5);
+          cleanup();
+          resolve(small && small.length <= 60000 ? small : '');
         };
 
         video.onerror = () => {
           cleanup();
-          resolve(fallback);
+          resolve('');
         };
       });
     } finally {
