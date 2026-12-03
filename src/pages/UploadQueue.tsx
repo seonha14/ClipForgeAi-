@@ -119,6 +119,20 @@ const getQueueCategory = (status: string): Exclude<QueueFilter, 'all'> => {
   }
 };
 
+// Compact page-number window: first, last, and the current page ±1, with
+// "…" where pages are skipped, so the controls always fit on a phone.
+function getPageNumbers(total: number, current: number): (number | '…')[] {
+  if (total <= 5) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set<number>([1, total, current - 1, current, current + 1]);
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const out: (number | '…')[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('…');
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
 export default function UploadQueue() {
   const { scheduledQueue, fetchQueue, publishNow, cancelUpload, deleteSelectedUploads, isQueueLoading } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -153,6 +167,10 @@ export default function UploadQueue() {
   // reports per-row results.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [pendingMassDelete, setPendingMassDelete] = useState(false);
+
+  // Pagination: 8 rows per page so the list is never one endless scroll.
+  const PAGE_SIZE = 8;
+  const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
     fetchQueue();
@@ -227,6 +245,11 @@ export default function UploadQueue() {
     }
   }, [filter, searchParams, setSearchParams]);
 
+  // Changing tabs always starts back on page 1.
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filter]);
+
   const filteredQueue = scheduledQueue.filter(item => {
     if (filter === 'all') return true;
     return getQueueCategory(item.status) === filter;
@@ -270,6 +293,23 @@ export default function UploadQueue() {
     return timeB - timeA;
   });
 
+  // Pagination slice. safePage clamps in render: after a delete the stored
+  // page may exceed the new total, and the list must never render empty
+  // while rows still exist.
+  const totalPages = Math.max(1, Math.ceil(sortedQueue.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageItems = sortedQueue.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  // A ?focus= deep-link may point at a row on a later page — jump to its
+  // page so the highlight/scroll effect can actually find it in the DOM.
+  useEffect(() => {
+    if (!highlightedId) return;
+    const idx = sortedQueue.findIndex((q) => q.id === highlightedId);
+    if (idx === -1) return;
+    const page = Math.floor(idx / PAGE_SIZE) + 1;
+    if (page !== currentPage) setCurrentPage(page);
+  }, [highlightedId, sortedQueue, currentPage, PAGE_SIZE]);
+
   const stats = {
     queued: scheduledQueue.filter(i => getQueueCategory(i.status) === 'queued').length,
     processing: scheduledQueue.filter(i => getQueueCategory(i.status) === 'processing').length,
@@ -299,12 +339,21 @@ export default function UploadQueue() {
 
   return (
     <div className="space-y-6 pb-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-        <SectionHeader 
-          title="Distribution Queue" 
-          description="Real-time status of your scheduled and historical uploads across all platforms."
-        />
-        <div className="flex items-center gap-2">
+      {/* Header stays a single row on mobile too. The old flex-col stacked
+          the refresh button onto its own row, and together with
+          SectionHeader's mb-10 that left ~130px of empty space between the
+          subtitle and the banner below. The title takes the free width and
+          the refresh button sits top-right; SectionHeader's bottom margin
+          is cancelled here only (other pages keep mb-10). */}
+      <div className="flex flex-row items-start justify-between gap-3">
+        <div className="flex-1 min-w-0">
+          <SectionHeader
+            title="Distribution Queue"
+            description="Real-time status of your scheduled and historical uploads across all platforms."
+            className="mb-0"
+          />
+        </div>
+        <div className="flex items-center gap-2 shrink-0 pt-1">
           <button 
             onClick={() => fetchQueue()}
             disabled={isQueueLoading}
@@ -362,12 +411,15 @@ export default function UploadQueue() {
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-b-2 border-neo-border pb-1">
+      {/* Tabs scroll horizontally on narrow screens so FAILED (and any other
+          tab) is never cut off at the right edge; the scrollbar is hidden
+          and the row snap-scrolls. On desktop all five fit as before. */}
+      <div className="flex items-center gap-2 border-b-2 border-neo-border pb-1 overflow-x-auto scrollbar-hide snap-x">
         {(['all', 'queued', 'processing', 'published', 'failed'] as const).map((f) => (
           <button
             key={f}
             onClick={() => setFilter(f)}
-            className={`px-3 py-2 text-xs font-black uppercase tracking-[0.15em] transition-all relative touch-feedback ${
+            className={`px-3 py-2 text-xs font-black uppercase tracking-[0.15em] transition-all relative touch-feedback whitespace-nowrap shrink-0 snap-start ${
               filter === f ? 'text-neo-text' : 'text-neo-text/60 hover:text-neo-text/85'
             }`}
           >
@@ -385,22 +437,26 @@ export default function UploadQueue() {
       <div className="space-y-2">
         {sortedQueue.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Select-all covers the current page only (8 rows max) — with
+                pagination the old "select the whole filtered list" no longer
+                matches what the user sees. Selections persist across pages
+                in selectedIds, and Delete selected removes all of them. */}
             <label className="flex items-center gap-2 text-sm font-bold text-neo-text/85 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={sortedQueue.length > 0 && sortedQueue.every(i => selectedIds.has(i.id))}
+                checked={pageItems.length > 0 && pageItems.every(i => selectedIds.has(i.id))}
                 onChange={() => {
                   setSelectedIds(prev => {
                     const next = new Set(prev);
-                    const allSelected = sortedQueue.every(i => next.has(i.id));
-                    if (allSelected) sortedQueue.forEach(i => next.delete(i.id));
-                    else sortedQueue.forEach(i => next.add(i.id));
+                    const allSelected = pageItems.every(i => next.has(i.id));
+                    if (allSelected) pageItems.forEach(i => next.delete(i.id));
+                    else pageItems.forEach(i => next.add(i.id));
                     return next;
                   });
                 }}
                 className="w-4 h-4 accent-[#FFD600]"
               />
-              Select all ({sortedQueue.length})
+              Select all ({pageItems.length})
             </label>
             {selectedIds.size > 0 && (
               <button
@@ -416,7 +472,7 @@ export default function UploadQueue() {
         )}
         {sortedQueue.length > 0 ? (
           <AnimatePresence mode="popLayout">
-            {sortedQueue.map((item, index) => {
+            {pageItems.map((item, index) => {
               const isFocused = highlightedId === item.id;
               return (
               <motion.div
@@ -637,6 +693,50 @@ export default function UploadQueue() {
             <button className="px-6 py-3 bg-neo-bg hover:bg-brand-lime/20 text-neo-text rounded-lg border-2 border-neo-border font-bold transition-all press-scale touch-feedback z-10" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
               Go to Upload Center
             </button>
+          </div>
+        )}
+        {totalPages > 1 && (
+          <div className="pt-3">
+            <p className="text-center text-xs font-bold text-neo-text/60 mb-2">
+              Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, sortedQueue.length)} of {sortedQueue.length}
+            </p>
+            <div className="flex items-center justify-center gap-1.5">
+              <button
+                onClick={() => setCurrentPage(safePage - 1)}
+                disabled={safePage === 1}
+                className="px-3 py-2 bg-neo-bg border-2 border-neo-border rounded-lg text-xs font-black disabled:opacity-40 disabled:cursor-not-allowed"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                aria-label="Previous page"
+              >
+                ‹ Prev
+              </button>
+              {getPageNumbers(totalPages, safePage).map((p, i) =>
+                p === '…' ? (
+                  <span key={`gap-${i}`} className="px-1 text-xs font-black text-neo-text/50">…</span>
+                ) : (
+                  <button
+                    key={p}
+                    onClick={() => setCurrentPage(p)}
+                    aria-current={p === safePage ? 'page' : undefined}
+                    className={`w-8 h-8 rounded-lg border-2 border-neo-border text-xs font-black ${
+                      p === safePage ? 'bg-brand-yellow text-neo-text' : 'bg-neo-bg text-neo-text/70'
+                    }`}
+                    style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                  >
+                    {p}
+                  </button>
+                )
+              )}
+              <button
+                onClick={() => setCurrentPage(safePage + 1)}
+                disabled={safePage === totalPages}
+                className="px-3 py-2 bg-neo-bg border-2 border-neo-border rounded-lg text-xs font-black disabled:opacity-40 disabled:cursor-not-allowed"
+                style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                aria-label="Next page"
+              >
+                Next ›
+              </button>
+            </div>
           </div>
         )}
       </div>

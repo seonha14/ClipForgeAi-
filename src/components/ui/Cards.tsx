@@ -69,9 +69,9 @@ export function StatCard({ label, value, icon: Icon, trend, className }: StatCar
   );
 }
 
-export function SectionHeader({ title, description, badge, activeTab }: { title: string; description?: string; badge?: string; activeTab?: string }) {
+export function SectionHeader({ title, description, badge, activeTab, className }: { title: string; description?: string; badge?: string; activeTab?: string; className?: string }) {
   return (
-    <div className="mb-10">
+    <div className={cn("mb-10", className)}>
        <div className="flex items-center gap-3 mb-2">
         {badge && (
           <span 
