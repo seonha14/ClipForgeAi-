@@ -21,7 +21,6 @@ import {
   Clock,
   Eye,
   Type,
-  Zap,
   Recycle,
   Info,
   List,
@@ -858,26 +857,6 @@ export default function UploadCenter() {
               >
                 <List size={18} /> Lihat Distribution Queue
               </button>
-            </div>
-          </div>
-
-          {/* AI Optimizer Suggestion */}
-          <div className="bg-purple-100 border-3 border-purple-400 rounded-lg p-6" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-             <div className="flex items-center gap-2 mb-4">
-              <Zap className="text-purple-700" size={18} />
-              <h3 className="font-black text-sm tracking-tight text-purple-700">AI Smart Optimizer</h3>
-            </div>
-            <p className="text-xs text-neo-text/70 mb-4 leading-relaxed">
-              Based on your niche, we recommend posting this content on **Tuesday at 6 PM** for maximum engagement on TikTok.
-            </p>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-[10px]">
-                <span className="text-neo-text/50 uppercase font-bold tracking-widest">Viral Score</span>
-                <span className="text-emerald-700 font-black">88/100</span>
-              </div>
-              <div className="w-full h-2 bg-neo-bg rounded-full overflow-hidden border-2 border-neo-border">
-                <div className="w-[88%] h-full bg-emerald-400" />
-              </div>
             </div>
           </div>
         </div>
