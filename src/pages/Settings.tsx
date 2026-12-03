@@ -25,7 +25,7 @@ import { cn } from '../lib/utils';
 
 export default function Settings() {
   const navigate = useNavigate();
-  const { accounts, connectPlatform, disconnectAccount, fetchInitialData } = useStore();
+  const { accounts, connectPlatform, connectInstagramDirect, disconnectAccount, fetchInitialData } = useStore();
   // Admin card below is owner-only (hidden for non-owner sessions).
   const isOwner = useIsOwner();
 
@@ -229,6 +229,20 @@ export default function Settings() {
                           {platformAccounts.length === 0 ? 'Connect' : 'Add account'}
                         </button>
                       </div>
+                      {/* Instagram only: second connect door — direct
+                          Instagram login, no Facebook Page needed. The
+                          button above keeps the Facebook-Page path. */}
+                      {platform.id === 'instagram' && (
+                        <div className="space-y-0.5">
+                          <button
+                            onClick={() => connectInstagramDirect()}
+                            className="text-[11px] font-bold text-purple-700 hover:underline text-left"
+                          >
+                            Or login with Instagram directly — no Facebook Page needed
+                          </button>
+                          <p className="text-[10px] text-neo-text/50 leading-snug">Business or Creator account required — personal accounts must switch in the Instagram app (free).</p>
+                        </div>
+                      )}
                       {platformAccounts.map((account) => {
                         // Both 'connected' (legacy) and 'active' (Meta/TikTok) count
                         // as fully usable for the READY badge.

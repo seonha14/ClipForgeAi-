@@ -275,6 +275,7 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/google/callback",
   "/api/auth/tiktok/callback",
   "/api/auth/instagram/callback",
+  "/api/auth/instagram-direct/callback",
   "/api/auth/facebook-reels/callback",
   // Deleted route: let it fall through to the JSON 404 handler so it
   // answers 404 for everyone instead of leaking (via 401) that auth
@@ -2617,7 +2618,7 @@ async function publishToInstagram(item: any) {
   // 2. Load the connected Instagram account.
   const { data: account, error: accErr } = await owned(supabase
     .from('connected_accounts')
-    .select('id, platform, access_token, external_id, expires_at')
+    .select('id, platform, access_token, external_id, expires_at, payload')
     .eq('id', item.account_id), (item as any).user_id ?? (await getOwnerId()))
     .single();
   if (accErr || !account) throw new Error('Instagram account not found');
@@ -2649,6 +2650,17 @@ async function publishToInstagram(item: any) {
 
   console.log(`[PUBLISH] [Instagram] ${item.id} starting Reels publish for IG user ${igUserId}`);
 
+  // Instagram direct-login accounts (payload.auth_method =
+  // "instagram_direct") publish against graph.instagram.com; Facebook-
+  // Page-linked accounts — and all legacy rows, which carry no marker —
+  // keep graph.facebook.com. The container/publish endpoints are the same
+  // paths on both hosts, so this is a host switch only: one function,
+  // shared poll + media_publish + permalink logic.
+  const igGraphHost = (account as any)?.payload?.auth_method === 'instagram_direct'
+    ? 'graph.instagram.com'
+    : 'graph.facebook.com';
+  console.log(`[PUBLISH] [Instagram] ${item.id} Graph host: ${igGraphHost}`);
+
   // 3. Build caption from title, description, and hashtags.
   const title = (item.title || '').toString().trim();
   const description = (item.description || '').toString().trim();
@@ -2672,7 +2684,7 @@ async function publishToInstagram(item: any) {
   });
 
   const containerRes = await fetch(
-    `https://graph.facebook.com/v23.0/${igUserId}/media`,
+    `https://${igGraphHost}/v23.0/${igUserId}/media`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -2712,7 +2724,7 @@ async function publishToInstagram(item: any) {
     await new Promise((r) => setTimeout(r, POLL_INTERVAL));
 
     const statusRes = await fetch(
-      `https://graph.facebook.com/v23.0/${creationId}?fields=status_code,status&access_token=${accessToken}`,
+      `https://${igGraphHost}/v23.0/${creationId}?fields=status_code,status&access_token=${accessToken}`,
       { method: 'GET' }
     );
     const statusData: any = await statusRes.json().catch(() => ({}));
@@ -2753,7 +2765,7 @@ async function publishToInstagram(item: any) {
   });
 
   const publishRes = await fetch(
-    `https://graph.facebook.com/v23.0/${igUserId}/media_publish`,
+    `https://${igGraphHost}/v23.0/${igUserId}/media_publish`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -2781,7 +2793,7 @@ async function publishToInstagram(item: any) {
   if (mediaId) {
     try {
       const permalinkRes = await fetch(
-        `https://graph.facebook.com/v23.0/${mediaId}?fields=permalink&access_token=${accessToken}`,
+        `https://${igGraphHost}/v23.0/${mediaId}?fields=permalink&access_token=${accessToken}`,
         { method: 'GET' }
       );
       const permalinkData: any = await permalinkRes.json().catch(() => ({}));
@@ -4900,6 +4912,16 @@ const META_APP_ID = process.env.META_APP_ID;
 const META_APP_SECRET = process.env.META_APP_SECRET;
 const INSTAGRAM_REDIRECT_URI = process.env.INSTAGRAM_REDIRECT_URI;
 
+// Instagram direct login (Meta's "Instagram API with Instagram Login",
+// Business Login for Instagram) uses a SEPARATE Instagram App ID +
+// Secret, shown under Instagram > API setup with Instagram login >
+// Business login settings in the Meta portal — the Facebook/Meta pair
+// above is REJECTED at instagram.com/oauth/authorize. Set as Fly secrets
+// INSTAGRAM_APP_ID / INSTAGRAM_APP_SECRET (the user copies them from the
+// portal; there is no way to fetch them from code).
+const INSTAGRAM_APP_ID = process.env.INSTAGRAM_APP_ID;
+const INSTAGRAM_APP_SECRET = process.env.INSTAGRAM_APP_SECRET;
+
 function trackQuota(cost: number) {
     estimatedQuotaUsedToday += cost;
     if (estimatedQuotaUsedToday > QUOTA_LIMIT_DAILY * 0.8) {
@@ -5751,6 +5773,226 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
     }
 });
 
+// --- Instagram Direct Login (Business Login for Instagram) -------------
+// Meta's "Instagram API with Instagram Login": the user signs in with
+// Instagram credentials — NO Facebook Page required. Only Business /
+// Creator accounts can use it (personal accounts are rejected in the
+// callback below). Endpoints verified against Meta's docs + 2026 guides:
+//   authorize  https://www.instagram.com/oauth/authorize
+//   code swap  POST https://api.instagram.com/oauth/access_token
+//              (form-encoded; returns a 1h token + user_id)
+//   long-lived GET https://graph.instagram.com/access_token
+//              ?grant_type=ig_exchange_token (60 days)
+//   profile    GET https://graph.instagram.com/me
+//              ?fields=id,username,account_type
+//   refresh    GET https://graph.instagram.com/refresh_access_token
+//              ?grant_type=ig_refresh_token
+// The credentials are the SEPARATE Instagram App ID/Secret (see the
+// INSTAGRAM_APP_ID const above) — NOT the Facebook/Meta pair.
+// The redirect URI below must ALSO be added in the Meta portal
+// (developers.facebook.com → app ClipForgeAi → Instagram → API setup
+// with Instagram login → Business login settings → OAuth redirect URIs)
+// by the user; the code cannot register it. Until that is done the flow
+// cannot be tested live.
+
+// Redirect URI for the direct flow, built from APP_URL or the request
+// host — same pattern as the Google/TikTok/FB callbacks.
+function instagramDirectRedirectUri(req: any): string {
+    const protocol = req.headers["x-forwarded-proto"] || "https";
+    const host = req.get("host");
+    const origin = process.env.APP_URL || `${protocol}://${host}`;
+    return `${origin}/api/auth/instagram-direct/callback`;
+}
+
+app.get("/api/auth/instagram-direct", (req, res) => {
+    if (!INSTAGRAM_APP_ID) {
+        console.error("[InstagramDirect] OAuth not configured: INSTAGRAM_APP_ID missing (Fly secret, from Instagram > API setup with Instagram login)");
+        return res.redirect("/app/accounts?error=instagram_direct_not_configured");
+    }
+
+    // Scopes for the Instagram API with Instagram Login (comma-separated).
+    const scopes = "instagram_business_basic,instagram_business_content_publish";
+    // enable_fb_login=0 forces the pure Instagram consent screen — no
+    // Facebook-login fallback that would silently route to the Page flow.
+    const state = issueOAuthState(res, "instagram-direct");
+
+    const authUrl = `https://www.instagram.com/oauth/authorize`
+        + `?client_id=${INSTAGRAM_APP_ID}`
+        + `&redirect_uri=${encodeURIComponent(instagramDirectRedirectUri(req))}`
+        + `&response_type=code`
+        + `&scope=${encodeURIComponent(scopes)}`
+        + `&enable_fb_login=0`
+        + `&state=${state}`;
+
+    console.log("[InstagramDirect] Redirecting to Instagram Login:", authUrl);
+    res.redirect(authUrl);
+});
+
+app.get("/api/auth/instagram-direct/callback", async (req, res) => {
+    // Callback URLs carry single-use ?state=...&code=... — never let the
+    // browser cache or replay them from history/bfcache.
+    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Pragma", "no-cache");
+    const { code, error: oauthError, error_description } = req.query;
+
+    if (oauthError || !code) {
+        console.error("[InstagramDirect] OAuth denied or no code:", oauthError, error_description);
+        return res.redirect(`/app/accounts?error=instagram_auth_denied&detail=${encodeURIComponent(String(error_description || oauthError || 'unknown'))}`);
+    }
+
+    // P1 (H3): verify the single-use state BEFORE exchanging the code.
+    // "replay" = this callback URL was already consumed (reload / stale
+    // tab): the account is already linked and the code is spent, so skip
+    // the exchange and report success instead of an error.
+    const stateResult = await verifyOAuthState(req, res, "instagram-direct");
+    if (stateResult === "replay") {
+        console.log("[OAuth] Instagram direct callback replay — account already connected, redirecting with success");
+        return res.redirect("/app/accounts?success=instagram_connected");
+    }
+    if (stateResult !== "ok") {
+        console.error("[OAuth] Instagram direct callback state mismatch — refusing login CSRF attempt");
+        return res.redirect("/app/accounts?error=instagram_auth_denied&detail=state_mismatch");
+    }
+
+    if (!INSTAGRAM_APP_ID || !INSTAGRAM_APP_SECRET) {
+        console.error("[InstagramDirect] Missing env vars for token exchange");
+        return res.redirect("/app/accounts?error=instagram_direct_not_configured");
+    }
+
+    const redirectUri = instagramDirectRedirectUri(req);
+
+    try {
+        // 1. Exchange code for a short-lived (1h) Instagram User token.
+        console.log("[InstagramDirect] Exchanging code for access token...");
+        const tokenRes = await fetch(
+            "https://api.instagram.com/oauth/access_token",
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({
+                    client_id: INSTAGRAM_APP_ID,
+                    client_secret: INSTAGRAM_APP_SECRET,
+                    grant_type: "authorization_code",
+                    redirect_uri: redirectUri,
+                    code: String(code),
+                }),
+            }
+        );
+        const tokenData: any = await tokenRes.json();
+
+        if (tokenData.error || !tokenData.access_token) {
+            console.error("[InstagramDirect] Token exchange failed:", tokenData.error || tokenData);
+            return res.redirect(`/app/accounts?error=instagram_token_failed&detail=${encodeURIComponent(tokenData.error?.message || 'Token exchange failed')}`);
+        }
+
+        const shortLivedToken = tokenData.access_token;
+        console.log("[InstagramDirect] Short-lived token obtained successfully");
+
+        // 2. Exchange for a long-lived token (60 days).
+        console.log("[InstagramDirect] Exchanging for long-lived token...");
+        const longLivedRes = await fetch(
+            `https://graph.instagram.com/access_token`
+            + `?grant_type=ig_exchange_token`
+            + `&client_secret=${INSTAGRAM_APP_SECRET}`
+            + `&access_token=${shortLivedToken}`,
+            { method: "GET" }
+        );
+        const longLivedData: any = await longLivedRes.json();
+
+        let accessToken = shortLivedToken;
+        let expiresIn = 3600; // default 1 hour for short-lived
+        if (longLivedData.access_token) {
+            accessToken = longLivedData.access_token;
+            expiresIn = longLivedData.expires_in || 5184000; // 60 days default
+            console.log("[InstagramDirect] Long-lived token obtained, expires in", expiresIn, "seconds");
+        } else {
+            console.warn("[InstagramDirect] Long-lived token exchange failed, using short-lived token:", longLivedData.error);
+        }
+
+        // 3. Fetch the IG user. /me returns the IG-scoped id — persist
+        //    THAT as external_id: the Content Publishing API expects the
+        //    /me id, not the user_id from the token exchange.
+        console.log("[InstagramDirect] Fetching Instagram profile...");
+        const meRes = await fetch(
+            `https://graph.instagram.com/me?fields=id,username,account_type&access_token=${accessToken}`,
+            { method: "GET" }
+        );
+        const meData: any = await meRes.json();
+
+        if (meData.error || !meData.id) {
+            console.error("[InstagramDirect] Profile fetch failed:", meData.error || meData);
+            return res.redirect(`/app/accounts?error=instagram_token_failed&detail=${encodeURIComponent(meData.error?.message || 'Could not read Instagram profile')}`);
+        }
+
+        // Personal accounts have no API publishing access — the API only
+        // serves Business/Creator accounts. Reject with a message that
+        // tells the user how to fix it (switch in the IG app, free).
+        // Only an explicit PERSONAL rejects: if Meta ever stops sending
+        // the field, a granted token already implies a professional
+        // account (personal accounts cannot grant these scopes).
+        const accountType = String(meData.account_type || "").trim().toUpperCase();
+        if (accountType === "PERSONAL") {
+            console.error("[InstagramDirect] Personal Instagram account rejected:", meData.username);
+            return res.redirect("/app/accounts?error=instagram_personal_account&detail=" + encodeURIComponent("This Instagram account is Personal. Switch it to a Business or Creator account in the Instagram app (Settings → Account type and tools → Switch to professional account, free), then connect again."));
+        }
+
+        const igUsername = meData.username || "Instagram Account";
+        console.log(`[InstagramDirect] Account: @${igUsername} (type ${accountType || 'unknown'})`);
+
+        // 4. Save to Supabase — same row shape as the Facebook-Page path,
+        //    plus payload.auth_method so publish/refresh know this row
+        //    came from Instagram Login (graph.instagram.com) instead of
+        //    a Facebook Page (graph.facebook.com). payload is JSONB and
+        //    already exists on connected_accounts — no migration needed.
+        //    onConflict external_id: reconnecting the same IG account via
+        //    direct login updates its existing row (migrates it to the
+        //    direct host) instead of duplicating it.
+        if (!supabase) {
+            console.error("[InstagramDirect] Supabase not initialized, cannot save account");
+            return res.redirect("/app/accounts?error=instagram_save_failed");
+        }
+
+        // Clean up any placeholder rows
+        await owned(supabase
+            .from("connected_accounts")
+            .delete()
+            .eq("platform", "instagram")
+            .is("access_token", null), await getOwnerId());
+
+        const upsertPayload = {
+            platform: "instagram",
+            user_id: await getOwnerId(),
+            account_name: `@${igUsername}`,
+            access_token: encryptTokenValue(accessToken), // P1 (C3): encrypted at rest (AES-256-GCM)
+            refresh_token: encryptTokenValue(null), // IG long-lived tokens refresh via endpoint, no refresh_token
+            expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
+            status: "active",
+            external_id: String(meData.id),
+            payload: { auth_method: "instagram_direct" },
+        };
+
+        const upsertResult = await supabase
+            .from("connected_accounts")
+            .upsert(upsertPayload, { onConflict: "external_id" });
+
+        if (upsertResult.error) {
+            console.error("[InstagramDirect] Supabase upsert failed:");
+            console.error("[InstagramDirect]   message:", upsertResult.error.message);
+            console.error("[InstagramDirect]   code:", upsertResult.error.code || 'none');
+            console.error("[InstagramDirect]   details:", upsertResult.error.details || 'none');
+            console.error("[InstagramDirect]   hint:", upsertResult.error.hint || 'none');
+            return res.redirect("/app/accounts?error=instagram_save_failed&detail=" + encodeURIComponent(upsertResult.error.message));
+        }
+
+        console.log("[InstagramDirect] Account saved successfully");
+        await logAudit({ userId: await getOwnerId(), ip: auditActor(req).ip }, "account.connect", "connected_account", null, { platform: "instagram", account_name: `@${igUsername}`, auth_method: "instagram_direct" });
+        res.redirect("/app/accounts?success=instagram_connected");
+    } catch (e: any) {
+        console.error("[InstagramDirect] Auth Error:", e);
+        res.redirect(`/app/accounts?error=instagram_exception&detail=${encodeURIComponent(e.message || 'Unknown error')}`);
+    }
+});
+
 // --- Instagram Token Refresh Endpoint ---
 // Meta long-lived tokens can be refreshed (valid tokens that are at least 24h old and not expired)
 app.post("/api/auth/instagram/refresh", async (req, res) => {
@@ -5758,11 +6000,19 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
 
     try {
         const ownerId = await ownerIdForReq(req);
-        const { data: account, error } = await owned(supabase
+        // Optional account_id targets one IG row. Without it the old
+        // behaviour stays: the single Instagram account. (Needed now
+        // that a user can hold both a Facebook-Page IG row and a
+        // direct-login IG row — .single() errors on two rows.)
+        const requestedId = typeof (req.body as any)?.account_id === "string"
+            ? (req.body as any).account_id
+            : null;
+        let accountQuery = owned(supabase
             .from("connected_accounts")
             .select("*")
-            .eq("platform", "instagram"), ownerId)
-            .single();
+            .eq("platform", "instagram"), ownerId);
+        if (requestedId) accountQuery = accountQuery.eq("id", requestedId);
+        const { data: account, error } = await accountQuery.single();
 
         if (error || !account) {
             return res.status(404).json({ error: "No Instagram account found" });
@@ -5790,15 +6040,26 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
             return res.status(401).json({ error: "Token expired. Please reconnect your Instagram account.", needsReconnect: true });
         }
 
-        // Refresh the long-lived token
-        const refreshRes = await fetch(
-            `https://graph.facebook.com/v21.0/oauth/access_token`
-            + `?grant_type=fb_exchange_token`
-            + `&client_id=${META_APP_ID}`
-            + `&client_secret=${META_APP_SECRET}`
-            + `&fb_exchange_token=${currentAccessToken}`,
-            { method: "GET" }
-        );
+        // Refresh the long-lived token. Direct-login accounts refresh
+        // against graph.instagram.com (ig_refresh_token, token only);
+        // Facebook-Page accounts keep the fb_exchange_token path.
+        // Same failure behaviour either way: mark expired, user reconnects.
+        const isDirect = (account as any)?.payload?.auth_method === "instagram_direct";
+        const refreshRes = isDirect
+            ? await fetch(
+                `https://graph.instagram.com/refresh_access_token`
+                + `?grant_type=ig_refresh_token`
+                + `&access_token=${currentAccessToken}`,
+                { method: "GET" }
+            )
+            : await fetch(
+                `https://graph.facebook.com/v21.0/oauth/access_token`
+                + `?grant_type=fb_exchange_token`
+                + `&client_id=${META_APP_ID}`
+                + `&client_secret=${META_APP_SECRET}`
+                + `&fb_exchange_token=${currentAccessToken}`,
+                { method: "GET" }
+            );
         const refreshData: any = await refreshRes.json();
 
         if (refreshData.error || !refreshData.access_token) {
@@ -5822,7 +6083,7 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
             })
             .eq("id", account.id), ownerId);
 
-        console.log("[Instagram] Token refreshed successfully, new expiry:", newExpiresIn, "seconds");
+        console.log("[Instagram] Token refreshed successfully via", isDirect ? "graph.instagram.com" : "graph.facebook.com", ", new expiry:", newExpiresIn, "seconds");
         res.json({ success: true, expiresIn: newExpiresIn });
     } catch (e: any) {
         console.error("[Instagram] Token refresh error:", e);
@@ -6350,6 +6611,11 @@ function toSafeAccount(row: any) {
     createdAt: row.created_at,
     hasToken,
     has_token: hasToken,
+    // How this account connected: "instagram_direct" (Instagram Login,
+    // graph.instagram.com) or undefined for legacy rows, which all came
+    // via a Facebook Page (graph.facebook.com). The frontend shows the
+    // method in the account detail popup.
+    authMethod: row.payload?.auth_method ?? null,
   };
 }
 
@@ -6363,7 +6629,7 @@ app.get("/api/app-data", async (req, res) => {
     const ownerId = await ownerIdForReq(req);
     const [contentsRes, accountsRes, trendsRes, analyticsRes, logsRes] = await Promise.all([
       owned(supabase.from("contents").select("*").order("created_at", { ascending: false }), ownerId),
-      owned(supabase.from("connected_accounts").select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token"), ownerId),
+      owned(supabase.from("connected_accounts").select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token, payload"), ownerId),
       owned(supabase.from("trend_ideas").select("*").order("created_at", { ascending: false }), ownerId),
       owned(supabase.from("content_analytics").select("*"), ownerId),
       owned(supabase.from("upload_logs").select("*").order("created_at", { ascending: false }).limit(50), ownerId),
@@ -6549,7 +6815,7 @@ app.get("/api/accounts", async (req, res) => {
         const ownerId = await ownerIdForReq(req);
         const { data, error } = await owned(supabase
           .from("connected_accounts")
-          .select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token"), ownerId);
+          .select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token, payload"), ownerId);
         if (error) throw error;
         res.json((data || []).map(toSafeAccount));
     } catch (e) {

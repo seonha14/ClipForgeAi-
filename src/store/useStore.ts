@@ -56,6 +56,11 @@ interface AppState {
   fetchSystemHealth: () => Promise<void>;
   fetchQuotaStatus: () => Promise<void>;
   connectPlatform: (platform: Platform) => void;
+  // Instagram direct login (Business Login for Instagram): signs in with
+  // Instagram credentials, no Facebook Page. Separate from the
+  // Facebook-Page path that connectAccount/connectPlatform use for
+  // 'instagram'.
+  connectInstagramDirect: () => void;
   disconnectAccount: (id: string, platform?: Platform) => Promise<void>;
   enterDemoMode: () => void;
   checkBackendHealth: () => Promise<boolean>;
@@ -207,6 +212,11 @@ export const useStore = create<AppState>((set, get) => ({
     } else if (platform === 'facebook_reels') {
       window.location.href = `${backendBase}/api/auth/facebook-reels`;
     }
+  },
+
+  connectInstagramDirect: () => {
+    const backendBase = (import.meta.env.VITE_BACKEND_URL || window.location.origin).replace(/\/$/, '');
+    window.location.href = `${backendBase}/api/auth/instagram-direct`;
   },
 
   disconnectAccount: async (id, platform) => {

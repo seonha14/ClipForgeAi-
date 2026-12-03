@@ -116,6 +116,10 @@ export interface ConnectedAccount {
   hasToken?: boolean;
   expiresAt?: string;
   createdAt: string;
+  // How this account connected (server-derived from the row's payload):
+  // "instagram_direct" = Instagram Login (no Facebook Page), undefined =
+  // legacy rows, which all came via a Facebook Page.
+  authMethod?: string;
 }
 
 // Account Group (Wahdx model, 2026-12-03): a named set of connected

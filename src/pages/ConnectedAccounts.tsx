@@ -31,6 +31,7 @@ export default function ConnectedAccounts() {
   const {
     accounts,
     connectAccount,
+    connectInstagramDirect,
     disconnectAccount,
     fetchYouTubeAccount,
     fetchInitialData,
@@ -105,6 +106,10 @@ export default function ConnectedAccounts() {
       toast.error(detail || 'No Facebook Pages found. Link your Instagram to a Facebook Page first.', { id: 'ig-no-pages', duration: 6000 });
     } else if (error === 'instagram_no_business_account') {
       toast.error(detail || 'No Instagram Business/Creator account found on your Pages.', { id: 'ig-no-business', duration: 6000 });
+    } else if (error === 'instagram_personal_account') {
+      toast.error(detail || 'This Instagram account is Personal. Switch it to a Business or Creator account in the Instagram app (free), then connect again.', { id: 'ig-personal', duration: 8000 });
+    } else if (error === 'instagram_direct_not_configured') {
+      toast.error('Instagram direct login is not configured on the server (missing Instagram App ID/Secret).', { id: 'ig-direct-not-configured' });
     } else if (error === 'instagram_save_failed') {
       toast.error(`Failed to save Instagram account${detail ? ': ' + detail : ''}`, { id: 'ig-save-failed' });
     } else if (error === 'instagram_exception') {
@@ -158,6 +163,28 @@ export default function ConnectedAccounts() {
     setIsLinking(true);
     try {
       await connectAccount(platform);
+    } catch (error) {
+      console.error("Connection failed", error);
+    } finally {
+      setIsLinking(false);
+    }
+  };
+
+  // Instagram direct login (Business Login for Instagram): same
+  // offline re-check as handleConnect, then the /api/auth/instagram-direct
+  // redirect. The browser ends up signing in with Instagram, not Facebook.
+  const handleInstagramDirect = async () => {
+    if (isBackendOnline === false) {
+      const stillOffline = !(await checkBackendHealth());
+      if (stillOffline) {
+        toast.error(`Backend server is offline. Connection is unavailable.`);
+        return;
+      }
+    }
+
+    setIsLinking(true);
+    try {
+      connectInstagramDirect();
     } catch (error) {
       console.error("Connection failed", error);
     } finally {
@@ -329,6 +356,23 @@ export default function ConnectedAccounts() {
                   {switchHint && (
                     <p className="text-[10px] leading-snug text-neo-text/50">{switchHint}</p>
                   )}
+                  {/* Instagram only: a second connect door — direct
+                      Instagram login, no Facebook Page needed. The
+                      button above keeps the existing Facebook-Page path. */}
+                  {platform === 'instagram' && (
+                    <>
+                      <button
+                        onClick={() => handleInstagramDirect()}
+                        disabled={isLinking}
+                        className="w-full py-2 bg-purple-200 hover:bg-purple-300 disabled:opacity-30 disabled:cursor-not-allowed rounded-lg text-xs text-purple-900 font-bold flex items-center justify-center gap-2 border-2 border-purple-400 transition-all hover:translate-y-[-1px] active:translate-y-[1px]"
+                        style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                      >
+                        <Instagram size={14} /> Login with Instagram — no Facebook Page needed
+                      </button>
+                      <p className="text-[10px] leading-snug text-neo-text/50">Business or Creator account required — personal accounts must switch in the Instagram app (free).</p>
+                      <p className="text-[10px] leading-snug text-neo-text/50">Login with Instagram uses the Instagram account signed in to instagram.com in this browser. Mau pakai akun lain? Logout dulu dari Instagram di browser ini, lalu klik lagi.</p>
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -409,6 +453,21 @@ export default function ConnectedAccounts() {
                     );
                   })}
                 </ul>
+                {/* Instagram only: the direct-login door stays available
+                    next to the Facebook-Page "Add account" button above,
+                    so a second account can be added without a Page. */}
+                {platform === 'instagram' && (
+                  <>
+                    <button
+                      onClick={() => handleInstagramDirect()}
+                      disabled={isLinking}
+                      className="w-full py-2 bg-purple-200 hover:bg-purple-300 disabled:opacity-30 disabled:cursor-not-allowed rounded-lg text-xs text-purple-900 font-bold flex items-center justify-center gap-2 border-2 border-purple-400 transition-all active:translate-y-[1px]"
+                    >
+                      <Instagram size={14} /> Login with Instagram (direct)
+                    </button>
+                    <p className="text-[10px] leading-snug text-neo-text/50">Business or Creator account required — personal accounts must switch in the Instagram app (free).</p>
+                  </>
+                )}
                 {switchHint && (
                   <p className="text-[10px] leading-snug text-neo-text/50">{switchHint}</p>
                 )}
@@ -502,6 +561,12 @@ export default function ConnectedAccounts() {
                 <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50">Username</p>
                   <p className="font-mono text-[12px] break-all text-neo-text">@{detailAccount.username.replace(/^@/, '')}</p>
+                </div>
+              )}
+              {detailAccount.authMethod && (
+                <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50">Connection</p>
+                  <p className="text-[12px] font-bold text-neo-text">{detailAccount.authMethod === 'instagram_direct' ? 'Instagram login (no Facebook Page)' : 'Facebook Page'}</p>
                 </div>
               )}
               <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
