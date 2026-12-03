@@ -30,6 +30,53 @@ export default function Settings() {
   const { accounts, connectPlatform, disconnectAccount, fetchInitialData } = useStore();
   const [dbStatus, setDbStatus] = useState<'testing' | 'connected' | 'error'>('testing');
 
+  // 10-minute stagger ON/OFF (user 2026-12-03 10:22 WIB) — server-persisted
+  // setting in Supabase app_settings. Loaded once here; the switch below
+  // writes it back immediately. Defaults ON until the server answers.
+  const [staggerEnabled, setStaggerEnabled] = useState<boolean>(true);
+  const [staggerLoaded, setStaggerLoaded] = useState(false);
+  const [staggerSaving, setStaggerSaving] = useState(false);
+
+  useEffect(() => {
+    async function loadStagger() {
+      try {
+        const res = await fetch('/api/settings/stagger');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        setStaggerEnabled(data.stagger_enabled !== false);
+      } catch (err) {
+        // Fail-silent: the server defaults ON too, so the switch just
+        // shows ON until the setting can be read.
+        console.error('Stagger setting load failed (defaulting ON):', err);
+      } finally {
+        setStaggerLoaded(true);
+      }
+    }
+    loadStagger();
+  }, []);
+
+  const handleStaggerToggle = async () => {
+    const next = !staggerEnabled;
+    setStaggerEnabled(next); // optimistic
+    setStaggerSaving(true);
+    try {
+      const res = await fetch('/api/settings/stagger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stagger_enabled: next }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setStaggerEnabled(data.stagger_enabled === true);
+      toast.success(next ? 'Delay 10 menit diaktifkan.' : 'Delay 10 menit dimatikan — publish tanpa jeda.');
+    } catch (err) {
+      setStaggerEnabled(!next); // revert on failure
+      toast.error('Gagal menyimpan pengaturan delay.');
+    } finally {
+      setStaggerSaving(false);
+    }
+  };
+
   useEffect(() => {
     // P0: the browser no longer talks to Supabase directly. Connection
     // health is probed via the server instead (GET /api/health is public
@@ -299,6 +346,33 @@ export default function Settings() {
                        </div>
                     </div>
                  </div>
+              </div>
+           </div>
+
+           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+              <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">Publish Delay</h3>
+              <div className="flex items-start justify-between gap-6">
+                 <div>
+                    <p className="text-sm font-black text-neo-text flex items-center gap-2">
+                       <Clock size={14} /> Delay 10 menit antar publish
+                    </p>
+                    <p className="text-xs text-neo-text/65 mt-2 leading-relaxed">
+                       <span className="font-black text-neo-text">ON</span> — aman buat mesin trial: tiap platform dijeda 10 menit supaya publish tidak mati di tengah jalan saat mesin ke-stop.
+                       {' '}<span className="font-black text-neo-text">OFF</span> — tanpa jeda, buat post manual atau infra yang sudah capable (tanpa batas 5 menit). Risiko: publish bisa mati di tengah jalan kalau mesin trial ke-stop.
+                    </p>
+                    {!staggerLoaded && <p className="text-[10px] text-neo-text/50 mt-2 italic">Memuat pengaturan…</p>}
+                 </div>
+                 <button
+                    role="switch"
+                    aria-checked={staggerEnabled}
+                    aria-label="Delay 10 menit antar publish"
+                    disabled={!staggerLoaded || staggerSaving}
+                    onClick={handleStaggerToggle}
+                    className={`shrink-0 w-14 h-8 rounded-full border-2 border-neo-border relative transition-all disabled:opacity-50 disabled:cursor-not-allowed ${staggerEnabled ? 'bg-brand-yellow' : 'bg-neo-bg'}`}
+                    style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                 >
+                    <span className={`absolute top-[3px] w-5 h-5 rounded-full bg-neo-text border-2 border-neo-border transition-all ${staggerEnabled ? 'left-[29px]' : 'left-[3px]'}`} />
+                 </button>
               </div>
            </div>
 

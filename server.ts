@@ -1000,16 +1000,94 @@ const RECOVERY_MAX_RETRIES = 3;
 //       manual Publish Now). It resets on machine restart, so across a
 //       restart two starts can land ~5.5 min apart — still a fresh
 //       machine generation, which is what the gap is for.
+//
+// Stagger ON/OFF toggle (user 2026-12-03 10:22 WIB): the whole stagger
+// can be switched off from Settings -> General (GET/POST
+// /api/settings/stagger, stored in Supabase app_settings). ON is the
+// trial-safe default. OFF means no artificial delay anywhere —
+// mode=now rows all get scheduled_at = now, Publish Now never 409s,
+// and the gate below returns null (see publishGateReason). OFF is the
+// mode for capable infra (paid Fly plan / bigger machine, no 5-min
+// kill) and for manual posting; on the trial machine it risks a
+// publish dying mid-flight when the machine stops.
 const STAGGER_MINUTES = 10;
 const STAGGER_MS = STAGGER_MINUTES * 60 * 1000;
 const MACHINE_LIFE_SECONDS = 300; // Fly trial kills the machine at 5 min
 const PUBLISH_MIN_REMAINING_SECONDS = 120; // don't start with <2 min left
 let lastPublishStartedAt = 0; // ms epoch of the last publishContent start
 
+// Stagger setting (app_settings.stagger_enabled, JSON boolean).
+// Cached 60s so the 1-minute scheduler tick doesn't hit the DB on every
+// decision. FAIL-SAFE: any read error, missing table, or missing row
+// reads as ON (current behavior) — a settings failure must never
+// silently switch the app to no-delay mode.
+const STAGGER_SETTING_KEY = "stagger_enabled";
+const STAGGER_SETTING_CACHE_MS = 60 * 1000;
+let staggerEnabledCache: { value: boolean; at: number } | null = null;
+
+function parseStaggerSettingValue(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  if (value && typeof value === "object" && typeof (value as any).enabled === "boolean") {
+    return (value as any).enabled;
+  }
+  return true;
+}
+
+async function getStaggerEnabled(): Promise<boolean> {
+  if (staggerEnabledCache && Date.now() - staggerEnabledCache.at < STAGGER_SETTING_CACHE_MS) {
+    return staggerEnabledCache.value;
+  }
+  let value = true;
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("app_settings")
+        .select("value")
+        .eq("key", STAGGER_SETTING_KEY)
+        .single();
+      if (error) {
+        // Missing row (PGRST116) is the pre-migration state — silent ON.
+        // Missing table (42P01/PGRST205) or any other error warns once
+        // per cache window, then also defaults ON.
+        if (error.code !== "PGRST116") {
+          console.warn("[STAGGER] Setting read failed, defaulting ON:", error.message);
+        }
+      } else if (data) {
+        value = parseStaggerSettingValue((data as any).value);
+      }
+    } catch (e: any) {
+      console.warn("[STAGGER] Setting read threw, defaulting ON:", e?.message || e);
+    }
+  }
+  staggerEnabledCache = { value, at: Date.now() };
+  return value;
+}
+
+async function setStaggerEnabled(enabled: boolean): Promise<boolean> {
+  if (!supabase) throw new Error("Storage offline");
+  const { error } = await supabase
+    .from("app_settings")
+    .upsert(
+      { key: STAGGER_SETTING_KEY, value: enabled, updated_at: new Date().toISOString() },
+      { onConflict: "key" }
+    );
+  if (error) throw error;
+  staggerEnabledCache = { value: enabled, at: Date.now() };
+  return enabled;
+}
+
 // Returns null when a publish may start now, else the reason it must
 // wait. Never blocks — callers leave the row queued and retry on a
 // later scheduler tick.
-function publishGateReason(): string | null {
+async function publishGateReason(): Promise<string | null> {
+  // Stagger OFF = capable infra with no 5-minute kill: no gate at all.
+  // The machine-life check below exists ONLY because the trial machine
+  // dies at 5 min (MACHINE_LIFE_SECONDS); on infra without that kill it
+  // would defer every publish whose machine is older than ~3 min, i.e.
+  // the toggle would lie about "no delay". The publish mutex
+  // (enqueuePublish) still serializes publishes one at a time, so OFF
+  // can never run two publishes concurrently.
+  if (!(await getStaggerEnabled())) return null;
   const now = Date.now();
   if (lastPublishStartedAt > 0) {
     const sinceLast = now - lastPublishStartedAt;
@@ -1028,8 +1106,8 @@ function publishGateReason(): string | null {
 // Start a publish if the stagger/machine-life gate allows it, else return
 // { deferred } (caller leaves the row queued). Sets the stagger clock at
 // START so the 10-minute gap is measured between publish starts.
-function tryStartPublish(uploadItem: any): { run: Promise<void> } | { deferred: string } {
-  const reason = publishGateReason();
+async function tryStartPublish(uploadItem: any): Promise<{ run: Promise<void> } | { deferred: string }> {
+  const reason = await publishGateReason();
   if (reason !== null) {
     console.log(`[STAGGER] Deferring ${uploadItem.id} (${uploadItem.platform}): ${reason}.`);
     return { deferred: reason };
@@ -1126,10 +1204,13 @@ async function recoverStuckUploads(): Promise<void> {
         continue;
       }
       // Recover: back to queued for the scheduler to pick up, in its own
-      // 10-minute slot (slot 0 = now, slot 1 = +10m, slot 2 = +20m...).
+      // 10-minute slot (slot 0 = now, slot 1 = +10m, slot 2 = +20m...)
+      // when the stagger is ON. With the stagger OFF all rows go back
+      // due now — same "no artificial delay" rule as mode=now.
       // retry_count is NOT bumped here — publishContent bumps it when it
       // actually runs, so the max-retries budget counts real attempts only.
-      const slotAt = new Date(Date.now() + slot * STAGGER_MS).toISOString();
+      const staggerOn = await getStaggerEnabled();
+      const slotAt = new Date(Date.now() + (staggerOn ? slot * STAGGER_MS : 0)).toISOString();
       slot++;
       await supabase.from("scheduled_uploads").update({
         status: "queued",
@@ -1189,7 +1270,9 @@ async function processScheduledUploads() {
       // 10-minute stagger: if the gate says not yet, stop the tick and
       // leave the remaining rows queued for a later tick (their
       // scheduled_at is already in the past, the gate is the clock now).
-      const attempt = tryStartPublish(upload);
+      // With the stagger OFF the gate returns null and rows start back
+      // to back, one per tick, still serialized by the mutex.
+      const attempt = await tryStartPublish(upload);
       if ("deferred" in attempt) break;
       await attempt.run;
     }
@@ -3496,7 +3579,9 @@ app.post("/api/scheduled-uploads/:id/publish-now", strictLimiter, async (req, re
     // recently (or the machine is about to be killed), refuse with 409
     // instead of queueing a back-to-back publish — the row stays queued
     // and the user can tap Publish Now again at the next slot.
-    const attempt = tryStartPublish(upload);
+    // With the stagger OFF (Settings -> General) the gate returns null
+    // and Publish Now always starts immediately — no 409.
+    const attempt = await tryStartPublish(upload);
     if ("deferred" in attempt) {
       return res.status(409).json({ error: `Publish deferred: ${attempt.deferred}`, code: "STAGGERED" });
     }
@@ -3524,6 +3609,39 @@ app.delete("/api/scheduled-uploads/:id", async (req, res) => {
     const { error } = await supabase.from("scheduled_uploads").delete().eq("id", req.params.id);
     if (error) throw error;
     res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// --- Stagger setting (10-minute delay ON/OFF) -------------------------------
+// GET /api/settings/stagger -> { stagger_enabled: boolean }
+// POST /api/settings/stagger { stagger_enabled: boolean } -> same shape.
+// Session-authenticated: the global requireAuth middleware (registered
+// above, P0) covers /api/settings/* — the browser sends its httpOnly
+// session cookie with the same-origin fetch, no API key needed. The
+// value is read by the scheduler gate, the Publish Now endpoint,
+// mode=now row creation, and recovery re-queue, so one flip changes
+// all four. Stored in Supabase app_settings (see
+// supabase-app-settings.sql) so it survives machine restarts.
+app.get("/api/settings/stagger", async (_req, res) => {
+  try {
+    res.json({ stagger_enabled: await getStaggerEnabled() });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/settings/stagger", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const enabled = (req.body || {}).stagger_enabled;
+    if (typeof enabled !== "boolean") {
+      return res.status(400).json({ error: "stagger_enabled must be a boolean" });
+    }
+    const value = await setStaggerEnabled(enabled);
+    console.log(`[STAGGER] Toggle set to ${value ? "ON" : "OFF"} via /api/settings/stagger.`);
+    res.json({ stagger_enabled: value });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
@@ -3604,10 +3722,12 @@ app.get("/api/v1/accounts", async (req, res) => {
 // data URL <=100KB or https URL — stored on the queue rows AND the Library
 // contents row; the clipper bot extracts a real frame for this).
 // account with scheduled_at staggered 10 minutes apart (row 0 = now, row 1
-// = +10m, row 2 = +20m...) and the 1-minute scheduler fires them through
-// the stagger gate — it never fires publishes directly anymore, so a
-// multi-account publish can no longer start 6 concurrent workers. The
-// caller polls GET /api/v1/uploads/:id for the outcome.
+// = +10m, row 2 = +20m...) while the stagger is ON — all rows get
+// scheduled_at = now when it is OFF (Settings -> General, /api/settings/stagger).
+// The 1-minute scheduler fires them through the stagger gate — it never
+// fires publishes directly anymore, so a multi-account publish can no
+// longer start 6 concurrent workers. The caller polls
+// GET /api/v1/uploads/:id for the outcome.
 app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   const body: any = req.body || {};
@@ -3744,10 +3864,14 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
   try {
     // mode=now: one row per account, scheduled_at staggered 10 minutes
     // apart (row 0 = now, row 1 = +10m, ...) so each publish lands on
-    // its own machine generation. mode=schedule keeps the caller's time
-    // for all rows (the scheduler's stagger gate still spaces them if
-    // they come due together). Rows are picked up by the 1-minute
-    // scheduler through tryStartPublish() — nothing is fired here.
+    // its own machine generation — when the stagger is ON. With the
+    // stagger OFF every row gets scheduled_at = now (no spacing).
+    // mode=schedule keeps the caller's time for all rows (the
+    // scheduler's stagger gate still spaces them if they come due
+    // together, unless the stagger is OFF). Rows are picked up by the
+    // 1-minute scheduler through tryStartPublish() — nothing is fired
+    // here.
+    const staggerOn = await getStaggerEnabled();
     const rows = targets.map((t, idx) => ({
       account_id: t.id,
       platform: t.platform,
@@ -3758,7 +3882,7 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
       thumbnail_url: thumbUrl,
       content_id: contentId,
       scheduled_at: mode === "now"
-        ? new Date(Date.now() + idx * STAGGER_MS).toISOString()
+        ? new Date(Date.now() + (staggerOn ? idx * STAGGER_MS : 0)).toISOString()
         : scheduledAt,
       timezone: "UTC",
       status: "queued",

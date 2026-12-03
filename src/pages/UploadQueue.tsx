@@ -158,6 +158,17 @@ export default function UploadQueue() {
     fetchQueue();
   }, [fetchQueue]);
 
+  // Stagger state for the "delay off" reminder in the header (Settings ->
+  // General owns the switch). Fail-silent: if the setting can't be read,
+  // assume ON and show no banner.
+  const [staggerEnabled, setStaggerEnabled] = useState<boolean>(true);
+  useEffect(() => {
+    fetch('/api/settings/stagger')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d) => setStaggerEnabled(d.stagger_enabled !== false))
+      .catch(() => {});
+  }, []);
+
   // Resolve the focus hint once the queue is populated. This runs whenever
   // the queue list changes so a pending focus from a navigation that
   // landed before fetchQueue resolved still gets applied.
@@ -305,6 +316,13 @@ export default function UploadQueue() {
           </button>
         </div>
       </div>
+
+      {!staggerEnabled && (
+        <div className="bg-brand-yellow/20 border-2 border-brand-yellow rounded-lg px-4 py-3 text-sm font-bold text-neo-text flex items-center gap-2">
+          <AlertCircle size={16} className="shrink-0" />
+          Delay nonaktif — publish tanpa jeda. Aktifkan lagi di Settings kalau mesin trial ke-stop di tengah publish.
+        </div>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-4 border-l-[6px] border-l-sky-400 hover-lift" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
