@@ -13,20 +13,51 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
+  isChunkError: boolean;
 }
+
+// True when the error is a failed dynamic import / chunk load — the
+// classic symptom of a tab running the previous bundle after a deploy
+// (the old hashed chunk no longer exists in dist), a sleeping Fly trial
+// machine, or a dropped connection on a slow network.
+function isChunkLoadError(error: Error): boolean {
+  const msg = `${error?.name || ""} ${error?.message || ""}`;
+  return /failed to fetch dynamically imported module|loading chunk|chunkloaderror|dynamically imported module/i.test(msg);
+}
+
+// Key + window for the one-shot auto-reload guard (sessionStorage so a
+// genuinely broken bundle can never loop-reload forever).
+const CHUNK_RELOAD_KEY = "clipforge-chunk-reload-at";
+const CHUNK_RELOAD_WINDOW_MS = 5 * 60 * 1000;
 
 export default class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, error: null, isChunkError: false };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, error };
+    return { hasError: true, error, isChunkError: isChunkLoadError(error) };
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("ErrorBoundary caught an error", error, errorInfo);
+    // Chunk-load failure self-heal: reload once so the browser fetches
+    // the fresh index + bundle instead of showing a dead crash page.
+    // Guarded by a 5-minute timestamp so it can only fire once per
+    // window — if the reload lands on the same crash, the user sees the
+    // page (with the Reload button) instead of an infinite loop.
+    if (isChunkLoadError(error)) {
+      try {
+        const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
+        if (!last || Date.now() - last > CHUNK_RELOAD_WINDOW_MS) {
+          sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+          window.location.reload();
+        }
+      } catch {
+        /* storage unavailable (private mode) — fall through to crash page */
+      }
+    }
   }
 
   render() {
@@ -50,7 +81,9 @@ export default class ErrorBoundary extends React.Component<ErrorBoundaryProps, E
               </h1>
               
               <p className="text-neo-text/70 text-sm mb-8 leading-relaxed font-medium">
-                The application encountered an unexpected runtime error. This might be due to a script failure or corrupted state.
+                {this.state.isChunkError
+                  ? "The app failed to load a code module — usually a dropped connection, the server waking up, or a fresh update. The page reloads automatically once; if this screen stays, tap Reload."
+                  : "The application encountered an unexpected runtime error. This might be due to a script failure or corrupted state."}
               </p>
 
               <div 

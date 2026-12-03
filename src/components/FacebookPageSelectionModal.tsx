@@ -52,6 +52,7 @@ export default function FacebookPageSelectionModal({
   onConnected,
 }: FacebookPageSelectionModalProps) {
   const [pages, setPages] = useState<FacebookPage[]>([]);
+  const [userName, setUserName] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -66,6 +67,7 @@ export default function FacebookPageSelectionModal({
     setLoading(true);
     setError(null);
     setPages([]);
+    setUserName(null);
     setSelectedId(null);
 
     fetch(`/api/auth/facebook-reels/pending/${encodeURIComponent(token)}`)
@@ -93,6 +95,12 @@ export default function FacebookPageSelectionModal({
               }))
           : [];
         setPages(list);
+        // Name of the Facebook login that owns these Pages (may be null
+        // when the /me lookup failed server-side — display-only, never
+        // blocks the flow).
+        if (typeof data?.userName === 'string' && data.userName) {
+          setUserName(data.userName);
+        }
         // Pre-select the first Page so the primary action is always
         // enabled — the user can change the selection before confirming.
         if (list.length > 0) setSelectedId(list[0].id);
@@ -157,11 +165,18 @@ export default function FacebookPageSelectionModal({
           </div>
           <div className="text-sm text-neo-text/80 leading-relaxed">
             <p className="font-bold text-neo-text mb-1">Choose a Page to publish to</p>
+            {userName && (
+              <p className="text-[12px] font-bold text-neo-text mb-1">
+                Login sebagai: <span className="text-blue-700">{userName}</span>
+              </p>
+            )}
             <p className="text-neo-text/60">
               Multiple Facebook Pages are linked to this account. Pick the
               one you want ClipForge to publish Facebook Reels through.
               Only that Page will be connected — Instagram and other
-              integrations are unaffected.
+              integrations are unaffected. Note: Facebook Reels can only
+              publish to a Page, never to a personal profile — that is a
+              Meta limit, not a ClipForge choice.
             </p>
           </div>
         </div>

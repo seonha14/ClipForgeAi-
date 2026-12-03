@@ -4497,7 +4497,14 @@ app.get("/api/auth/tiktok", (req, res) => {
     url += "&response_type=code";
     url += `&redirect_uri=${encodeURIComponent(TIKTOK_REDIRECT_URI || "")}`;
     url += `&state=${csrfState}`;
-    
+    // TikTok Login Kit (official docs, login-kit-web): `disable_auto_auth`
+    // — 0 skips the authorization page for a valid session, 1 always
+    // shows it. Unset, TikTok silently reuses the account already logged
+    // in to TikTok in this browser, so the user never gets to pick another
+    // account. Force the page so they can switch accounts on TikTok.
+    // (There is NO documented select-account / prompt parameter.)
+    url += `&disable_auto_auth=1`;
+
     res.redirect(url);
 });
 
@@ -4618,7 +4625,12 @@ app.get("/api/auth/instagram", (req, res) => {
         + `&redirect_uri=${encodeURIComponent(INSTAGRAM_REDIRECT_URI)}`
         + `&scope=${encodeURIComponent(scopes)}`
         + `&response_type=code`
-        + `&state=${state}`;
+        + `&state=${state}`
+        // Meta's documented `auth_type=reauthenticate`: forces the dialog
+        // to ask for the Facebook password again instead of silently
+        // reusing the logged-in session — the dialog then offers the
+        // switch-account path, so the user can pick another FB/IG login.
+        + `&auth_type=reauthenticate`;
 
     console.log("[Instagram] Redirecting to Meta OAuth:", authUrl);
     res.redirect(authUrl);
@@ -4960,6 +4972,8 @@ interface PendingFacebookPage {
 
 interface PendingFacebookSelection {
     userAccessToken: string;
+    /** Display name of the Facebook login that owns the Pages (or ""). */
+    userName?: string;
     pages: PendingFacebookPage[];
     expiresAt: number;
 }
@@ -5057,7 +5071,12 @@ app.get("/api/auth/facebook-reels", (req, res) => {
         + `&redirect_uri=${encodeURIComponent(redirectUri)}`
         + `&scope=${encodeURIComponent(scopes)}`
         + `&response_type=code`
-        + `&state=${state}`;
+        + `&state=${state}`
+        // Meta's documented `auth_type=reauthenticate`: forces the dialog
+        // to ask for the Facebook password again instead of silently
+        // reusing the logged-in session — the dialog then offers the
+        // switch-account path, so the user can pick another FB login.
+        + `&auth_type=reauthenticate`;
 
     console.log("[FacebookReels] Redirecting to Meta OAuth:", authUrl);
     res.redirect(authUrl);
@@ -5115,6 +5134,24 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
 
         const userAccessToken = tokenData.access_token;
         console.log("[FacebookReels] User access token obtained");
+
+        // Fetch the logged-in Facebook user's name so the Page selection
+        // modal can show "Login sebagai: <name>". Reels can ONLY publish
+        // to Pages, never to a personal profile — the name just tells the
+        // user WHICH Facebook login these Pages belong to. Display-only:
+        // a failed lookup must not block the connect flow.
+        let fbUserName = "";
+        try {
+            const meRes = await fetch(
+                `https://graph.facebook.com/v23.0/me?fields=name&access_token=<redacted>`
+            );
+            const meData: any = await meRes.json();
+            if (typeof meData?.name === "string" && meData.name) {
+                fbUserName = meData.name;
+            }
+        } catch {
+            /* ignore — name is display-only */
+        }
 
         // 2. Get user's Facebook Pages with page access tokens
         console.log("[FacebookReels] Fetching Facebook Pages...");
@@ -5175,6 +5212,7 @@ app.get("/api/auth/facebook-reels/callback", async (req, res) => {
         }));
         pendingFacebookPageSelections.set(selectionToken, {
             userAccessToken,
+            userName: fbUserName,
             pages: stashedPages,
             expiresAt: Date.now() + FB_PAGE_SELECTION_TTL_MS,
         });
@@ -5213,6 +5251,7 @@ app.get("/api/auth/facebook-reels/pending/:token", (req, res) => {
     }
     res.json({
         pages: entry.pages.map((p) => ({ id: p.id, name: p.name })),
+        userName: entry.userName || null,
         expiresAt: new Date(entry.expiresAt).toISOString(),
     });
 });
@@ -5467,9 +5506,28 @@ async function startServer() {
       app.use(vite.middlewares);
     } else {
       const distPath = path.join(process.cwd(), "dist");
-      app.use(express.static(distPath));
+      // Vite emits content-hashed files under /assets/; they are
+      // immutable — cache them for a year so slow networks don't
+      // re-download the whole bundle on every visit.
+      app.use(express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css|png|jpg|jpeg|webp|svg|woff2?)$/.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
+        },
+      }));
+      // A missing hashed chunk must 404, not fall through to index.html:
+      // after a deploy the old chunk hash no longer exists in dist, and
+      // serving HTML as JS turns a clean missing-file into a confusing
+      // import failure. The ErrorBoundary auto-reload then fetches a
+      // fresh index + bundle instead.
+      app.get("/assets/*", (_req, res) => {
+        res.status(404).send("Not found");
+      });
       app.get("*", (req, res) => {
-        res.sendFile(path.join(distPath, "index.html"));
+        res.sendFile(path.join(distPath, "index.html"), {
+          headers: { "Cache-Control": "no-cache" },
+        });
       });
     }
 

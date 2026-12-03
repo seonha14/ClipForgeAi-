@@ -15,9 +15,12 @@ import {
   RefreshCw,
   Power,
   ExternalLink,
-  AlertTriangle
+  AlertTriangle,
+  Copy,
+  Check
 } from 'lucide-react';
 import { Badge } from '../components/ui/Cards';
+import Modal from '../components/ui/Modal';
 import { useStore } from '../store/useStore';
 import { cn, formatNumber } from '../lib/utils';
 import { ConnectedAccount, Platform } from '../types';
@@ -36,6 +39,14 @@ export default function ConnectedAccounts() {
   } = useStore();
   const [isLinking, setIsLinking] = useState(false);
   const [ytChannelInfo, setYtChannelInfo] = useState<Record<string, any>>({});
+  // Wahdx-style account detail: tapping a connected account opens its
+  // detail popup (IDs, stats, profile link, disconnect).
+  const [detailAccount, setDetailAccount] = useState<ConnectedAccount | null>(null);
+  const [copiedId, setCopiedId] = useState(false);
+  // Single "+ Add Account" entry point (Wahdx-style platform picker).
+  // The per-platform Connect buttons stay — this is an extra door, not a
+  // replacement.
+  const [addPickerOpen, setAddPickerOpen] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   // When the Facebook Reels OAuth callback returns multiple Pages, the
   // backend redirects with ?facebook_reels_select_page=<token>. We capture
@@ -157,6 +168,35 @@ export default function ConnectedAccounts() {
     }
   };
 
+  // Public profile URL for the detail popup. TikTok/IG need a username;
+  // when the platform never stored one, there is no link to show — the
+  // button is hidden instead of linking somewhere wrong.
+  const profileUrlFor = (a: ConnectedAccount): string | null => {
+    const ext = (a as any).platform_account_id || (a as any).external_id || '';
+    if (a.platform === 'youtube' && ext) return `https://www.youtube.com/channel/${ext}`;
+    if (a.platform === 'tiktok' && a.username) return `https://www.tiktok.com/@${a.username.replace(/^@/, '')}`;
+    if (a.platform === 'instagram' && a.username) return `https://www.instagram.com/${a.username.replace(/^@/, '')}`;
+    if (a.platform === 'facebook_reels' && ext) return `https://www.facebook.com/${ext}`;
+    return null;
+  };
+
+  const formatConnectedDate = (iso?: string): string => {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  };
+
+  const copyAccountId = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      toast.error('Could not copy — copy the ID manually');
+    }
+  };
+
   const platformInfo = {
     youtube: { icon: Youtube, color: 'rose', label: 'YouTube Shorts' },
     tiktok: { icon: Music, color: 'cyan', label: 'TikTok' },
@@ -171,6 +211,16 @@ export default function ConnectedAccounts() {
   const isTokenRequired = (platform: Platform) =>
     platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels';
 
+  // Detail popup data for the selected account (YouTube stats come from
+  // the channel info already fetched for the list — no new API calls;
+  // other platforms have no stats endpoint, so they show IDs + dates only).
+  const detailChannel = detailAccount && detailAccount.platform === 'youtube'
+    ? ytChannelInfo[detailAccount.id] : null;
+  const detailExternalId = detailAccount
+    ? ((detailAccount as any).platform_account_id || (detailAccount as any).external_id || '')
+    : '';
+  const detailProfileUrl = detailAccount ? profileUrlFor(detailAccount) : null;
+
   return (
     <div className="space-y-3">
       {/* Compact header — one short line instead of the 5-line intro so
@@ -179,6 +229,16 @@ export default function ConnectedAccounts() {
         <h1 className="text-lg font-black text-neo-text leading-tight">Connected Accounts</h1>
         <p className="text-[11px] font-medium text-neo-text/60 leading-tight">Connect accounts to auto-post on your behalf — as many per platform as you like.</p>
       </div>
+
+      {/* Single "+ Add Account" entry point (Wahdx-style): pick a platform
+          from a modal. The per-platform Connect buttons below stay. */}
+      <button
+        onClick={() => setAddPickerOpen(true)}
+        className="w-full py-2.5 bg-brand-yellow hover:bg-brand-yellow/80 rounded-lg text-xs text-neo-text font-black uppercase tracking-widest flex items-center justify-center gap-2 border-3 border-neo-border transition-all active:translate-y-[1px]"
+        style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+      >
+        <Plus size={14} /> Add Account
+      </button>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {Object.entries(platformInfo).map(([key, info]) => {
@@ -192,6 +252,17 @@ export default function ConnectedAccounts() {
           });
           const Icon = info.icon;
           const backendOffline = isBackendOnline === false;
+          // OAuth reuses the account already logged in to TikTok / Meta in
+          // this browser — tell the user how to switch, instead of letting
+          // the silent auto-connect confuse them.
+          const switchHint =
+            platform === 'tiktok'
+              ? 'TikTok langsung memakai akun yang sedang login di browser ini. Mau pakai akun lain? Logout dulu dari TikTok di browser ini, lalu klik Connect lagi.'
+              : platform === 'instagram'
+              ? 'Instagram langsung memakai akun Facebook yang sedang login di browser ini. Mau pakai akun lain? Logout dulu dari Facebook di browser ini, lalu klik Connect lagi.'
+              : platform === 'facebook_reels'
+              ? 'Facebook Reels hanya bisa publish ke Page, bukan ke profil pribadi (aturan Meta). Pilih Page-nya setelah login.'
+              : null;
 
           return (
             <div
@@ -248,8 +319,12 @@ export default function ConnectedAccounts() {
                   >
                     <Plus size={14} /> Connect {info.label}
                   </button>
+                  {switchHint && (
+                    <p className="text-[10px] leading-snug text-neo-text/50">{switchHint}</p>
+                  )}
                 </div>
               ) : (
+                <div className="space-y-2">
                 <ul className="space-y-2">
                   {platformAccounts.map((account: ConnectedAccount) => {
                     const channel = account.platform === 'youtube' ? ytChannelInfo[account.id] : null;
@@ -260,8 +335,16 @@ export default function ConnectedAccounts() {
                       >
                         {/* Dense row (same pattern as Distribution Queue): name +
                             one meta line, icon actions at the end — no
-                            full-width buttons or status boxes. */}
-                        <div className="flex items-center gap-2">
+                            full-width buttons or status boxes.
+                            Tapping the row opens the account detail popup. */}
+                        <div
+                          className="flex items-center gap-2 cursor-pointer"
+                          onClick={() => setDetailAccount(account)}
+                          title="Tap for account details"
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => { if (e.key === 'Enter') setDetailAccount(account); }}
+                        >
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <p className="text-[13px] font-bold text-neo-text truncate">{channel?.snippet?.title || account.accountName}</p>
@@ -292,7 +375,10 @@ export default function ConnectedAccounts() {
                               )}
                             </div>
                           </div>
-                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                          <div
+                            className="flex items-center gap-1.5 flex-shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <button
                               onClick={() => handleConnect(platform)}
                               className="p-2 bg-neo-surface hover:bg-brand-lime/20 rounded-md text-neo-text border-2 border-neo-border flex items-center gap-1 transition-all active:translate-y-[1px]"
@@ -316,6 +402,10 @@ export default function ConnectedAccounts() {
                     );
                   })}
                 </ul>
+                {switchHint && (
+                  <p className="text-[10px] leading-snug text-neo-text/50">{switchHint}</p>
+                )}
+                </div>
               )}
             </div>
           );
@@ -357,6 +447,144 @@ export default function ConnectedAccounts() {
           fetchInitialData();
         }}
       />
+
+      {/* Account detail popup (Wahdx-style): IDs, stats, profile link,
+          disconnect. Stats only exist for YouTube (channel info already
+          fetched for the list); other platforms show IDs + dates only —
+          no stats are invented for them. */}
+      <Modal
+        isOpen={!!detailAccount}
+        onClose={() => { setDetailAccount(null); setCopiedId(false); }}
+        title={detailAccount ? detailAccount.accountName : 'Account details'}
+        maxWidth="max-w-lg"
+      >
+        {detailAccount && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 text-sm">
+              <Badge variant={detailAccount.status === 'active' || detailAccount.status === 'connected' ? 'success' : 'error'} className="text-[10px] px-2 py-0.5">
+                {detailAccount.status ?? 'unknown'}
+              </Badge>
+              <span className="font-bold text-neo-text/70 uppercase tracking-wider text-[11px]">{platformInfo[detailAccount.platform].label}</span>
+              <span className="flex items-center gap-0.5 font-bold text-emerald-700 uppercase tracking-wider text-[11px]">
+                <ShieldCheck size={12} className="text-emerald-600" /> API Authorized
+              </span>
+            </div>
+
+            <div className="space-y-2 text-sm">
+              <div className="flex items-start justify-between gap-2 bg-neo-bg rounded-lg border-2 border-neo-border p-3">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50">Account ID</p>
+                  <p className="font-mono text-[12px] break-all text-neo-text">{detailAccount.id}</p>
+                </div>
+                <button
+                  onClick={() => copyAccountId(detailAccount.id)}
+                  className="flex items-center gap-1 px-2 py-1.5 bg-neo-surface rounded-md border-2 border-neo-border text-[11px] font-bold text-neo-text shrink-0"
+                  title="Copy Account ID"
+                >
+                  {copiedId ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                  {copiedId ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              {detailExternalId && (
+                <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50">External ID</p>
+                  <p className="font-mono text-[12px] break-all text-neo-text">{detailExternalId}</p>
+                </div>
+              )}
+              {detailAccount.username && (
+                <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50">Username</p>
+                  <p className="font-mono text-[12px] break-all text-neo-text">@{detailAccount.username.replace(/^@/, '')}</p>
+                </div>
+              )}
+              <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50">Connected</p>
+                <p className="text-[12px] font-bold text-neo-text">{formatConnectedDate(detailAccount.createdAt)}</p>
+              </div>
+            </div>
+
+            {detailChannel?.statistics && (
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
+                  <p className="text-base font-black text-neo-text">{formatNumber(parseInt(detailChannel.statistics.videoCount || '0'))}</p>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50">Videos</p>
+                </div>
+                <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
+                  <p className="text-base font-black text-neo-text">{formatNumber(parseInt(detailChannel.statistics.subscriberCount || '0'))}</p>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50">Subscribers</p>
+                </div>
+                <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
+                  <p className="text-base font-black text-neo-text">{formatNumber(parseInt(detailChannel.statistics.viewCount || '0'))}</p>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50">Views</p>
+                </div>
+              </div>
+            )}
+
+            {detailChannel?.snippet?.description && (
+              <div className="bg-neo-bg rounded-lg border-2 border-neo-border p-3">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-neo-text/50 mb-1">Bio</p>
+                <p className="text-[12px] leading-snug text-neo-text/70 line-clamp-3">{detailChannel.snippet.description}</p>
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-1">
+              {detailProfileUrl && (
+                <a
+                  href={detailProfileUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-1 py-3 bg-neo-bg hover:bg-brand-lime/10 text-neo-text font-black rounded-lg border-3 border-neo-border transition-all flex items-center justify-center gap-2 text-xs uppercase tracking-widest"
+                  style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+                >
+                  <ExternalLink size={14} /> View profile
+                </a>
+              )}
+              <button
+                onClick={async () => {
+                  const id = detailAccount.id;
+                  const platform = detailAccount.platform;
+                  setDetailAccount(null);
+                  await handleDisconnect(id, platform);
+                }}
+                className="flex-1 py-3 bg-rose-200 hover:bg-rose-300 text-rose-700 font-black rounded-lg border-3 border-rose-400 transition-all flex items-center justify-center gap-2 text-xs uppercase tracking-widest"
+                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+              >
+                <Power size={14} /> Disconnect
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* "+ Add Account" platform picker (Wahdx-style single door). */}
+      <Modal
+        isOpen={addPickerOpen}
+        onClose={() => setAddPickerOpen(false)}
+        title="Add Account"
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-2">
+          <p className="text-[12px] text-neo-text/60 leading-snug">Pick a platform to connect. You can add as many accounts per platform as you like.</p>
+          {(Object.entries(platformInfo) as [Platform, { icon: any; label: string }][]).map(([key, info]) => {
+            const Icon = info.icon;
+            return (
+              <button
+                key={key}
+                onClick={() => { setAddPickerOpen(false); handleConnect(key); }}
+                disabled={isLinking}
+                className="w-full flex items-center gap-3 p-4 rounded-lg border-2 border-neo-border bg-neo-bg hover:bg-brand-lime/10 text-left transition-all disabled:opacity-50"
+              >
+                <Icon size={20} className="text-neo-text shrink-0" />
+                <span className="flex-1 min-w-0">
+                  <span className="block font-black text-sm text-neo-text">{info.label}</span>
+                  <span className="block text-[11px] text-neo-text/50">Connect a {info.label} account</span>
+                </span>
+                <Plus size={16} className="text-neo-text/60 shrink-0" />
+              </button>
+            );
+          })}
+        </div>
+      </Modal>
     </div>
   );
 }
