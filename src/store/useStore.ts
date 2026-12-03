@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import { 
   Content, 
   ConnectedAccount, 
+  AccountGroup,
   TrendIdea, 
   ContentAnalytics, 
   DashboardStats,
@@ -24,6 +25,7 @@ import toast from 'react-hot-toast';
 interface AppState {
   contents: Content[];
   accounts: ConnectedAccount[];
+  accountGroups: AccountGroup[];
   trends: TrendIdea[];
   analytics: ContentAnalytics[];
   uploadLogs: UploadLog[];
@@ -59,6 +61,10 @@ interface AppState {
   checkBackendHealth: () => Promise<boolean>;
   fetchInitialData: () => Promise<void>;
   fetchQueue: () => Promise<void>;
+  fetchAccountGroups: () => Promise<void>;
+  createAccountGroup: (name: string, accountIds: string[]) => Promise<AccountGroup | null>;
+  updateAccountGroup: (id: string, patch: { name?: string; accountIds?: string[] }) => Promise<AccountGroup | null>;
+  deleteAccountGroup: (id: string) => Promise<boolean>;
   fetchUnifiedAnalytics: (platforms?: Platform[]) => Promise<void>;
   refreshUnifiedAnalytics: () => Promise<void>;
   togglePlatformFilter: (platform: Platform) => void;
@@ -138,6 +144,7 @@ const calculateStats = (contents: Content[], analytics: ContentAnalytics[], tren
 export const useStore = create<AppState>((set, get) => ({
   contents: [],
   accounts: [],
+  accountGroups: [],
   trends: [],
   analytics: [],
   uploadLogs: [],
@@ -489,6 +496,102 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  // --- Account Groups (Wahdx model, 2026-12-03) ---------------------------
+  // Named sets of connected accounts. The list hydrates with /api/app-data;
+  // these actions hit the dedicated CRUD endpoints and keep the store in
+  // sync. All four surface the server's error message as a toast.
+  fetchAccountGroups: async () => {
+    if (get().isDemoMode || !get().isBackendOnline) return;
+    try {
+      const res = await fetch('/api/account-groups');
+      if (!res.ok) throw new Error(`Fetch failed: ${res.status}`);
+      const data = await res.json();
+      const groups: AccountGroup[] = (Array.isArray(data) ? data : []).map((g: any) => ({
+        id: g.id,
+        name: g.name,
+        accountIds: Array.isArray(g.account_ids) ? g.account_ids : [],
+        createdAt: g.created_at ?? g.createdAt,
+      }));
+      set({ accountGroups: groups });
+    } catch (e) {
+      console.error("Account groups fetch error:", e);
+    }
+  },
+
+  createAccountGroup: async (name, accountIds) => {
+    try {
+      const res = await fetch('/api/account-groups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, account_ids: accountIds }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to create group.');
+        return null;
+      }
+      const group: AccountGroup = {
+        id: data.id,
+        name: data.name,
+        accountIds: Array.isArray(data.account_ids) ? data.account_ids : [],
+        createdAt: data.created_at ?? data.createdAt,
+      };
+      set(state => ({ accountGroups: [...state.accountGroups, group] }));
+      return group;
+    } catch (e) {
+      console.error("Account group create error:", e);
+      toast.error('Failed to create group.');
+      return null;
+    }
+  },
+
+  updateAccountGroup: async (id, patch) => {
+    try {
+      const body: any = {};
+      if (patch.name !== undefined) body.name = patch.name;
+      if (patch.accountIds !== undefined) body.account_ids = patch.accountIds;
+      const res = await fetch(`/api/account-groups/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to update group.');
+        return null;
+      }
+      const group: AccountGroup = {
+        id: data.id,
+        name: data.name,
+        accountIds: Array.isArray(data.account_ids) ? data.account_ids : [],
+        createdAt: data.created_at ?? data.createdAt,
+      };
+      set(state => ({ accountGroups: state.accountGroups.map(g => (g.id === id ? group : g)) }));
+      return group;
+    } catch (e) {
+      console.error("Account group update error:", e);
+      toast.error('Failed to update group.');
+      return null;
+    }
+  },
+
+  deleteAccountGroup: async (id) => {
+    try {
+      const res = await fetch(`/api/account-groups/${id}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to delete group.');
+        return false;
+      }
+      set(state => ({ accountGroups: state.accountGroups.filter(g => g.id !== id) }));
+      return true;
+    } catch (e) {
+      console.error("Account group delete error:", e);
+      toast.error('Failed to delete group.');
+      return false;
+    }
+  },
+
   scheduleUpload: async (uploadData) => {
     // Defense-in-depth: refuse to send a malformed schedule timestamp to the
     // server even if the calling page forgot to validate. UploadCenter is the
@@ -788,9 +891,17 @@ export const useStore = create<AppState>((set, get) => ({
         uploadedVideoId: l.uploaded_video_id
       }));
 
+      const mappedGroups: AccountGroup[] = (appData.accountGroups || []).map((g: any) => ({
+        id: g.id,
+        name: g.name,
+        accountIds: Array.isArray(g.account_ids) ? g.account_ids : [],
+        createdAt: g.created_at ?? g.createdAt,
+      }));
+
       set({
         contents: mappedContents,
         accounts: mappedAccounts,
+        accountGroups: mappedGroups,
         trends: mappedTrends,
         analytics: mappedAnalytics,
         uploadLogs: mappedLogs,

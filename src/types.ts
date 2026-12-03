@@ -118,6 +118,17 @@ export interface ConnectedAccount {
   createdAt: string;
 }
 
+// Account Group (Wahdx model, 2026-12-03): a named set of connected
+// accounts. Picking one in the Upload Center selects all its accounts.
+// accountIds are ConnectedAccount ids; members that were disconnected
+// since are ignored silently at selection time.
+export interface AccountGroup {
+  id: string;
+  name: string;
+  accountIds: string[];
+  createdAt: string;
+}
+
 export interface TrendIdea {
   id: string;
   keyword: string;

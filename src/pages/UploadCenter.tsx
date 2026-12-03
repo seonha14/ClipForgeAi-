@@ -5,17 +5,19 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { 
-  Upload, 
-  X, 
-  FileVideo, 
-  Image as ImageIcon, 
-  Youtube, 
-  Instagram, 
-  Music, 
+import {
+  Upload,
+  X,
+  FileVideo,
+  Image as ImageIcon,
+  Youtube,
+  Instagram,
+  Music,
   Facebook,
-  Plus, 
-  CheckCircle2, 
+  Plus,
+  CheckCircle2,
+  Check,
+  Zap,
   Loader2,
   Calendar as CalendarIcon,
   Clock,
@@ -25,6 +27,7 @@ import {
   Info,
   List,
 } from 'lucide-react';
+import type { ConnectedAccount, AccountGroup } from '../types';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { cn } from '../lib/utils';
 import { useStore } from '../store/useStore';
@@ -93,8 +96,278 @@ function fileNameFromUrl(url: string | null): string {
   return name || 'Video file';
 }
 
+// One connected-account row, Wahdx-clean: avatar, name + handle, platform
+// badge, and a selection circle on the right. The avatar uses the account's
+// own avatarUrl when the server sent one; otherwise a platform-colored
+// initial block (never a hotlinked external image).
+function AccountRow({
+  account,
+  platform,
+  checked,
+  onToggle,
+}: {
+  account: ConnectedAccount;
+  platform: 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels';
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const badgeClass =
+    platform === 'youtube'
+      ? 'bg-red-600 text-white'
+      : platform === 'tiktok'
+      ? 'bg-black text-white'
+      : platform === 'instagram'
+      ? 'bg-purple-600 text-white'
+      : 'bg-blue-600 text-white';
+  const badgeLabel =
+    platform === 'youtube'
+      ? 'YOUTUBE'
+      : platform === 'tiktok'
+      ? 'TIKTOK'
+      : platform === 'instagram'
+      ? 'INSTAGRAM'
+      : 'FACEBOOK';
+  const avatarBg =
+    platform === 'youtube'
+      ? 'bg-rose-200 text-rose-800'
+      : platform === 'tiktok'
+      ? 'bg-cyan-200 text-cyan-800'
+      : platform === 'instagram'
+      ? 'bg-purple-200 text-purple-800'
+      : 'bg-blue-200 text-blue-800';
+  const handle = account.username
+    ? `@${account.username}`
+    : account.platform_account_id || '';
+  const showAvatarImg = !!account.avatarUrl && !avatarFailed;
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={checked}
+      className={cn(
+        "flex items-center gap-3 w-full bg-neo-bg border-2 rounded-lg px-3 py-2.5 text-left transition-all hover:border-brand-cyan",
+        checked ? "border-brand-cyan" : "border-neo-border"
+      )}
+    >
+      {showAvatarImg ? (
+        <img
+          src={account.avatarUrl}
+          alt=""
+          onError={() => setAvatarFailed(true)}
+          className="w-10 h-10 rounded-lg object-cover border-2 border-neo-border shrink-0"
+        />
+      ) : (
+        <span className={cn("w-10 h-10 rounded-lg border-2 border-neo-border flex items-center justify-center text-sm font-black shrink-0", avatarBg)}>
+          {(account.accountName || '?').charAt(0).toUpperCase()}
+        </span>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-black text-neo-text truncate">{account.accountName}</span>
+        {handle && <span className="block text-[11px] font-bold text-neo-text/50 truncate">{handle}</span>}
+      </span>
+      <span className={cn("shrink-0 px-2 py-0.5 rounded-full text-[9px] font-black tracking-wider", badgeClass)}>
+        {badgeLabel}
+      </span>
+      <span
+        aria-hidden
+        className={cn(
+          "w-6 h-6 rounded-full border-2 shrink-0 flex items-center justify-center transition-all",
+          checked ? "bg-brand-yellow border-neo-border" : "bg-neo-surface border-neo-border/60"
+        )}
+      >
+        {checked && <Check size={14} className="text-neo-text" strokeWidth={3} />}
+      </span>
+    </button>
+  );
+}
+
+// Manage account groups modal: list / create / edit / delete. Creating or
+// editing a group never touches the current post's selection — the user
+// picks the group in the dropdown to apply it.
+function GroupManagerModal({
+  groups,
+  accounts,
+  selectableAccounts,
+  onClose,
+}: {
+  groups: AccountGroup[];
+  accounts: ConnectedAccount[];
+  selectableAccounts: ConnectedAccount[];
+  onClose: () => void;
+}) {
+  const { createAccountGroup, updateAccountGroup, deleteAccountGroup } = useStore();
+  const [draft, setDraft] = useState<{ id: string | null; name: string; memberIds: string[] } | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const memberNames = (g: AccountGroup) =>
+    g.accountIds
+      .map(id => accounts.find(a => a.id === id))
+      .filter((a): a is ConnectedAccount => !!a);
+
+  const toggleDraftMember = (accountId: string) =>
+    setDraft(d =>
+      d
+        ? { ...d, memberIds: d.memberIds.includes(accountId) ? d.memberIds.filter(id => id !== accountId) : [...d.memberIds, accountId] }
+        : d
+    );
+
+  const saveDraft = async () => {
+    if (!draft) return;
+    if (!draft.name.trim()) {
+      toast.error('Group name is required.');
+      return;
+    }
+    setIsSaving(true);
+    const saved = draft.id
+      ? await updateAccountGroup(draft.id, { name: draft.name.trim(), accountIds: draft.memberIds })
+      : await createAccountGroup(draft.name.trim(), draft.memberIds);
+    setIsSaving(false);
+    if (saved) {
+      toast.success(draft.id ? 'Group updated.' : 'Group created.');
+      setDraft(null);
+    }
+  };
+
+  const deleteGroup = async (id: string) => {
+    const ok = await deleteAccountGroup(id);
+    if (ok) {
+      toast.success('Group deleted.');
+      setConfirmDeleteId(null);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Manage account groups">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div
+        className="relative w-full max-w-lg bg-neo-surface border-3 border-neo-border rounded-lg p-6 max-h-[85vh] overflow-y-auto"
+        style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="font-black text-neo-text text-lg">Manage Groups</h3>
+          <button type="button" onClick={onClose} aria-label="Close" className="p-2 bg-neo-bg border-2 border-neo-border rounded-lg text-neo-text hover:bg-brand-lime/20">
+            <X size={18} />
+          </button>
+        </div>
+
+        {draft ? (
+          <div className="space-y-4">
+            <div>
+              <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block">Group name</label>
+              <input
+                type="text"
+                placeholder="e.g. Main channels"
+                maxLength={100}
+                className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan"
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block">
+                Members ({draft.memberIds.length} selected)
+              </label>
+              {selectableAccounts.length === 0 ? (
+                <p className="text-xs text-neo-text/50 italic">No connected accounts to add yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {selectableAccounts.map(a => (
+                    <AccountRow
+                      key={a.id}
+                      account={a}
+                      platform={a.platform as 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels'}
+                      checked={draft.memberIds.includes(a.id)}
+                      onToggle={() => toggleDraftMember(a.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                onClick={saveDraft}
+                disabled={isSaving}
+                className="flex-1 bg-brand-yellow text-neo-text font-black py-3 rounded-lg border-3 border-neo-border disabled:opacity-70"
+                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+              >
+                {isSaving ? 'Saving…' : draft.id ? 'Save changes' : 'Create group'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDraft(null)}
+                className="px-4 py-3 bg-neo-bg text-neo-text font-bold rounded-lg border-2 border-neo-border"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {groups.length === 0 && (
+              <p className="text-sm text-neo-text/50 italic">No groups yet — create one to post to several accounts in one tap.</p>
+            )}
+            {groups.map(g => {
+              const members = memberNames(g);
+              return (
+                <div key={g.id} className="bg-neo-bg border-2 border-neo-border rounded-lg p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-black text-neo-text truncate">{g.name}</p>
+                    <span className="text-[11px] font-bold text-neo-text/50 shrink-0">{members.length} member{members.length === 1 ? '' : 's'}</span>
+                  </div>
+                  <p className="text-[11px] text-neo-text/60 font-medium truncate mt-1">
+                    {members.length > 0 ? members.map(m => m.accountName).join(', ') : 'No connected members'}
+                  </p>
+                  <div className="flex gap-2 mt-3">
+                    <button
+                      type="button"
+                      onClick={() => setDraft({ id: g.id, name: g.name, memberIds: [...g.accountIds] })}
+                      className="px-3 py-1.5 bg-neo-surface border-2 border-neo-border rounded-lg text-xs font-black text-neo-text hover:bg-brand-lime/20"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (confirmDeleteId === g.id) {
+                          void deleteGroup(g.id);
+                        } else {
+                          setConfirmDeleteId(g.id);
+                        }
+                      }}
+                      className={cn(
+                        "px-3 py-1.5 border-2 rounded-lg text-xs font-black transition-all",
+                        confirmDeleteId === g.id
+                          ? "bg-rose-500 border-rose-700 text-white"
+                          : "bg-neo-surface border-neo-border text-rose-600 hover:bg-rose-50"
+                      )}
+                    >
+                      {confirmDeleteId === g.id ? 'Confirm delete?' : 'Delete'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setDraft({ id: null, name: '', memberIds: [] })}
+              className="w-full bg-brand-yellow text-neo-text font-black py-3 rounded-lg border-3 border-neo-border"
+              style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+            >
+              + New Group
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function UploadCenter() {
-  const { addContent, scheduleUpload, linkQueueRowsToContent, accounts } = useStore();
+  const { addContent, scheduleUpload, linkQueueRowsToContent, accounts, accountGroups, fetchAccountGroups } = useStore();
   const location = useLocation();
   const navigate = useNavigate();
   const [formData, setFormData] = useState<UploadFormData>(initialForm);
@@ -103,6 +376,13 @@ export default function UploadCenter() {
   // so one video can go to several accounts on the same platform at once
   // (e.g. 2 YouTube channels + 3 TikTok accounts in a single schedule).
   const [selectedAccounts, setSelectedAccounts] = useState<Record<string, string[]>>({});
+  // Post timing — Wahdx model: "Post Now" posts immediately (scheduled_at
+  // = now), "Schedule" reveals the date/time pickers. Default is Post Now.
+  const [postTiming, setPostTiming] = useState<'now' | 'schedule'>('now');
+  // Account Groups (Wahdx model): 'manual' = hand-pick accounts; otherwise
+  // the id of the group whose accounts are currently selected.
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('manual');
+  const [showGroupManager, setShowGroupManager] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -154,6 +434,69 @@ export default function UploadCenter() {
 
   const isReusingMedia = !!reusedMediaUrl;
 
+  // Accounts eligible for selection on a platform: connected rows, and for
+  // TikTok / Instagram / Facebook Reels only rows with a real token
+  // (server-side hasToken) — half-OAuth placeholder rows can't sneak in.
+  // Mirror Settings/ConnectedAccounts.
+  type PlatformKey = 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels';
+  const eligibleAccounts = (platform: PlatformKey) =>
+    accounts.filter(a => {
+      if (a.platform !== platform) return false;
+      if ((platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels') && !a.hasToken) return false;
+      return true;
+    });
+
+  // Total selectable accounts across all platforms (token-filtered).
+  const totalEligibleAccounts =
+    (['youtube', 'tiktok', 'instagram', 'facebook_reels'] as const).reduce(
+      (n, p) => n + eligibleAccounts(p).length,
+      0
+    );
+
+  // Flat list of selectable accounts (for the group member picker).
+  const selectableAccounts = accounts.filter(a =>
+    eligibleAccounts(a.platform as PlatformKey).some(x => x.id === a.id)
+  );
+
+  // Refresh groups on mount (they also hydrate with /api/app-data).
+  useEffect(() => {
+    fetchAccountGroups();
+  }, [fetchAccountGroups]);
+
+  // If the currently picked group was deleted (e.g. in the manager modal),
+  // fall back to manual — keeping whatever is checked.
+  useEffect(() => {
+    if (selectedGroupId !== 'manual' && !accountGroups.some(g => g.id === selectedGroupId)) {
+      setSelectedGroupId('manual');
+    }
+  }, [accountGroups, selectedGroupId]);
+
+  // Apply an account group: set the selection to exactly the group's
+  // accounts (and sync the platforms). Members that were disconnected
+  // since are ignored silently — never a dead row. Switching back to
+  // "Manual selection" keeps whatever is currently checked so the user
+  // can adjust by hand.
+  const applyGroup = (groupId: string) => {
+    setSelectedGroupId(groupId);
+    if (groupId === 'manual') return;
+    const group = accountGroups.find(g => g.id === groupId);
+    if (!group) return;
+    const valid = group.accountIds.filter(id => {
+      const a = accounts.find(x => x.id === id);
+      return !!a && eligibleAccounts(a.platform as PlatformKey).some(x => x.id === id);
+    });
+    const next: Record<string, string[]> = {};
+    const plats: PlatformKey[] = [];
+    valid.forEach(id => {
+      const a = accounts.find(x => x.id === id)!;
+      const p = a.platform as PlatformKey;
+      (next[p] ??= []).push(id);
+      if (!plats.includes(p)) plats.push(p);
+    });
+    setSelectedAccounts(next);
+    setFormData(prev => ({ ...prev, platforms: plats }));
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -167,11 +510,7 @@ export default function UploadCenter() {
   };
 
   const togglePlatform = (platform: 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels') => {
-    const platformAccounts = accounts.filter(a => {
-      if (a.platform !== platform) return false;
-      if ((platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels') && !a.hasToken) return false;
-      return true;
-    });
+    const platformAccounts = eligibleAccounts(platform);
     setFormData(prev => ({
       ...prev,
       platforms: prev.platforms.includes(platform)
@@ -211,19 +550,28 @@ export default function UploadCenter() {
     });
   };
 
+  // Select every connected account on every platform (Wahdx "Select All").
+  const selectAllAccounts = () => {
+    const next: Record<string, string[]> = {};
+    const plats: ('youtube' | 'tiktok' | 'instagram' | 'facebook_reels')[] = [];
+    (['youtube', 'tiktok', 'instagram', 'facebook_reels'] as const).forEach(p => {
+      const ids = eligibleAccounts(p).map(a => a.id);
+      if (ids.length > 0) {
+        next[p] = ids;
+        plats.push(p);
+      }
+    });
+    setSelectedAccounts(next);
+    setFormData(prev => ({ ...prev, platforms: plats }));
+  };
+
   // Resolve the accounts a platform will post to: the explicitly checked
   // ones, or — when nothing was checked yet (e.g. Repurpose prefill, which
   // only sets platforms) — ALL connected accounts for that platform.
   const resolveTargetAccountIds = (platform: 'youtube' | 'tiktok' | 'instagram' | 'facebook_reels'): string[] => {
     const checked = selectedAccounts[platform];
     if (checked && checked.length > 0) return checked;
-    return accounts
-      .filter(a => {
-        if (a.platform !== platform) return false;
-        if ((platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels') && !a.hasToken) return false;
-        return true;
-      })
-      .map(a => a.id);
+    return eligibleAccounts(platform).map(a => a.id);
   };
 
   // Guard against double-submission (rapid clicks or slow network).
@@ -252,16 +600,20 @@ export default function UploadCenter() {
     }
 
     // Compute the shared schedule timestamp ONCE so every per-platform
-    // scheduleUpload call lands on the same instant. For non-draft publishes
-    // a valid date+time is required up-front.
-    const sharedScheduledAt = combineDateAndTime(formData.scheduleDate, formData.scheduleTime);
-    if (!asDraft && formData.platforms.length > 0 && !sharedScheduledAt) {
+    // scheduleUpload call lands on the same instant. Post Now sends "now"
+    // (the server scheduler + stagger toggle space the publishes);
+    // Schedule mode requires a valid date+time up-front.
+    const sharedScheduledAt = postTiming === 'now'
+      ? new Date().toISOString()
+      : combineDateAndTime(formData.scheduleDate, formData.scheduleTime);
+    if (!asDraft && postTiming === 'schedule' && formData.platforms.length > 0 && !sharedScheduledAt) {
       toast.error('Please pick a valid schedule date and time before publishing.');
       return;
     }
 
     // Schedule time guardrail: must be at least 5 minutes in the future.
-    if (!asDraft && sharedScheduledAt) {
+    // Schedule mode only — Post Now is intentionally immediate.
+    if (!asDraft && postTiming === 'schedule' && sharedScheduledAt) {
       const scheduledDate = new Date(sharedScheduledAt);
       const minAllowed = new Date(Date.now() + 5 * 60 * 1000);
       if (scheduledDate < minAllowed) {
@@ -684,28 +1036,63 @@ export default function UploadCenter() {
             </div>
           </div>
 
-          {/* Platform Selector */}
+          {/* Connected Accounts — Wahdx-clean rows: avatar, name + handle,
+              platform badge, selection circle. */}
           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
-            <h3 className="font-black text-neo-text mb-2">Select Distribution Platforms</h3>
-            <p className="text-xs text-neo-text/50 mb-6">Tick a platform, then tick every account you want it on — one video can go to several accounts on the same platform at once.</p>
-              <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="flex items-start justify-between gap-3 mb-2">
+              <h3 className="font-black text-neo-text">Connected Accounts</h3>
+              {totalEligibleAccounts > 0 && (
+                <button
+                  type="button"
+                  onClick={selectAllAccounts}
+                  className="shrink-0 px-3 py-1.5 bg-neo-bg border-2 border-neo-border rounded-lg text-xs font-black text-neo-text hover:bg-brand-lime/20 transition-all"
+                >
+                  Select All
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-neo-text/50 mb-6">Tick a platform to select all its accounts, then tap any account row to toggle it — one video can go to several accounts on the same platform at once.</p>
+            <div className="flex items-end gap-3 mb-6">
+              <div className="flex-1 min-w-0">
+                <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block">
+                  Account Group
+                </label>
+                <select
+                  value={selectedGroupId}
+                  onChange={(e) => applyGroup(e.target.value)}
+                  className="neo-input w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text text-sm font-bold outline-none focus:ring-2 focus:ring-brand-cyan transition-all"
+                >
+                  <option value="manual">Manual selection</option>
+                  {accountGroups.map(g => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGroupManager(true)}
+                className="shrink-0 px-3 py-3 bg-neo-bg border-2 border-neo-border rounded-lg text-xs font-black text-neo-text hover:bg-brand-lime/20 transition-all"
+              >
+                Manage groups
+              </button>
+            </div>
+            {totalEligibleAccounts === 0 ? (
+              <div className="border-3 border-dashed border-neo-border rounded-lg p-8 text-center">
+                <p className="text-sm font-black text-neo-text mb-1">No connected accounts</p>
+                <p className="text-xs text-neo-text/50 mb-4">Connect an account first to choose where this video goes.</p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/accounts')}
+                  className="px-4 py-2 bg-brand-yellow text-neo-text text-xs font-black rounded-lg border-2 border-neo-border"
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                >
+                  Connect an account
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {(['youtube', 'tiktok', 'instagram', 'facebook_reels'] as const).map((platform) => {
-                  const platformAccounts = accounts.filter(a => {
-                    if (a.platform !== platform) return false;
-                    // Mirror Settings/ConnectedAccounts: TikTok / Instagram /
-                    // Facebook Reels rows must have a real token (server-side hasToken) to
-                    // be selectable here, so half-OAuth placeholder rows
-                    // can't sneak into the platform dropdown.
-                    if (
-                      (platform === 'tiktok' ||
-                        platform === 'instagram' ||
-                        platform === 'facebook_reels') &&
-                      !a.hasToken
-                    ) {
-                      return false;
-                    }
-                    return true;
-                  });
+                  const platformAccounts = eligibleAccounts(platform);
                   const isSelected = formData.platforms.includes(platform);
                   const Icon =
                     platform === 'youtube'
@@ -757,22 +1144,17 @@ export default function UploadCenter() {
                       </button>
                       
                       {isSelected && platformAccounts.length > 0 && (
-                        <div className="space-y-1">
+                        <div className="space-y-2">
                           {platformAccounts.map(a => {
                             const checked = (selectedAccounts[platform] ?? platformAccounts.map(x => x.id)).includes(a.id);
                             return (
-                              <label
+                              <AccountRow
                                 key={a.id}
-                                className="flex items-center gap-2 w-full bg-neo-bg border-2 border-neo-border rounded-lg px-3 py-2 text-[11px] font-bold text-neo-text cursor-pointer hover:border-brand-cyan"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => toggleAccount(platform, a.id)}
-                                  className="accent-cyan-600 shrink-0"
-                                />
-                                <span className="truncate">{a.accountName}</span>
-                              </label>
+                                account={a}
+                                platform={platform}
+                                checked={checked}
+                                onToggle={() => toggleAccount(platform, a.id)}
+                              />
                             );
                           })}
                         </div>
@@ -785,6 +1167,7 @@ export default function UploadCenter() {
                   );
                 })}
               </div>
+            )}
           </div>
         </div>
 
@@ -793,6 +1176,45 @@ export default function UploadCenter() {
           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-6" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
             <h3 className="font-black text-neo-text mb-6">Scheduling Options</h3>
             <div className="space-y-6">
+              {/* Post timing — Wahdx model: Post Now posts immediately,
+                  Schedule reveals the date/time pickers. */}
+              <div>
+                <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block">
+                  Post timing
+                </label>
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Post timing">
+                  <button
+                    type="button"
+                    onClick={() => setPostTiming('now')}
+                    aria-pressed={postTiming === 'now'}
+                    className={cn(
+                      "px-3 py-3 rounded-lg text-sm font-black border-2 transition-all flex items-center justify-center gap-2",
+                      postTiming === 'now'
+                        ? "bg-brand-yellow border-neo-border text-neo-text"
+                        : "bg-neo-bg border-neo-border text-neo-text/50 hover:text-neo-text"
+                    )}
+                    style={postTiming === 'now' ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
+                  >
+                    <Zap size={16} /> Post Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPostTiming('schedule')}
+                    aria-pressed={postTiming === 'schedule'}
+                    className={cn(
+                      "px-3 py-3 rounded-lg text-sm font-black border-2 transition-all flex items-center justify-center gap-2",
+                      postTiming === 'schedule'
+                        ? "bg-brand-yellow border-neo-border text-neo-text"
+                        : "bg-neo-bg border-neo-border text-neo-text/50 hover:text-neo-text"
+                    )}
+                    style={postTiming === 'schedule' ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
+                  >
+                    <CalendarIcon size={16} /> Schedule
+                  </button>
+                </div>
+              </div>
+              {postTiming === 'schedule' && (
+                <>
               <div>
                 <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block flex items-center gap-2">
                   <CalendarIcon size={14} /> Schedule Date
@@ -815,6 +1237,8 @@ export default function UploadCenter() {
                   onChange={(e) => setFormData({...formData, scheduleTime: e.target.value})}
                 />
               </div>
+                </>
+              )}
               <div>
                 <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block flex items-center gap-2">
                   <Eye size={14} /> Initial Visibility
@@ -856,7 +1280,7 @@ export default function UploadCenter() {
                 ) : (
                   <>
                     <CheckCircle2 size={20} />
-                    Schedule & Post
+                    {postTiming === 'now' ? 'Post Now' : 'Schedule & Post'}
                   </>
                 )}
               </button>
@@ -926,6 +1350,14 @@ export default function UploadCenter() {
           </motion.div>
         )}
       </AnimatePresence>
+      {showGroupManager && (
+        <GroupManagerModal
+          groups={accountGroups}
+          accounts={accounts}
+          selectableAccounts={selectableAccounts}
+          onClose={() => setShowGroupManager(false)}
+        />
+      )}
     </div>
   );
 }

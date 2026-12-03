@@ -3556,6 +3556,143 @@ app.get("/api/analytics/publishing", async (req, res) => {
     }
 });
 
+// --- Account Groups (Wahdx model, 2026-12-03) ------------------------------
+// Named groups of connected accounts. Picking a group in the Upload Center
+// selects all its accounts at once. Table: account_groups (see
+// supabase-account-groups.sql). Session-protected via the global requireAuth;
+// owner-scoped with the P2 owned() helper. No group-count cap — ClipForge
+// has no paid tiers. Deleting a group never touches accounts or queue rows.
+function validateGroupInput(body: any): { name?: string; accountIds?: string[]; error?: string } {
+  const out: { name?: string; accountIds?: string[]; error?: string } = {};
+  if (body && Object.prototype.hasOwnProperty.call(body, "name")) {
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name) return { error: "Group name is required." };
+    if (name.length > 100) return { error: "Group name must be at most 100 characters." };
+    out.name = name;
+  }
+  if (body && Object.prototype.hasOwnProperty.call(body, "account_ids")) {
+    if (!Array.isArray(body.account_ids) || body.account_ids.some((id: any) => typeof id !== "string")) {
+      return { error: "account_ids must be an array of account id strings." };
+    }
+    out.accountIds = body.account_ids;
+  }
+  return out;
+}
+
+async function assertGroupAccountIds(ownerId: string | null, accountIds: string[]): Promise<string | null> {
+  // Every id must be a real connected account owned by the user.
+  if (accountIds.length === 0) return null;
+  const { data, error } = await owned(
+    supabase.from("connected_accounts").select("id").in("id", accountIds),
+    ownerId
+  );
+  if (error) throw error;
+  const found = new Set((data || []).map((a: any) => a.id));
+  const unknown = accountIds.filter((id) => !found.has(id));
+  return unknown.length > 0 ? `Unknown account id(s): ${unknown.join(", ")}` : null;
+}
+
+function mapAccountGroupRow(row: any): any {
+  return {
+    id: row.id,
+    name: row.name,
+    account_ids: Array.isArray(row.account_ids) ? row.account_ids : [],
+    created_at: row.created_at,
+  };
+}
+
+app.get("/api/account-groups", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Supabase offline" });
+  try {
+    const ownerId = await ownerIdForReq(req);
+    const { data, error } = await owned(
+      supabase.from("account_groups").select("id, name, account_ids, created_at").order("created_at", { ascending: true }),
+      ownerId
+    );
+    if (error) throw error;
+    res.json((data || []).map(mapAccountGroupRow));
+  } catch (e: any) {
+    console.error("Account groups list error:", e);
+    res.status(500).json({ error: e.message || "Failed to fetch account groups" });
+  }
+});
+
+app.post("/api/account-groups", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Supabase offline" });
+  try {
+    const ownerId = await ownerIdForReq(req);
+    const input = validateGroupInput(req.body || {});
+    if (input.error) return res.status(400).json({ error: input.error });
+    if (!input.name) return res.status(400).json({ error: "Group name is required." });
+    const accountIds = input.accountIds ?? [];
+    const unknownErr = await assertGroupAccountIds(ownerId, accountIds);
+    if (unknownErr) return res.status(400).json({ error: unknownErr });
+    const { data, error } = await supabase.from("account_groups").insert({
+      user_id: ownerId,
+      name: input.name,
+      account_ids: accountIds,
+    }).select("id, name, account_ids, created_at").single();
+    if (error) throw error;
+    await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "account_group.create", "account_group", data.id, { name: input.name });
+    res.status(201).json(mapAccountGroupRow(data));
+  } catch (e: any) {
+    console.error("Account group create error:", e);
+    res.status(500).json({ error: e.message || "Failed to create account group" });
+  }
+});
+
+app.patch("/api/account-groups/:id", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Supabase offline" });
+  try {
+    const ownerId = await ownerIdForReq(req);
+    const input = validateGroupInput(req.body || {});
+    if (input.error) return res.status(400).json({ error: input.error });
+    if (input.name === undefined && input.accountIds === undefined) {
+      return res.status(400).json({ error: "Nothing to update — send name and/or account_ids." });
+    }
+    if (input.accountIds !== undefined) {
+      const unknownErr = await assertGroupAccountIds(ownerId, input.accountIds);
+      if (unknownErr) return res.status(400).json({ error: unknownErr });
+    }
+    const { data: existing, error: fetchErr } = await owned(
+      supabase.from("account_groups").select("id").eq("id", req.params.id),
+      ownerId
+    ).maybeSingle();
+    if (fetchErr) throw fetchErr;
+    if (!existing) return res.status(404).json({ error: "Group not found." });
+    const patch: any = {};
+    if (input.name !== undefined) patch.name = input.name;
+    if (input.accountIds !== undefined) patch.account_ids = input.accountIds;
+    const { data, error } = await supabase.from("account_groups").update(patch).eq("id", req.params.id).select("id, name, account_ids, created_at").single();
+    if (error) throw error;
+    await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "account_group.update", "account_group", data.id, { name: data.name });
+    res.json(mapAccountGroupRow(data));
+  } catch (e: any) {
+    console.error("Account group update error:", e);
+    res.status(500).json({ error: e.message || "Failed to update account group" });
+  }
+});
+
+app.delete("/api/account-groups/:id", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Supabase offline" });
+  try {
+    const ownerId = await ownerIdForReq(req);
+    const { data: existing, error: fetchErr } = await owned(
+      supabase.from("account_groups").select("id, name").eq("id", req.params.id),
+      ownerId
+    ).maybeSingle();
+    if (fetchErr) throw fetchErr;
+    if (!existing) return res.status(404).json({ error: "Group not found." });
+    const { error } = await supabase.from("account_groups").delete().eq("id", req.params.id);
+    if (error) throw error;
+    await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "account_group.delete", "account_group", existing.id, { name: existing.name });
+    res.json({ success: true });
+  } catch (e: any) {
+    console.error("Account group delete error:", e);
+    res.status(500).json({ error: e.message || "Failed to delete account group" });
+  }
+});
+
 // --- API Routes for Queue ---
 
 app.get("/api/scheduled-uploads", async (req, res) => {
@@ -6234,12 +6371,24 @@ app.get("/api/app-data", async (req, res) => {
     for (const r of [contentsRes, accountsRes, trendsRes, analyticsRes, logsRes]) {
       if (r.error) throw r.error;
     }
+    // Account groups: fetched separately so a not-yet-migrated table
+    // (42P01 / PGRST205) degrades to [] instead of failing the whole
+    // app-data load.
+    let groups: any[] = [];
+    try {
+      const groupsRes = await owned(
+        supabase.from("account_groups").select("id, name, account_ids, created_at").order("created_at", { ascending: true }),
+        ownerId
+      );
+      if (!groupsRes.error) groups = groupsRes.data || [];
+    } catch { /* missing table pre-migration — groups stay empty */ }
     res.json({
       accounts: (accountsRes.data || []).map(toSafeAccount),
       contents: contentsRes.data || [],
       trendIdeas: trendsRes.data || [],
       contentAnalytics: analyticsRes.data || [],
       uploadLogs: logsRes.data || [],
+      accountGroups: groups,
     });
   } catch (e: any) {
     console.error("[app-data] load error:", e?.message || e);
