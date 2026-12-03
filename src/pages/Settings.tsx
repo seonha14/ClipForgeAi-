@@ -76,6 +76,53 @@ export default function Settings() {
     }
   };
 
+  // 7-day Library retention ON/OFF (user 2026-12-03 19:03 WIB) — same
+  // server-persisted app_settings pattern as the stagger toggle above.
+  // Defaults ON until the server answers.
+  const [retentionEnabled, setRetentionEnabled] = useState<boolean>(true);
+  const [retentionLoaded, setRetentionLoaded] = useState(false);
+  const [retentionSaving, setRetentionSaving] = useState(false);
+
+  useEffect(() => {
+    async function loadRetention() {
+      try {
+        const res = await fetch('/api/settings/retention');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        setRetentionEnabled(data.library_retention_7d !== false);
+      } catch (err) {
+        // Fail-silent: the server defaults ON too, so the switch just
+        // shows ON until the setting can be read.
+        console.error('Retention setting load failed (defaulting ON):', err);
+      } finally {
+        setRetentionLoaded(true);
+      }
+    }
+    loadRetention();
+  }, []);
+
+  const handleRetentionToggle = async () => {
+    const next = !retentionEnabled;
+    setRetentionEnabled(next); // optimistic
+    setRetentionSaving(true);
+    try {
+      const res = await fetch('/api/settings/retention', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ library_retention_7d: next }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setRetentionEnabled(data.library_retention_7d === true);
+      toast.success(next ? 'Konten Library disimpan 7 hari setelah publish.' : 'File video dihapus langsung setelah semua publish selesai.');
+    } catch (err) {
+      setRetentionEnabled(!next); // revert on failure
+      toast.error('Gagal menyimpan pengaturan retensi.');
+    } finally {
+      setRetentionSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-8">
       <SectionHeader 
@@ -304,6 +351,33 @@ export default function Settings() {
                     style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                  >
                     <span className={`absolute top-[3px] w-5 h-5 rounded-full bg-neo-text border-2 border-neo-border transition-all ${staggerEnabled ? 'left-[29px]' : 'left-[3px]'}`} />
+                 </button>
+              </div>
+           </div>
+
+           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+              <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">Library Retention</h3>
+              <div className="flex items-start justify-between gap-6">
+                 <div>
+                    <p className="text-sm font-black text-neo-text flex items-center gap-2">
+                       <Trash2 size={14} /> Simpan konten Library 7 hari
+                    </p>
+                    <p className="text-xs text-neo-text/65 mt-2 leading-relaxed">
+                       <span className="font-black text-neo-text">ON</span> — file video di Supabase tidak langsung dihapus setelah semua publish selesai; baru dihapus 7 hari setelah publish, supaya masih bisa di-republish dari Library.
+                       {' '}<span className="font-black text-neo-text">OFF</span> — hapus langsung setelah semua publish selesai (hemat storage, tapi republish butuh re-upload file).
+                    </p>
+                    {!retentionLoaded && <p className="text-[10px] text-neo-text/50 mt-2 italic">Memuat pengaturan…</p>}
+                 </div>
+                 <button
+                    role="switch"
+                    aria-checked={retentionEnabled}
+                    aria-label="Simpan konten Library 7 hari"
+                    disabled={!retentionLoaded || retentionSaving}
+                    onClick={handleRetentionToggle}
+                    className={`shrink-0 w-14 h-8 rounded-full border-2 border-neo-border relative transition-all disabled:opacity-50 disabled:cursor-not-allowed ${retentionEnabled ? 'bg-brand-yellow' : 'bg-neo-bg'}`}
+                    style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                 >
+                    <span className={`absolute top-[3px] w-5 h-5 rounded-full bg-neo-text border-2 border-neo-border transition-all ${retentionEnabled ? 'left-[29px]' : 'left-[3px]'}`} />
                  </button>
               </div>
            </div>

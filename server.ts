@@ -1325,6 +1325,70 @@ async function setStaggerEnabled(enabled: boolean): Promise<boolean> {
   return enabled;
 }
 
+// --- 7-day Library retention setting (app_settings.library_retention_7d) --
+// Same server-persisted pattern as the stagger toggle (user 2026-12-03
+// 19:03 WIB). ON (default): a video's Supabase file is NOT deleted right
+// after all its rows publish — it is kept 7 days so the Library
+// repurpose flow can still reuse it, then deleted by the retention
+// sweep. OFF: current behavior — delete as soon as all rows publish.
+// FAIL-SAFE: any read error, missing table, or missing row reads as ON —
+// a settings failure must never silently switch the app to immediate
+// delete and strand Library repurposes.
+const RETENTION_SETTING_KEY = "library_retention_7d";
+const RETENTION_SETTING_CACHE_MS = 60 * 1000;
+const RETENTION_DAYS = 7;
+const RETENTION_MS = RETENTION_DAYS * 24 * 60 * 60 * 1000;
+let libraryRetentionCache: { value: boolean; at: number } | null = null;
+
+function parseRetentionSettingValue(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  if (value && typeof value === "object" && typeof (value as any).enabled === "boolean") {
+    return (value as any).enabled;
+  }
+  return true;
+}
+
+async function getLibraryRetentionEnabled(): Promise<boolean> {
+  if (libraryRetentionCache && Date.now() - libraryRetentionCache.at < RETENTION_SETTING_CACHE_MS) {
+    return libraryRetentionCache.value;
+  }
+  let value = true;
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("app_settings")
+        .select("value")
+        .eq("key", RETENTION_SETTING_KEY)
+        .single();
+      if (error) {
+        // Missing row (PGRST116) is the pre-migration state — silent ON.
+        if (error.code !== "PGRST116") {
+          console.warn("[RETENTION] Setting read failed, defaulting ON:", error.message);
+        }
+      } else if (data) {
+        value = parseRetentionSettingValue((data as any).value);
+      }
+    } catch (e: any) {
+      console.warn("[RETENTION] Setting read threw, defaulting ON:", e?.message || e);
+    }
+  }
+  libraryRetentionCache = { value, at: Date.now() };
+  return value;
+}
+
+async function setLibraryRetentionEnabled(enabled: boolean): Promise<boolean> {
+  if (!supabase) throw new Error("Storage offline");
+  const { error } = await supabase
+    .from("app_settings")
+    .upsert(
+      { key: RETENTION_SETTING_KEY, value: enabled, updated_at: new Date().toISOString() },
+      { onConflict: "key" }
+    );
+  if (error) throw error;
+  libraryRetentionCache = { value: enabled, at: Date.now() };
+  return enabled;
+}
+
 // Returns null when a publish may start now, else the reason it must
 // wait. Never blocks — callers leave the row queued and retry on a
 // later scheduler tick.
@@ -1483,6 +1547,13 @@ async function processScheduledUploads() {
   // Never throws — a recovery failure must not break the scheduler tick.
   await recoverStuckUploads().catch((e: any) =>
     console.error("[RECOVERY] Unexpected error:", e?.message || e)
+  );
+
+  // 7-day Library retention sweep (throttled internally to every 10
+  // min): delete files whose videos fully published >7 days ago.
+  // Never throws — a sweep failure must not break the scheduler tick.
+  await sweepExpiredRetention().catch((e: any) =>
+    console.error("[RETENTION] Sweep failed:", e?.message || e)
   );
 
   try {
@@ -1829,6 +1900,11 @@ async function publishContent(uploadItem: any) {
       publish_result: result,
       last_error: null
     }).eq("id", uploadItem.id), ownerId);
+
+    // Best-effort: stamp the publish-completion time for the 7-day
+    // Library retention clock (migration supabase-retention.sql).
+    // Separate update so a missing column can never fail the publish.
+    await markPublishedAt(uploadItem.id);
 
     // Terminal-state handler: one Telegram summary when all sibling rows
     // are done, plus storage auto-delete when all published. Best effort —
@@ -3735,6 +3811,18 @@ app.post("/api/scheduled-uploads", async (req, res) => {
   if (!isValidIsoDate(req.body?.scheduled_at)) {
     return res.status(400).json({ error: "Invalid scheduled_at", code: "INVALID_SCHEDULED_AT" });
   }
+  // Republish guard (2026-12-03): a Library repurpose reuses an existing
+  // storage URL — if auto-delete already removed the file, the rows
+  // would fail at publish time with "Video fetch failed: HTTP 400".
+  // Refuse upfront with a clear message instead of creating doomed
+  // rows. Only own-Supabase URLs are checked (external URLs pass
+  // through, same guard as the auto-delete path). A check error fails
+  // open — a storage hiccup must not block scheduling.
+  const repurposeVideoUrl = (req.body || {}).video_url;
+  const repurposePath = typeof repurposeVideoUrl === "string" ? supabaseStoragePathFromUrl(repurposeVideoUrl) : null;
+  if (repurposePath && !(await storageObjectExists(repurposePath))) {
+    return res.status(400).json({ error: "Video file no longer exists in storage — it was deleted after publishing. Re-upload the video first to schedule it again.", code: "VIDEO_FILE_MISSING" });
+  }
   const ownerId = await ownerIdForReq(req);
   try {
     // P2: the client must not choose the owner — strip any user_id it
@@ -3918,6 +4006,27 @@ async function deleteVideoObjectByUrl(videoUrl: string): Promise<void> {
   console.log(`[STORAGE] Auto-delete: removed ${objectPath}`);
 }
 
+// Does a storage object exist? Fail OPEN (true) on any check error — a
+// storage hiccup must never block scheduling or crash a sweep; only a
+// definitive "not listed" counts as gone.
+async function storageObjectExists(objectPath: string): Promise<boolean> {
+  if (!supabase) return true;
+  try {
+    const slash = objectPath.lastIndexOf("/");
+    const dir = slash > 0 ? objectPath.slice(0, slash) : "";
+    const name = slash >= 0 ? objectPath.slice(slash + 1) : objectPath;
+    const { data, error } = await supabase.storage.from(VIDEO_BUCKET).list(dir, { limit: 10, search: name });
+    if (error) {
+      console.warn("[STORAGE] Existence check failed, assuming present:", error.message);
+      return true;
+    }
+    return ((data || []) as any[]).some((f) => f.name === name);
+  } catch (e: any) {
+    console.warn("[STORAGE] Existence check threw, assuming present:", e?.message || e);
+    return true;
+  }
+}
+
 // Shared terminal-state handler for one video_url: when every sibling row
 // is published/failed, send one Telegram summary; when every row published,
 // also delete the storage object. Called from publishContent() on both the
@@ -3956,7 +4065,146 @@ async function handleVideoTerminalState(videoUrl: unknown): Promise<void> {
     console.error("[TELEGRAM] Publish summary failed:", e?.message || e);
   }
   if (rows.every((r) => r.status === "published")) {
-    await deleteVideoObjectByUrl(videoUrl);
+    // Retention-aware delete (see maybeDeleteVideoAfterRetention): OFF
+    // deletes now (old behavior); ON defers to the 7-day sweep.
+    await maybeDeleteVideoAfterRetention(videoUrl);
+  }
+}
+
+// Stamp the publish-completion time for the 7-day Library retention
+// clock (migration supabase-retention.sql). Best-effort and separate
+// from the status update, so a missing column can never fail a publish.
+// Warns once if the column is missing, then stays quiet.
+let publishedAtMissingWarned = false;
+
+async function markPublishedAt(rowId: string): Promise<void> {
+  if (!supabase || !rowId) return;
+  try {
+    const { error } = await supabase
+      .from("scheduled_uploads")
+      .update({ published_at: new Date().toISOString() })
+      .eq("id", rowId);
+    if (error) throw error;
+  } catch (e: any) {
+    if (!publishedAtMissingWarned) {
+      publishedAtMissingWarned = true;
+      console.warn("[RETENTION] published_at stamp failed (run supabase-retention.sql in the Supabase SQL editor):", e?.message || e);
+    }
+  }
+}
+
+// Retention-aware delete for one video_url: delete the storage object
+// only when every row for the video published AND the retention rule
+// allows it. With retention OFF, that is immediately (old behavior).
+// With retention ON, only once 7 days passed since the LAST row
+// published (published_at, falling back to scheduled_at for rows that
+// published before the migration). Never throws — callers must not fail
+// a publish or a scheduler tick over storage cleanup.
+const retentionDeletedUrls = new Set<string>(); // videoUrl -> already deleted/verified-gone
+
+async function maybeDeleteVideoAfterRetention(videoUrl: string): Promise<void> {
+  if (!supabase || typeof videoUrl !== "string" || !videoUrl) return;
+  if (retentionDeletedUrls.has(videoUrl)) return;
+  const ownerId = await getOwnerId();
+  // published_at is new (migration supabase-retention.sql) — if the
+  // column is missing, retry without it and use scheduled_at instead.
+  let rows: any[] = [];
+  try {
+    const { data, error } = await owned(supabase
+      .from("scheduled_uploads")
+      .select("id, status, published_at, scheduled_at")
+      .eq("video_url", videoUrl), ownerId);
+    if (error) throw error;
+    rows = (data || []) as any[];
+  } catch (e: any) {
+    try {
+      const { data, error } = await owned(supabase
+        .from("scheduled_uploads")
+        .select("id, status, scheduled_at")
+        .eq("video_url", videoUrl), ownerId);
+      if (error) throw error;
+      rows = (data || []) as any[];
+    } catch (e2: any) {
+      console.warn("[RETENTION] Row read failed, skipping delete for", videoUrl, e2?.message || e2);
+      return;
+    }
+  }
+  if (rows.length === 0) return;
+  if (!rows.every((r) => r.status === "published")) return; // still pending/failed rows
+  const retentionOn = await getLibraryRetentionEnabled();
+  const completedAt = Math.max(...rows.map((r) => {
+    const t = (r as any).published_at || r.scheduled_at;
+    const ms = t ? Date.parse(t) : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  }));
+  if (retentionOn && completedAt > 0 && Date.now() - completedAt < RETENTION_MS) {
+    console.log(`[RETENTION] Keeping ${videoUrl} until ${new Date(completedAt + RETENTION_MS).toISOString()} (7-day Library retention ON)`);
+    return;
+  }
+  const objectPath = supabaseStoragePathFromUrl(videoUrl);
+  if (!objectPath) return;
+  // The object may already be gone (deleted while retention was ON, or
+  // by an earlier sweep) — verify first so we don't log a phantom delete.
+  if (!(await storageObjectExists(objectPath))) {
+    retentionDeletedUrls.add(videoUrl);
+    return;
+  }
+  await deleteVideoObjectByUrl(videoUrl);
+  retentionDeletedUrls.add(videoUrl);
+}
+
+// Periodic retention sweep (called from the 1-minute scheduler tick,
+// throttled to every 10 min): find videos whose rows all published at
+// least 7 days ago and delete their files via the same retention-aware
+// helper. This is what actually deletes after the 7 days — the
+// terminal-state handler only fires at publish time, when the file is
+// still inside its retention window. Never throws.
+let lastRetentionSweepAt = 0;
+const RETENTION_SWEEP_THROTTLE_MS = 10 * 60 * 1000;
+
+async function sweepExpiredRetention(): Promise<void> {
+  if (!supabase) return;
+  const now = Date.now();
+  if (now - lastRetentionSweepAt < RETENTION_SWEEP_THROTTLE_MS) return;
+  lastRetentionSweepAt = now;
+  const ownerId = await getOwnerId();
+  const cutoff = new Date(now - RETENTION_MS).toISOString();
+  let candidateUrls: string[] = [];
+  try {
+    // Exact clock (published_at) with a scheduled_at fallback for rows
+    // that published before the migration ran.
+    const { data, error } = await owned(supabase
+      .from("scheduled_uploads")
+      .select("video_url")
+      .eq("status", "published")
+      .or(`published_at.lt.${cutoff},and(published_at.is.null,scheduled_at.lt.${cutoff})`)
+      .limit(200), ownerId);
+    if (error) throw error;
+    candidateUrls = [...new Set(((data || []) as any[]).map((r) => r.video_url).filter(Boolean))];
+  } catch (e: any) {
+    // published_at column missing (migration not run yet): fall back to
+    // a scheduled_at-only query — scheduled_at always exists.
+    try {
+      const { data, error } = await owned(supabase
+        .from("scheduled_uploads")
+        .select("video_url")
+        .eq("status", "published")
+        .lt("scheduled_at", cutoff)
+        .limit(200), ownerId);
+      if (error) throw error;
+      candidateUrls = [...new Set(((data || []) as any[]).map((r) => r.video_url).filter(Boolean))];
+    } catch (e2: any) {
+      console.warn("[RETENTION] Sweep read failed, skipping:", e2?.message || e2);
+      return;
+    }
+  }
+  for (const url of candidateUrls) {
+    if (retentionDeletedUrls.has(url)) continue;
+    try {
+      await maybeDeleteVideoAfterRetention(url);
+    } catch (e: any) {
+      console.warn("[RETENTION] Sweep delete failed for", url, e?.message || e);
+    }
   }
 }
 
@@ -4185,6 +4433,33 @@ app.post("/api/settings/stagger", async (req, res) => {
     const value = await setStaggerEnabled(enabled);
     console.log(`[STAGGER] Toggle set to ${value ? "ON" : "OFF"} via /api/settings/stagger.`);
     res.json({ stagger_enabled: value });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// --- 7-day Library retention setting ---------------------------------------
+// GET /api/settings/retention -> { library_retention_7d: boolean }
+// POST /api/settings/retention { library_retention_7d: boolean } -> same.
+// Same session-auth + app_settings pattern as /api/settings/stagger.
+app.get("/api/settings/retention", async (_req, res) => {
+  try {
+    res.json({ library_retention_7d: await getLibraryRetentionEnabled() });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/settings/retention", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  try {
+    const enabled = (req.body || {}).library_retention_7d;
+    if (typeof enabled !== "boolean") {
+      return res.status(400).json({ error: "library_retention_7d must be a boolean" });
+    }
+    const value = await setLibraryRetentionEnabled(enabled);
+    console.log(`[RETENTION] Toggle set to ${value ? "ON" : "OFF"} via /api/settings/retention.`);
+    res.json({ library_retention_7d: value });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
@@ -4501,6 +4776,8 @@ app.post("/api/v1/uploads/:id/mark-published", async (req, res) => {
       .select("id, platform, account_id, status, retry_count, last_error, publish_result")
       .single();
     if (error) throw error;
+    // Best-effort retention clock stamp (see publishContent).
+    await markPublishedAt(req.params.id);
     console.log(`[API v1] mark-published ${req.params.id} (${current.platform}) — recorded without re-posting.`);
     await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "api.mark_published", "scheduled_upload", req.params.id, { platform: current.platform });
     // Terminal-state handler (Telegram summary / auto-delete check). For a
