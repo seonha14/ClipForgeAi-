@@ -1,0 +1,7 @@
+# ClipForge AI — the app needs JS + login; keep crawlers out of the API.
+# Served from dist/ (Vite copies public/* at build time) and by the Vite
+# dev server. P2 (audit L2): previously /robots.txt fell through to the
+# SPA catch-all and returned index.html.
+User-agent: *
+Disallow: /api/
+Allow: /

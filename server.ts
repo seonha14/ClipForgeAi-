@@ -244,6 +244,85 @@ function requireAuth(req: any, res: any, next: any) {
 
 app.use(requireAuth);
 
+// --- P2 security hardening (audit 2026-12-02, item 10) ---------------------
+// (a) Ownership (H4): every user-data row belongs to the owner in
+// app_users. The server uses the service-role key (bypasses RLS), so
+// ownership is enforced in the query itself, not by RLS policies:
+// every read/update/delete on a user-data table filters
+// `user_id = owner OR user_id IS NULL`, and every insert stamps
+// `user_id = owner`. Legacy rows created before P2 have user_id NULL —
+// they are the owner's (no second tenant ever existed), so the IS NULL
+// arm keeps them visible until the P2 migration
+// (supabase-p2-user-id.sql) backfills them. app_users holds exactly one
+// row (the owner); getOwnerId() caches it for 60s so background jobs
+// and the v1 API key (no session) resolve the same id the session
+// carries in req.user.id.
+let cachedOwnerId: string | null = null;
+let cachedOwnerIdAt = 0;
+async function getOwnerId(): Promise<string | null> {
+  if (cachedOwnerId && Date.now() - cachedOwnerIdAt < 60_000) return cachedOwnerId;
+  if (!supabase) return cachedOwnerId;
+  try {
+    const { data } = await supabase.from("app_users").select("id").order("created_at", { ascending: true }).limit(1).maybeSingle();
+    if (data?.id) { cachedOwnerId = data.id as string; cachedOwnerIdAt = Date.now(); }
+  } catch { /* keep the previous cached value; the ownership filter is skipped while unknown */ }
+  return cachedOwnerId;
+}
+// Owner id for a request: the session is authoritative; the v1 API key
+// and background jobs have no session, so they resolve the single owner.
+async function ownerIdForReq(req: any): Promise<string | null> {
+  const sessionId = req?.user?.id;
+  if (typeof sessionId === "string" && sessionId) return sessionId;
+  return getOwnerId();
+}
+// Apply the ownership filter to a supabase-js query builder. Chainable:
+// existing filters AND (user_id = owner OR user_id IS NULL). No-op while
+// the owner is unknown (no owner registered yet — nothing can be owned).
+function owned(q: any, ownerId: string | null): any {
+  if (!ownerId) return q;
+  return q.or(`user_id.eq.${ownerId},user_id.is.null`);
+}
+
+// (b) Audit log (P2): append-only server-side record of auth-sensitive
+// actions (login/register, account connect/disconnect, publishes, and
+// mutating API-key calls). Fire-and-forget — a logging failure is a
+// console.warn, never a failed request. Table: audit_log (see
+// supabase-p2-audit-log.sql). No UI reads it in P2 scope; it is queried
+// from the Supabase dashboard when investigating an incident. GET polls
+// are deliberately NOT logged (the bot polls /api/v1/uploads/:id every
+// few seconds — that would drown the log).
+async function logAudit(
+  actor: { userId?: string | null; ip?: string | null } | null,
+  action: string,
+  targetType?: string | null,
+  targetId?: string | null,
+  detail?: Record<string, any> | null,
+  success: boolean = true
+): Promise<void> {
+  if (!supabase) return;
+  try {
+    await supabase.from("audit_log").insert({
+      user_id: actor?.userId ?? null,
+      action,
+      target_type: targetType ?? null,
+      target_id: targetId ?? null,
+      detail: detail ?? null,
+      ip: actor?.ip ?? null,
+      success,
+    });
+  } catch (e: any) {
+    console.warn("[AUDIT] log failed:", e?.message || e);
+  }
+}
+// Actor for an HTTP request: session user (when requireAuth set it) +
+// client IP (first X-Forwarded-For hop — Fly terminates TLS in front).
+function auditActor(req: any): { userId: string | null; ip: string | null } {
+  const fwd = req?.headers?.["x-forwarded-for"];
+  const ip = (typeof fwd === "string" ? fwd.split(",")[0].trim() : "") || req?.ip || req?.socket?.remoteAddress || null;
+  return { userId: (req?.user?.id as string) || null, ip: typeof ip === "string" ? ip : null };
+}
+
+
 // --- P1 security hardening (audit 2026-12-02: H3, C3, H1, H2, H5, L3, L4) --
 // All helpers in this block are used by routes defined further down; they
 // only run at request time, so referencing module-level values declared
@@ -827,12 +906,15 @@ app.post("/api/auth/register", async (req, res) => {
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body.password === "string" ? body.password : "";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    await logAudit(auditActor(req), "auth.register", null, null, { reason: "invalid_email" }, false);
     return res.status(400).json({ error: "Invalid email address" });
   }
   if (password.length < 10 || password.length > 128) {
+    await logAudit(auditActor(req), "auth.register", null, null, { reason: "invalid_password" }, false);
     return res.status(400).json({ error: "Password must be 10-128 characters" });
   }
   if (email !== OWNER_EMAIL) {
+    await logAudit(auditActor(req), "auth.register", null, null, { email, reason: "not_owner_email" }, false);
     return res.status(403).json({ error: "Registration is closed" });
   }
   if (!supabase) {
@@ -845,6 +927,7 @@ app.post("/api/auth/register", async (req, res) => {
       .limit(1);
     if (error) throw error;
     if (existing && existing.length > 0) {
+      await logAudit(auditActor(req), "auth.register", null, null, { email, reason: "owner_exists" }, false);
       return res.status(403).json({ error: "Registration is closed" });
     }
     const passwordHash = await bcrypt.hash(password, 12);
@@ -855,6 +938,7 @@ app.post("/api/auth/register", async (req, res) => {
       .single();
     if (insertError) throw insertError;
     setAuthCookie(res, signSession({ id: created.id, email: created.email }));
+    await logAudit({ userId: created.id, ip: auditActor(req).ip }, "auth.register", "app_user", created.id, { email: created.email });
     res.status(201).json({ email: created.email });
   } catch (e: any) {
     console.error("[auth/register] storage error:", e?.message || e);
@@ -883,6 +967,7 @@ app.post("/api/auth/login", async (req, res) => {
   const now = Date.now();
   const entry = loginFailures.get(rateKey);
   if (entry && entry.count >= LOGIN_MAX_FAILURES && now - entry.firstAt < LOGIN_WINDOW_MS) {
+    await logAudit(auditActor(req), "auth.login", null, null, { email, reason: "rate_limited" }, false);
     return res.status(429).json({ error: "Too many failed attempts. Try again later." });
   }
   if (entry && now - entry.firstAt >= LOGIN_WINDOW_MS) loginFailures.delete(rateKey);
@@ -910,15 +995,18 @@ app.post("/api/auth/login", async (req, res) => {
     if (error || !user) {
       await bcrypt.compare(password, DUMMY_HASH);
       recordFailure();
+      await logAudit(auditActor(req), "auth.login", null, null, { email, reason: "unknown_user" }, false);
       return res.status(401).json({ error: "Invalid email or password" });
     }
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) {
       recordFailure();
+      await logAudit(auditActor(req), "auth.login", "app_user", user.id, { email, reason: "wrong_password" }, false);
       return res.status(401).json({ error: "Invalid email or password" });
     }
     loginFailures.delete(rateKey);
     setAuthCookie(res, signSession({ id: user.id, email: user.email }));
+    await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.login", "app_user", user.id, { email: user.email });
     res.json({ email: user.email });
   } catch (e: any) {
     console.error("[auth/login] storage error:", e?.message || e);
@@ -927,7 +1015,16 @@ app.post("/api/auth/login", async (req, res) => {
 });
 
 // POST /api/auth/logout — clears the session cookie.
-app.post("/api/auth/logout", (_req, res) => {
+app.post("/api/auth/logout", async (req, res) => {
+  // P2: audit the logout with the session's user (logout is a public
+  // path, so requireAuth did not set req.user — verify the cookie here).
+  const session = verifySession(parseCookies(req)[AUTH_COOKIE] || "");
+  await logAudit(
+    { userId: session?.id ?? null, ip: auditActor(req).ip },
+    "auth.logout",
+    "app_user",
+    session?.id ?? null
+  );
   clearAuthCookie(res);
   res.json({ success: true });
 });
@@ -1138,12 +1235,13 @@ function enqueuePublish(uploadItem: any): Promise<void> {
 
 async function recoverStuckUploads(): Promise<void> {
   if (!supabase) return;
+  const ownerId = await getOwnerId();
   const cutoff = new Date(Date.now() - RECOVERY_STALE_MINUTES * 60 * 1000).toISOString();
-  const { data: stuck, error } = await supabase
+  const { data: stuck, error } = await owned(supabase
     .from("scheduled_uploads")
     .select("id, platform, account_id, title, video_url, status, retry_count, last_error, scheduled_at")
     .eq("status", "uploading")
-    .lt("scheduled_at", cutoff);
+    .lt("scheduled_at", cutoff), ownerId);
   if (error) {
     console.error("[RECOVERY] Stuck-row query failed:", error.message);
     return;
@@ -1151,10 +1249,10 @@ async function recoverStuckUploads(): Promise<void> {
   if (!stuck || stuck.length === 0) return;
   console.log(`[RECOVERY] Found ${stuck.length} stuck 'uploading' row(s) (scheduled >${RECOVERY_STALE_MINUTES}m ago).`);
 
-  const { data: accounts } = await supabase
+  const { data: accounts } = await owned(supabase
     .from("connected_accounts")
     .select("id")
-    .eq("status", "active");
+    .eq("status", "active"), ownerId);
   const activeIds = new Set(((accounts || []) as any[]).map((a: any) => a.id));
 
   // Deterministic slot order for the re-queue (user's example: FB, then
@@ -1177,10 +1275,10 @@ async function recoverStuckUploads(): Promise<void> {
       }
       // Designated video, but the account was unbound: fail it, never retry.
       if (!activeIds.has(row.account_id)) {
-        await supabase.from("scheduled_uploads").update({
+        await owned(supabase.from("scheduled_uploads").update({
           status: "failed",
           last_error: "Account unbound — skipped by recovery",
-        }).eq("id", row.id);
+        }).eq("id", row.id), ownerId);
         console.log(`[RECOVERY] Skipped ${row.id} (${row.platform}): account unbound.`);
         await handleVideoTerminalState(row.video_url).catch(() => {});
         continue;
@@ -1195,10 +1293,10 @@ async function recoverStuckUploads(): Promise<void> {
       }
       // Out of attempts: fail it so it stops cycling forever.
       if ((row.retry_count || 0) >= RECOVERY_MAX_RETRIES) {
-        await supabase.from("scheduled_uploads").update({
+        await owned(supabase.from("scheduled_uploads").update({
           status: "failed",
           last_error: `${row.last_error || "Publish timed out (server stopped mid-publish)"} — retries exhausted`,
-        }).eq("id", row.id);
+        }).eq("id", row.id), ownerId);
         console.log(`[RECOVERY] Exhausted ${row.id} (${row.platform}): retries used up, marking failed.`);
         await handleVideoTerminalState(row.video_url).catch(() => {});
         continue;
@@ -1212,10 +1310,10 @@ async function recoverStuckUploads(): Promise<void> {
       const staggerOn = await getStaggerEnabled();
       const slotAt = new Date(Date.now() + (staggerOn ? slot * STAGGER_MS : 0)).toISOString();
       slot++;
-      await supabase.from("scheduled_uploads").update({
+      await owned(supabase.from("scheduled_uploads").update({
         status: "queued",
         scheduled_at: slotAt,
-      }).eq("id", row.id);
+      }).eq("id", row.id), ownerId);
       console.log(`[RECOVERY] Re-queued ${row.id} (${row.platform} — ${row.title}) for retry at ${slotAt}.`);
     } catch (e: any) {
       console.error(`[RECOVERY] Failed on row ${row.id}:`, e?.message || e);
@@ -1225,6 +1323,7 @@ async function recoverStuckUploads(): Promise<void> {
 
 async function processScheduledUploads() {
   if (!supabase) return;
+  const ownerId = await getOwnerId();
 
   console.log(`[SCHEDULER] Checking for queued uploads at ${new Date().toISOString()}...`);
 
@@ -1235,12 +1334,12 @@ async function processScheduledUploads() {
   );
 
   try {
-    const { data: uploads, error } = await supabase
+    const { data: uploads, error } = await owned(supabase
       .from("scheduled_uploads")
       .select("*")
       .eq("status", "queued")
       .lte("scheduled_at", new Date().toISOString())
-      .order("scheduled_at", { ascending: true });
+      .order("scheduled_at", { ascending: true }), ownerId);
 
     if (error) {
       if (error.code === '42P01' || error.code === 'PGRST205') { // PostgreSQL error or PostgREST schema cache error
@@ -1482,6 +1581,11 @@ function isShortsEligible(probe: VideoProbe | null): boolean | null {
 async function publishContent(uploadItem: any) {
   if (!supabase) return;
 
+  // P2 (H4): all row updates below are ownership-filtered. The row
+  // object itself carries user_id (scheduler/publish-now select "*",
+  // v1 inserts stamp it); fall back to the cached single owner.
+  const ownerId = (uploadItem as any).user_id ?? (await getOwnerId());
+
   console.log(`[PUBLISH] Starting publish for: ${uploadItem.title} (${uploadItem.platform})`);
 
   // Guard: refuse to publish simulated/mock video URLs. Mark the queue row as
@@ -1492,13 +1596,13 @@ async function publishContent(uploadItem: any) {
     console.warn(
       `[PUBLISH] Refusing to publish ${uploadItem.id}: simulated video URL detected (${uploadItem.video_url}).`
     );
-    await supabase.from("scheduled_uploads").update({
+    await owned(supabase.from("scheduled_uploads").update({
       status: "failed",
       last_error: "Please upload a real video file first.",
-    }).eq("id", uploadItem.id).in("status", ["queued", "failed"]);
+    }).eq("id", uploadItem.id).in("status", ["queued", "failed"]), ownerId);
 
     if (uploadItem.content_id) {
-      await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
+      await owned(supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id), ownerId);
     }
     return;
   }
@@ -1512,10 +1616,10 @@ async function publishContent(uploadItem: any) {
   // be claimed until that worker finishes.
   let claimed = false;
   try {
-    const { data: claimedRows, error: claimError } = await supabase.from("scheduled_uploads").update({
+    const { data: claimedRows, error: claimError } = await owned(supabase.from("scheduled_uploads").update({
       status: "uploading",
       retry_count: (uploadItem.retry_count || 0) + 1
-    }).eq("id", uploadItem.id).in("status", ["queued", "failed"]).select("id");
+    }).eq("id", uploadItem.id).in("status", ["queued", "failed"]), ownerId).select("id");
     if (claimError) {
       console.error(`[PUBLISH] Claim query failed for ${uploadItem.id}:`, claimError.message);
       return;
@@ -1529,6 +1633,16 @@ async function publishContent(uploadItem: any) {
     console.log(`[PUBLISH] Skipping ${uploadItem.id}: row already claimed or terminal — not double-publishing.`);
     return;
   }
+
+  // P2: audit the publish initiation. Scheduler, Publish Now and API
+  // mode=now all funnel through here, so one hook covers every path.
+  await logAudit(
+    { userId: ownerId, ip: null },
+    "publish",
+    "scheduled_upload",
+    uploadItem.id,
+    { platform: uploadItem.platform, account_id: uploadItem.account_id }
+  );
 
   try {
     let result;
@@ -1558,11 +1672,11 @@ async function publishContent(uploadItem: any) {
     }
 
     // 2. Update status to published
-    await supabase.from("scheduled_uploads").update({ 
+    await owned(supabase.from("scheduled_uploads").update({
       status: "published",
       publish_result: result,
       last_error: null
-    }).eq("id", uploadItem.id);
+    }).eq("id", uploadItem.id), ownerId);
 
     // Terminal-state handler: one Telegram summary when all sibling rows
     // are done, plus storage auto-delete when all published. Best effort —
@@ -1583,7 +1697,7 @@ async function publishContent(uploadItem: any) {
 
     // 3. Update main contents record if it exists
     if (uploadItem.content_id) {
-      await supabase.from("contents").update({ status: "posted" }).eq("id", uploadItem.content_id);
+      await owned(supabase.from("contents").update({ status: "posted" }).eq("id", uploadItem.content_id), ownerId);
     }
 
     console.log(`[PUBLISH] Successfully published: ${uploadItem.title}`);
@@ -1623,11 +1737,11 @@ async function publishContent(uploadItem: any) {
     const isPermanentFailure =
       classified.category === 'NON_RETRYABLE' || currentRetries >= maxRetries;
 
-    await supabase.from("scheduled_uploads").update({ 
+    await owned(supabase.from("scheduled_uploads").update({
       status: isPermanentFailure ? "failed" : "queued",
       last_error: err.message,
       retry_count: currentRetries + 1
-    }).eq("id", uploadItem.id);
+    }).eq("id", uploadItem.id), ownerId);
 
     // A permanently failed row can also be the last one for its video:
     // send the batched Telegram summary once every sibling row is terminal.
@@ -1638,7 +1752,7 @@ async function publishContent(uploadItem: any) {
     }
 
     if (uploadItem.content_id && isPermanentFailure) {
-      await supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id);
+      await owned(supabase.from("contents").update({ status: "failed" }).eq("id", uploadItem.content_id), ownerId);
     }
   }
 }
@@ -1859,13 +1973,13 @@ async function getValidTikTokAccessToken(account: TikTokAccountRow): Promise<str
   // again. Keep refresh_token intact if TikTok didn't return a new one.
   // P1 (C3): re-encrypt before storing.
   if (supabase) {
-    await supabase.from('connected_accounts').update({
+    await owned(supabase.from('connected_accounts').update({
       access_token: encryptTokenValue(refreshData.access_token),
       refresh_token: encryptTokenValue(refreshData.refresh_token || refreshToken),
       expires_at: refreshData.expires_in
         ? new Date(Date.now() + refreshData.expires_in * 1000).toISOString()
         : account.expires_at,
-    }).eq('id', account.id);
+    }).eq('id', account.id), await getOwnerId());
   }
   return refreshData.access_token as string;
 }
@@ -2106,10 +2220,10 @@ async function publishToTikTok(item: any) {
   }
 
   // 2. Load the connected TikTok account and refresh the token if needed.
-  const { data: account, error: accErr } = await supabase
+  const { data: account, error: accErr } = await owned(supabase
     .from('connected_accounts')
     .select('id, platform, access_token, refresh_token, expires_at, external_id')
-    .eq('id', item.account_id)
+    .eq('id', item.account_id), (item as any).user_id ?? (await getOwnerId()))
     .single();
   if (accErr || !account) throw new Error('TikTok account not found');
   if (account.platform !== 'tiktok') {
@@ -2350,10 +2464,10 @@ async function publishToInstagram(item: any) {
   const resolvedVideoUrl = await resolvePublishVideoUrl(videoUrl);
 
   // 2. Load the connected Instagram account.
-  const { data: account, error: accErr } = await supabase
+  const { data: account, error: accErr } = await owned(supabase
     .from('connected_accounts')
     .select('id, platform, access_token, external_id, expires_at')
-    .eq('id', item.account_id)
+    .eq('id', item.account_id), (item as any).user_id ?? (await getOwnerId()))
     .single();
   if (accErr || !account) throw new Error('Instagram account not found');
   if (account.platform !== 'instagram') {
@@ -2572,10 +2686,10 @@ async function publishToFacebookReels(item: any) {
   }
 
   // 2. Load the connected Facebook Reels account (Page ID + Page access token)
-  const { data: account, error: accErr } = await supabase
+  const { data: account, error: accErr } = await owned(supabase
     .from('connected_accounts')
     .select('id, platform, access_token, external_id, expires_at')
-    .eq('id', item.account_id)
+    .eq('id', item.account_id), (item as any).user_id ?? (await getOwnerId()))
     .single();
   if (accErr || !account) throw new Error('Facebook Reels account not found');
   if (account.platform !== 'facebook_reels') {
@@ -2911,6 +3025,7 @@ setInterval(processScheduledUploads, SCHEDULER_INTERVAL);
 app.get("/api/analytics/overview", async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
+        const ownerId = await ownerIdForReq(req);
         const { platform } = req.query;
         let query = supabase.from("platform_analytics_snapshots").select("*").order("created_at", { ascending: false });
         
@@ -2918,7 +3033,7 @@ app.get("/api/analytics/overview", async (req, res) => {
             query = query.eq("platform", platform);
         }
 
-        const { data, error } = await query;
+        const { data, error } = await owned(query, ownerId);
         if (error) {
             if (error.code === '42P01' || error.code === 'PGRST205') {
                 return res.json({ 
@@ -2979,6 +3094,7 @@ app.get("/api/analytics/overview", async (req, res) => {
 app.get("/api/analytics/content", async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
+        const ownerId = await ownerIdForReq(req);
         const { platform } = req.query;
         let query = supabase.from("content_platform_analytics").select("*").order("posted_at", { ascending: false });
         
@@ -2986,7 +3102,7 @@ app.get("/api/analytics/content", async (req, res) => {
             query = query.eq("platform", platform);
         }
 
-        const { data, error } = await query;
+        const { data, error } = await owned(query, ownerId);
         if (error) {
             if (error.code === '42P01' || error.code === 'PGRST205') {
                 return res.json([]);
@@ -3003,7 +3119,8 @@ app.get("/api/analytics/content", async (req, res) => {
 app.get("/api/analytics/platform-breakdown", async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
-        const { data, error } = await supabase.from("platform_analytics_snapshots").select("*").order("created_at", { ascending: false });
+        const ownerId = await ownerIdForReq(req);
+        const { data, error } = await owned(supabase.from("platform_analytics_snapshots").select("*").order("created_at", { ascending: false }), ownerId);
         if (error) throw error;
 
         const latestSnapshots: Record<string, any> = {};
@@ -3023,6 +3140,7 @@ app.get("/api/analytics/platform-breakdown", async (req, res) => {
 app.get("/api/analytics/top-content", async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
+        const ownerId = await ownerIdForReq(req);
         const { limit = 5, platform } = req.query;
         let query = supabase.from("content_platform_analytics").select("*").order("views", { ascending: false }).limit(Number(limit));
         
@@ -3030,7 +3148,7 @@ app.get("/api/analytics/top-content", async (req, res) => {
             query = query.eq("platform", platform);
         }
 
-        const { data, error } = await query;
+        const { data, error } = await owned(query, ownerId);
         if (error) throw error;
         res.json(data);
     } catch (e: any) {
@@ -3041,7 +3159,8 @@ app.get("/api/analytics/top-content", async (req, res) => {
 app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase offline" });
     try {
-        const { data: accounts } = await supabase.from("connected_accounts").select("*").eq("status", "active");
+        const ownerId = await ownerIdForReq(req);
+        const { data: accounts } = await owned(supabase.from("connected_accounts").select("*").eq("status", "active"), ownerId);
         
         if (!accounts || accounts.length === 0) {
             return res.json({ message: "No active accounts connected", refreshed: 0 });
@@ -3074,6 +3193,7 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                         await supabase.from("platform_analytics_snapshots").insert({
                             platform: 'youtube',
                             account_id: account.id,
+                            user_id: ownerId,
                             total_views: parseInt(channel.statistics?.viewCount || '0'),
                             total_followers: parseInt(channel.statistics?.subscriberCount || '0'),
                             data_status: 'real'
@@ -3096,6 +3216,7 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                                    await supabase.from("content_platform_analytics").upsert({
                                        platform: 'youtube',
                                        account_id: account.id,
+                                       user_id: ownerId,
                                        external_content_id: video.id,
                                        title: video.snippet?.title,
                                        thumbnail_url: video.snippet?.thumbnails?.medium?.url,
@@ -3119,18 +3240,19 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                         console.warn(`[YouTube] Quota limited for account ${account.id}. Using stale snapshot.`);
                         
                         // Try to get the latest successful snapshot to mark as stale
-                        const { data: lastSnap } = await supabase
+                        const { data: lastSnap } = await owned(supabase
                             .from("platform_analytics_snapshots")
                             .select("*")
                             .eq("account_id", account.id)
                             .eq("data_status", "real")
                             .order("created_at", { ascending: false })
-                            .limit(1);
+                            .limit(1), ownerId);
                         
                         if (lastSnap && lastSnap[0]) {
                             await supabase.from("platform_analytics_snapshots").insert({
                                 platform: 'youtube',
                                 account_id: account.id,
+                                user_id: ownerId,
                                 total_views: lastSnap[0].total_views,
                                 total_followers: lastSnap[0].total_followers,
                                 total_likes: lastSnap[0].total_likes,
@@ -3145,6 +3267,7 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                             await supabase.from("platform_analytics_snapshots").insert({
                                 platform: 'youtube',
                                 account_id: account.id,
+                                user_id: ownerId,
                                 total_views: 0,
                                 total_followers: 0,
                                 data_status: 'quota_limited'
@@ -3178,10 +3301,11 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
 app.get("/api/scheduled-uploads", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    const { data, error } = await supabase
+    const ownerId = await ownerIdForReq(req);
+    const { data, error } = await owned(supabase
       .from("scheduled_uploads")
       .select("*")
-      .order("scheduled_at", { ascending: true });
+      .order("scheduled_at", { ascending: true }), ownerId);
     
     if (error) {
       if (error.code === '42P01' || error.code === 'PGRST205') {
@@ -3202,8 +3326,12 @@ app.post("/api/scheduled-uploads", async (req, res) => {
   if (!isValidIsoDate(req.body?.scheduled_at)) {
     return res.status(400).json({ error: "Invalid scheduled_at", code: "INVALID_SCHEDULED_AT" });
   }
+  const ownerId = await ownerIdForReq(req);
   try {
-    const { data, error } = await supabase.from("scheduled_uploads").insert(req.body).select().single();
+    // P2: the client must not choose the owner — strip any user_id it
+    // sends and stamp the session owner instead.
+    const { user_id: _ignoredUserId, ...row } = (req.body || {}) as Record<string, any>;
+    const { data, error } = await supabase.from("scheduled_uploads").insert({ ...row, user_id: ownerId }).select().single();
     if (error) throw error;
     res.json(data);
   } catch (e: any) {
@@ -3387,10 +3515,11 @@ async function deleteVideoObjectByUrl(videoUrl: string): Promise<void> {
 // success path and the permanent-failure path.
 async function handleVideoTerminalState(videoUrl: unknown): Promise<void> {
   if (!supabase || typeof videoUrl !== "string" || !videoUrl) return;
-  const { data, error } = await supabase
+  const ownerId = await getOwnerId();
+  const { data, error } = await owned(supabase
     .from("scheduled_uploads")
     .select("id, platform, account_id, title, status, publish_result, last_error")
-    .eq("video_url", videoUrl);
+    .eq("video_url", videoUrl), ownerId);
   if (error) {
     console.error("[PUBLISH] Terminal-state check failed:", error.message);
     return;
@@ -3559,7 +3688,10 @@ app.patch("/api/scheduled-uploads/:id", async (req, res) => {
     return res.status(400).json({ error: "Invalid scheduled_at", code: "INVALID_SCHEDULED_AT" });
   }
   try {
-    const { data, error } = await supabase.from("scheduled_uploads").update(req.body).eq("id", req.params.id).select().single();
+    const ownerId = await ownerIdForReq(req);
+    // P2: never let the client overwrite user_id through a raw-body update.
+    const { user_id: _ignoredUserId, ...row } = (req.body || {}) as Record<string, any>;
+    const { data, error } = await owned(supabase.from("scheduled_uploads").update(row).eq("id", req.params.id), ownerId).select().single();
     if (error) throw error;
     res.json(data);
   } catch (e: any) {
@@ -3570,7 +3702,8 @@ app.patch("/api/scheduled-uploads/:id", async (req, res) => {
 app.post("/api/scheduled-uploads/:id/publish-now", strictLimiter, async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    const { data: upload, error } = await supabase.from("scheduled_uploads").select("*").eq("id", req.params.id).single();
+    const ownerId = await ownerIdForReq(req);
+    const { data: upload, error } = await owned(supabase.from("scheduled_uploads").select("*").eq("id", req.params.id), ownerId).single();
     if (error || !upload) return res.status(404).json({ error: "Upload not found" });
 
     // Trigger publish immediately in background, serialized through the
@@ -3596,17 +3729,18 @@ app.post("/api/scheduled-uploads/:id/publish-now", strictLimiter, async (req, re
 app.delete("/api/scheduled-uploads/:id", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
+    const ownerId = await ownerIdForReq(req);
     // Block deletion only while ACTIVELY uploading, to avoid orphaned state.
     // A stale 'uploading' row (orphaned by a dead machine) IS deletable —
     // that is how the user clears stuck rows from the queue (mass delete).
     // Published/failed/queued rows can be safely removed from the web app
     // queue — this does NOT unpublish anything from YouTube/TikTok/IG.
-    const { data: current } = await supabase.from("scheduled_uploads").select("id, status, scheduled_at").eq("id", req.params.id).single();
+    const { data: current } = await owned(supabase.from("scheduled_uploads").select("id, status, scheduled_at").eq("id", req.params.id), ownerId).single();
     if (current?.status === 'uploading' && !isStaleUploadRow(current)) {
       return res.status(400).json({ error: "Cannot remove while upload is in progress. Please wait until it completes or fails." });
     }
 
-    const { error } = await supabase.from("scheduled_uploads").delete().eq("id", req.params.id);
+    const { error } = await owned(supabase.from("scheduled_uploads").delete().eq("id", req.params.id), ownerId);
     if (error) throw error;
     res.json({ success: true });
   } catch (e: any) {
@@ -3702,10 +3836,11 @@ function isHttpsUrl(val: unknown): boolean {
 app.get("/api/v1/accounts", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    const { data, error } = await supabase
+    const ownerId = await getOwnerId();
+    const { data, error } = await owned(supabase
       .from("connected_accounts")
       .select("id, platform, account_name, status")
-      .order("platform", { ascending: true });
+      .order("platform", { ascending: true }), ownerId);
     if (error) throw error;
     res.json(data || []);
   } catch (e: any) {
@@ -3754,7 +3889,7 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
   let targets: { id: string; platform: string }[] = [];
   try {
     if (accountsParam === "all") {
-      const { data, error } = await supabase.from("connected_accounts").select("id, platform").eq("status", "active");
+      const { data, error } = await owned(supabase.from("connected_accounts").select("id, platform").eq("status", "active"), await getOwnerId());
       if (error) throw error;
       targets = (data || []) as any;
     } else if (Array.isArray(accountsParam) && accountsParam.length > 0) {
@@ -3762,7 +3897,7 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
       if (ids.length === 0) {
         return res.status(400).json({ error: "accounts must be an array of account IDs or 'all'", code: "INVALID_ACCOUNTS" });
       }
-      const { data, error } = await supabase.from("connected_accounts").select("id, platform, status").in("id", ids);
+      const { data, error } = await owned(supabase.from("connected_accounts").select("id, platform, status").in("id", ids), await getOwnerId());
       if (error) throw error;
       const found = new Map(((data || []) as any[]).map((a: any) => [a.id, a]));
       const missing = ids.filter((id: string) => !found.has(id));
@@ -3852,6 +3987,7 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
         schedule_date: firstSlot.slice(0, 10),
         schedule_time: firstSlot.slice(11, 16),
         visibility: "public",
+        user_id: await getOwnerId(),
       })
       .select("id")
       .single();
@@ -3872,9 +4008,11 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
     // 1-minute scheduler through tryStartPublish() — nothing is fired
     // here.
     const staggerOn = await getStaggerEnabled();
+    const ownerId = await getOwnerId();
     const rows = targets.map((t, idx) => ({
       account_id: t.id,
       platform: t.platform,
+      user_id: ownerId,
       video_url: videoUrl,
       title,
       description,
@@ -3890,6 +4028,9 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
     }));
     const { data: inserted, error } = await supabase.from("scheduled_uploads").insert(rows).select();
     if (error) throw error;
+
+    // P2: audit mutating API-key calls (publish is the highest-value one).
+    await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "api.publish", "scheduled_upload", null, { mode, accounts: targets.length, rows: (inserted as any[])?.length ?? 0 });
 
     res.json({
       rows: (inserted as any[]).map((r: any) => ({
@@ -3909,10 +4050,11 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
 app.get("/api/v1/uploads/:id", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    const { data, error } = await supabase
+    const ownerId = await getOwnerId();
+    const { data, error } = await owned(supabase
       .from("scheduled_uploads")
       .select("id, platform, account_id, status, retry_count, last_error, publish_result")
-      .eq("id", req.params.id)
+      .eq("id", req.params.id), ownerId)
       .single();
     if (error || !data) return res.status(404).json({ error: "Upload not found" });
     res.json(data);
@@ -3930,10 +4072,11 @@ app.get("/api/v1/uploads/:id", async (req, res) => {
 app.post("/api/v1/uploads/:id/mark-published", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    const { data: current, error: fetchErr } = await supabase
+    const ownerId = await getOwnerId();
+    const { data: current, error: fetchErr } = await owned(supabase
       .from("scheduled_uploads")
       .select("id, platform, account_id, status, video_url")
-      .eq("id", req.params.id)
+      .eq("id", req.params.id), ownerId)
       .single();
     if (fetchErr || !current) return res.status(404).json({ error: "Upload not found" });
     if (current.status === "published") {
@@ -3942,14 +4085,15 @@ app.post("/api/v1/uploads/:id/mark-published", async (req, res) => {
     const body: any = req.body || {};
     const result: any = { ...(body.publish_result || {}), status: "PUBLISHED", source: "manual-mark" };
     if (typeof body.note === "string" && body.note) result.note = body.note;
-    const { data, error } = await supabase
+    const { data, error } = await owned(supabase
       .from("scheduled_uploads")
       .update({ status: "published", publish_result: result, last_error: null })
-      .eq("id", req.params.id)
+      .eq("id", req.params.id), ownerId)
       .select("id, platform, account_id, status, retry_count, last_error, publish_result")
       .single();
     if (error) throw error;
     console.log(`[API v1] mark-published ${req.params.id} (${current.platform}) — recorded without re-posting.`);
+    await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "api.mark_published", "scheduled_upload", req.params.id, { platform: current.platform });
     // Terminal-state handler (Telegram summary / auto-delete check). For a
     // manually-marked row the siblings decide whether anything fires.
     await handleVideoTerminalState(current.video_url).catch((e: any) =>
@@ -3967,11 +4111,12 @@ app.post("/api/v1/uploads/:id/mark-published", async (req, res) => {
 app.get("/api/v1/queue", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    const { data, error } = await supabase
+    const ownerId = await getOwnerId();
+    const { data, error } = await owned(supabase
       .from("scheduled_uploads")
       .select("id, platform, account_id, title, description, scheduled_at, status")
       .in("status", ["queued", "uploading"])
-      .order("scheduled_at", { ascending: true });
+      .order("scheduled_at", { ascending: true }), ownerId);
     if (error) throw error;
     res.json(data || []);
   } catch (e: any) {
@@ -3987,22 +4132,24 @@ app.patch("/api/v1/uploads/:id", async (req, res) => {
     return res.status(400).json({ error: "Invalid scheduled_at", code: "INVALID_SCHEDULED_AT" });
   }
   try {
-    const { data: current, error: fetchErr } = await supabase
+    const ownerId = await getOwnerId();
+    const { data: current, error: fetchErr } = await owned(supabase
       .from("scheduled_uploads")
       .select("id, status")
-      .eq("id", req.params.id)
+      .eq("id", req.params.id), ownerId)
       .single();
     if (fetchErr || !current) return res.status(404).json({ error: "Upload not found" });
     if (current.status !== "queued") {
       return res.status(400).json({ error: `Cannot reschedule a ${current.status} upload`, code: "ROW_NOT_QUEUED" });
     }
-    const { data, error } = await supabase
+    const { data, error } = await owned(supabase
       .from("scheduled_uploads")
       .update({ scheduled_at: req.body.scheduled_at })
-      .eq("id", req.params.id)
+      .eq("id", req.params.id), ownerId)
       .select("id, platform, account_id, status, retry_count, last_error, publish_result")
       .single();
     if (error) throw error;
+    await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "api.reschedule", "scheduled_upload", req.params.id, { scheduled_at: req.body.scheduled_at });
     res.json(data);
   } catch (e: any) {
     res.status(500).json({ error: e.message });
@@ -4017,10 +4164,11 @@ app.patch("/api/v1/uploads/:id", async (req, res) => {
 app.delete("/api/v1/uploads/:id", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    const { data: current, error: fetchErr } = await supabase
+    const ownerId = await getOwnerId();
+    const { data: current, error: fetchErr } = await owned(supabase
       .from("scheduled_uploads")
       .select("id, status, scheduled_at")
-      .eq("id", req.params.id)
+      .eq("id", req.params.id), ownerId)
       .single();
     if (fetchErr || !current) return res.status(404).json({ error: "Upload not found" });
     if (current.status === "uploading" && !isStaleUploadRow(current)) {
@@ -4029,8 +4177,9 @@ app.delete("/api/v1/uploads/:id", async (req, res) => {
     if (current.status !== "queued" && current.status !== "uploading") {
       return res.status(400).json({ error: `Cannot cancel a ${current.status} upload`, code: "ROW_NOT_QUEUED" });
     }
-    const { error } = await supabase.from("scheduled_uploads").delete().eq("id", req.params.id);
+    const { error } = await owned(supabase.from("scheduled_uploads").delete().eq("id", req.params.id), ownerId);
     if (error) throw error;
+    await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "api.delete_upload", "scheduled_upload", req.params.id, { platform: current.platform });
     res.json({ success: true });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
@@ -4164,6 +4313,7 @@ app.get("/api/auth/google/callback", async (req, res) => {
     console.log("Upserting into connected_accounts...");
     const { error } = await supabase.from("connected_accounts").upsert({
       platform: "youtube",
+      user_id: await getOwnerId(),
       account_name: userInfo.name || userInfo.email || userInfo.id,
       access_token: encryptTokenValue(tokens.access_token),
       refresh_token: encryptTokenValue(tokens.refresh_token), // May be undefined if already consented but prompt=consent should fix it
@@ -4178,6 +4328,7 @@ app.get("/api/auth/google/callback", async (req, res) => {
     }
 
     console.log("OAuth Callback successful. Sending success script.");
+    await logAudit({ userId: await getOwnerId(), ip: auditActor(req).ip }, "account.connect", "connected_account", null, { platform: "youtube", account_name: userInfo.name || userInfo.email || userInfo.id });
 
     res.send(`
       <html>
@@ -4239,10 +4390,10 @@ app.get("/api/auth/google/callback", async (req, res) => {
 async function getAuthenticatedYoutube(accountId: string) {
   if (!supabase) throw new Error("Supabase is not initialized");
 
-  const { data: account, error } = await supabase
+  const { data: account, error } = await owned(supabase
     .from("connected_accounts")
     .select("*")
-    .eq("id", accountId)
+    .eq("id", accountId), await getOwnerId())
     .single();
 
   if (error || !account) throw new Error("Account not found");
@@ -4268,7 +4419,7 @@ async function getAuthenticatedYoutube(accountId: string) {
     if (newTokens.refresh_token) updates.refresh_token = encryptTokenValue(newTokens.refresh_token); // P1 (C3)
 
     if (Object.keys(updates).length > 0) {
-      await supabase.from("connected_accounts").update(updates).eq("id", accountId);
+      await owned(supabase.from("connected_accounts").update(updates).eq("id", accountId), await getOwnerId());
     }
   });
 
@@ -4278,10 +4429,10 @@ async function getAuthenticatedYoutube(accountId: string) {
 async function getAuthenticatedYoutubeAnalytics(accountId: string) {
     if (!supabase) throw new Error("Supabase is not initialized");
 
-  const { data: account, error } = await supabase
+  const { data: account, error } = await owned(supabase
     .from("connected_accounts")
     .select("*")
-    .eq("id", accountId)
+    .eq("id", accountId), await getOwnerId())
     .single();
 
   if (error || !account) throw new Error("Account not found");
@@ -4307,8 +4458,10 @@ app.delete("/api/youtube/disconnect/:id", async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase not configured" });
     const { id } = req.params;
     try {
-        const { error } = await supabase.from("connected_accounts").delete().eq("id", id);
+        const ownerId = await ownerIdForReq(req);
+        const { error } = await owned(supabase.from("connected_accounts").delete().eq("id", id), ownerId);
         if (error) throw error;
+        await logAudit(auditActor(req), "account.disconnect", "connected_account", id, { platform: "youtube" });
         res.json({ success: true });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
@@ -4402,12 +4555,12 @@ app.get("/api/youtube/analytics/:id", async (req, res) => {
         }
 
         // Quota safety gate: If snapshots indicate quota_limited, or tracker is high
-        const { data: snap } = await supabase
+        const { data: snap } = await owned(supabase
             .from("platform_analytics_snapshots")
             .select("data_status")
             .eq("account_id", req.params.id)
             .order("created_at", { ascending: false })
-            .limit(1);
+            .limit(1), await getOwnerId());
         
         if (snap?.[0]?.data_status === 'quota_limited' || !isQuotaSafe()) {
             console.warn(`[YouTube] Analytics request rejected due to Quota Limited state for ${req.params.id}`);
@@ -4500,10 +4653,11 @@ app.get("/api/youtube/analytics/overview/:id", async (req, res) => {
         // 3. Save snapshot to Supabase (optional, once per day per user ideally)
         if (supabase) {
            try {
-              const { data: accounts } = await supabase.from('connected_accounts').select('id').eq('id', req.params.id);
+              const { data: accounts } = await owned(supabase.from('connected_accounts').select('id').eq('id', req.params.id), await getOwnerId());
               if (accounts?.length) {
                  await supabase.from('analytics_snapshots').upsert({
                     account_id: req.params.id,
+                    user_id: await getOwnerId(),
                     platform: 'youtube',
                     total_views: parseInt(channel.statistics?.viewCount || '0'),
                     total_watch_time: 0, // Need reports for this
@@ -4621,6 +4775,7 @@ app.post("/api/youtube/upload", strictLimiter, upload.single("video"), async (re
     return res.status(503).json({ error: "System partially offline: Supabase or Google OAuth not configured" });
   }
   const { title, description, tags, visibility, accountId, contentId } = req.body;
+  const ownerId = await getOwnerId();
   const videoFile = req.file;
 
   if (!videoFile) {
@@ -4629,10 +4784,10 @@ app.post("/api/youtube/upload", strictLimiter, upload.single("video"), async (re
 
   try {
     // 1. Get tokens for the account
-    const { data: account, error: accError } = await supabase
+    const { data: account, error: accError } = await owned(supabase
       .from("connected_accounts")
       .select("*")
-      .eq("id", accountId)
+      .eq("id", accountId), ownerId)
       .single();
 
     if (accError || !account) throw new Error("Account not found");
@@ -4659,7 +4814,7 @@ app.post("/api/youtube/upload", strictLimiter, upload.single("video"), async (re
       if (newTokens.refresh_token) updates.refresh_token = encryptTokenValue(newTokens.refresh_token); // P1 (C3)
 
       if (Object.keys(updates).length > 0) {
-        await supabase.from("connected_accounts").update(updates).eq("id", accountId);
+        await owned(supabase.from("connected_accounts").update(updates).eq("id", accountId), ownerId);
       }
     });
 
@@ -4688,6 +4843,7 @@ app.post("/api/youtube/upload", strictLimiter, upload.single("video"), async (re
     // 5. Log success
     await supabase.from("upload_logs").insert({
       content_id: contentId,
+      user_id: ownerId,
       platform: "youtube",
       status: "posted",
       message: "Successfully uploaded to YouTube Shorts",
@@ -4696,7 +4852,7 @@ app.post("/api/youtube/upload", strictLimiter, upload.single("video"), async (re
     });
 
     // 6. Update content status
-    await supabase.from("contents").update({ status: "posted" }).eq("id", contentId);
+    await owned(supabase.from("contents").update({ status: "posted" }).eq("id", contentId), ownerId);
 
     // Cleanup
     fs.unlinkSync(videoFile.path);
@@ -4708,12 +4864,13 @@ app.post("/api/youtube/upload", strictLimiter, upload.single("video"), async (re
     // Log failure
     await supabase.from("upload_logs").insert({
       content_id: contentId,
+      user_id: ownerId,
       platform: "youtube",
       status: "failed",
       message: error.message || "Unknown upload error"
     });
 
-    await supabase.from("contents").update({ status: "failed" }).eq("id", contentId);
+    await owned(supabase.from("contents").update({ status: "failed" }).eq("id", contentId), ownerId);
 
     if (videoFile) fs.unlinkSync(videoFile.path);
     res.status(500).json({ error: error.message });
@@ -4725,17 +4882,18 @@ app.post("/api/scheduler/run", strictLimiter, async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Supabase not initialized" });
 
   try {
+    const ownerId = await ownerIdForReq(req);
     console.log("Scheduler triggered manually...");
     const now = new Date();
     const today = now.toISOString().split('T')[0];
     const time = now.toTimeString().split(' ')[0].substring(0, 5);
 
     // Find scheduled content that should be posted
-    const { data: pending, error } = await supabase
+    const { data: pending, error } = await owned(supabase
       .from("contents")
       .select("*")
       .eq("status", "scheduled")
-      .lte("schedule_date", today);
+      .lte("schedule_date", today), ownerId);
 
     if (error) throw error;
 
@@ -4748,7 +4906,7 @@ app.post("/api/scheduler/run", strictLimiter, async (req, res) => {
 
     for (const content of toProcess) {
       // Find the YouTube account for this content (e.g. first one for now or a mapping if implemented)
-      const { data: accounts } = await supabase.from("connected_accounts").select("*").eq("platform", "youtube").eq("status", "active");
+      const { data: accounts } = await owned(supabase.from("connected_accounts").select("*").eq("platform", "youtube").eq("status", "active"), ownerId);
       const account = accounts?.[0];
 
       if (!account) {
@@ -4759,7 +4917,7 @@ app.post("/api/scheduler/run", strictLimiter, async (req, res) => {
       console.log(`Processing content: ${content.title} for account: ${account.account_name}`);
 
       try {
-        await supabase.from("contents").update({ status: "processing" }).eq("id", content.id);
+        await owned(supabase.from("contents").update({ status: "processing" }).eq("id", content.id), ownerId);
         
         // This is a simplified version of the upload logic inside the scheduler. 
         // In a real production app, you might want to handle this as a separate worker task.
@@ -4768,12 +4926,13 @@ app.post("/api/scheduler/run", strictLimiter, async (req, res) => {
         
         await supabase.from("upload_logs").insert({
           content_id: content.id,
+          user_id: ownerId,
           platform: "youtube",
           status: "failed",
           message: "Auto-scheduler requires the video file to be stored. Please use manual upload for now or integrate with a storage bucket."
         });
 
-        await supabase.from("contents").update({ status: "failed" }).eq("id", content.id);
+        await owned(supabase.from("contents").update({ status: "failed" }).eq("id", content.id), ownerId);
       } catch (err: any) {
         console.error(`Scheduler error for content ${content.id}:`, err);
       }
@@ -4887,22 +5046,23 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
         }
 
         // Clean up bad TikTok rows from previous schema/test data
-        const cleanupNullToken = await supabase
+        const cleanupNullToken = await owned(supabase
             .from("connected_accounts")
             .delete()
             .eq("platform", "tiktok")
-            .is("access_token", null);
+            .is("access_token", null), await getOwnerId());
         console.log("TikTok cleanup (null access_token) result:", cleanupNullToken);
 
-        const cleanupPlaceholder = await supabase
+        const cleanupPlaceholder = await owned(supabase
             .from("connected_accounts")
             .delete()
             .eq("platform", "tiktok")
-            .eq("account_name", "@creator_tiktok");
+            .eq("account_name", "@creator_tiktok"), await getOwnerId());
         console.log("TikTok cleanup (@creator_tiktok) result:", cleanupPlaceholder);
 
         const upsertResult = await supabase.from("connected_accounts").upsert({
             platform: "tiktok",
+            user_id: await getOwnerId(),
             account_name: user.display_name || "TikTok Account",
             // P1 (C3): encrypted at rest (AES-256-GCM).
             access_token: encryptTokenValue(tokenData.access_token),
@@ -4918,6 +5078,7 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
         }
         console.log("TikTok Supabase upsert result:", upsertResult);
 
+        await logAudit({ userId: await getOwnerId(), ip: auditActor(req).ip }, "account.connect", "connected_account", null, { platform: "tiktok", account_name: user.display_name || "TikTok Account" });
         res.redirect("/app/accounts?success=tiktok_connected");
     } catch (e) {
         console.error("TikTok Auth Error:", e);
@@ -5149,16 +5310,17 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
         }
 
         // Clean up any placeholder rows
-        await supabase
+        await owned(supabase
             .from("connected_accounts")
             .delete()
             .eq("platform", "instagram")
-            .is("access_token", null);
+            .is("access_token", null), await getOwnerId());
 
         // Use only columns that exist in connected_accounts (matching YouTube/TikTok schema):
         // platform, account_name, access_token, refresh_token, expires_at, status, external_id
         const upsertPayload = {
             platform: "instagram",
+            user_id: await getOwnerId(),
             account_name: `@${igUsername}`,
             access_token: encryptTokenValue(accessToken), // P1 (C3): encrypted at rest (AES-256-GCM)
             refresh_token: encryptTokenValue(null), // Meta long-lived tokens don't use refresh_token; they get refreshed via endpoint
@@ -5184,6 +5346,7 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
         }
 
         console.log("[Instagram] Account saved successfully");
+        await logAudit({ userId: await getOwnerId(), ip: auditActor(req).ip }, "account.connect", "connected_account", null, { platform: "instagram", account_name: `@${igUsername}` });
         res.redirect("/app/accounts?success=instagram_connected");
     } catch (e: any) {
         console.error("[Instagram] Auth Error:", e);
@@ -5197,10 +5360,11 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
     if (!supabase) return res.status(503).json({ error: "Supabase not initialized" });
 
     try {
-        const { data: account, error } = await supabase
+        const ownerId = await ownerIdForReq(req);
+        const { data: account, error } = await owned(supabase
             .from("connected_accounts")
             .select("*")
-            .eq("platform", "instagram")
+            .eq("platform", "instagram"), ownerId)
             .single();
 
         if (error || !account) {
@@ -5222,10 +5386,10 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
 
         if (isExpired) {
             // Token is expired, user must re-authenticate
-            await supabase
+            await owned(supabase
                 .from("connected_accounts")
                 .update({ status: "expired" })
-                .eq("id", account.id);
+                .eq("id", account.id), ownerId);
             return res.status(401).json({ error: "Token expired. Please reconnect your Instagram account.", needsReconnect: true });
         }
 
@@ -5243,23 +5407,23 @@ app.post("/api/auth/instagram/refresh", async (req, res) => {
         if (refreshData.error || !refreshData.access_token) {
             console.error("[Instagram] Token refresh failed:", refreshData.error);
             // Mark as expired if refresh fails
-            await supabase
+            await owned(supabase
                 .from("connected_accounts")
                 .update({ status: "expired" })
-                .eq("id", account.id);
+                .eq("id", account.id), ownerId);
             return res.status(401).json({ error: "Token refresh failed. Please reconnect.", needsReconnect: true });
         }
 
         // Update the token
         const newExpiresIn = refreshData.expires_in || 5184000;
-        await supabase
+        await owned(supabase
             .from("connected_accounts")
             .update({
                 access_token: encryptTokenValue(refreshData.access_token), // P1 (C3)
                 expires_at: new Date(Date.now() + newExpiresIn * 1000).toISOString(),
                 status: "active",
             })
-            .eq("id", account.id);
+            .eq("id", account.id), ownerId);
 
         console.log("[Instagram] Token refreshed successfully, new expiry:", newExpiresIn, "seconds");
         res.json({ success: true, expiresIn: newExpiresIn });
@@ -5461,14 +5625,15 @@ async function saveFacebookReelsAccount(
 
     // Clean up old placeholder rows that never finalized a token. Keeps
     // the table tidy if the user retries OAuth multiple times.
-    await supabase
+    await owned(supabase
         .from("connected_accounts")
         .delete()
         .eq("platform", "facebook_reels")
-        .is("access_token", null);
+        .is("access_token", null), await getOwnerId());
 
     const upsertPayload = {
         platform: "facebook_reels",
+        user_id: await getOwnerId(),
         account_name: pageName,
         access_token: encryptTokenValue(pageAccessToken), // P1 (C3): encrypted at rest (AES-256-GCM)
         refresh_token: encryptTokenValue(null),
@@ -5490,6 +5655,9 @@ async function saveFacebookReelsAccount(
         );
     }
 
+    // P2: audit the connect here (not in the callback) so both the
+    // single-Page auto-connect and the multi-Page selection flow log it.
+    await logAudit({ userId: await getOwnerId(), ip: null }, "account.connect", "connected_account", null, { platform: "facebook_reels", account_name: pageName });
     return { pageId, pageName };
 }
 
@@ -5795,12 +5963,13 @@ function toSafeAccount(row: any) {
 app.get("/api/app-data", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
+    const ownerId = await ownerIdForReq(req);
     const [contentsRes, accountsRes, trendsRes, analyticsRes, logsRes] = await Promise.all([
-      supabase.from("contents").select("*").order("created_at", { ascending: false }),
-      supabase.from("connected_accounts").select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token"),
-      supabase.from("trend_ideas").select("*").order("created_at", { ascending: false }),
-      supabase.from("content_analytics").select("*"),
-      supabase.from("upload_logs").select("*").order("created_at", { ascending: false }).limit(50),
+      owned(supabase.from("contents").select("*").order("created_at", { ascending: false }), ownerId),
+      owned(supabase.from("connected_accounts").select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token"), ownerId),
+      owned(supabase.from("trend_ideas").select("*").order("created_at", { ascending: false }), ownerId),
+      owned(supabase.from("content_analytics").select("*"), ownerId),
+      owned(supabase.from("upload_logs").select("*").order("created_at", { ascending: false }).limit(50), ownerId),
     ]);
     for (const r of [contentsRes, accountsRes, trendsRes, analyticsRes, logsRes]) {
       if (r.error) throw r.error;
@@ -5836,8 +6005,10 @@ function pickContentFields(body: any): Record<string, any> {
 app.post("/api/contents", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
+    const ownerId = await ownerIdForReq(req);
     const payload = pickContentFields(req.body);
     if (!payload.status) payload.status = "scheduled";
+    payload.user_id = ownerId; // P2: stamp the owner (pickContentFields never accepts user_id from the client)
     const { data, error } = await supabase.from("contents").insert(payload).select().single();
     if (error) throw error;
     res.status(201).json(data);
@@ -5850,8 +6021,9 @@ app.post("/api/contents", async (req, res) => {
 app.patch("/api/contents/:id", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
+    const ownerId = await ownerIdForReq(req);
     const payload = pickContentFields(req.body);
-    const { data, error } = await supabase.from("contents").update(payload).eq("id", req.params.id).select().single();
+    const { data, error } = await owned(supabase.from("contents").update(payload).eq("id", req.params.id), ownerId).select().single();
     if (error) throw error;
     res.json(data);
   } catch (e: any) {
@@ -5863,7 +6035,8 @@ app.patch("/api/contents/:id", async (req, res) => {
 app.delete("/api/contents/:id", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
-    const { error } = await supabase.from("contents").delete().eq("id", req.params.id);
+    const ownerId = await ownerIdForReq(req);
+    const { error } = await owned(supabase.from("contents").delete().eq("id", req.params.id), ownerId);
     if (error) throw error;
     res.json({ success: true });
   } catch (e: any) {
@@ -5877,11 +6050,13 @@ app.delete("/api/contents/:id", async (req, res) => {
 app.post("/api/upload-logs", async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   try {
+    const ownerId = await ownerIdForReq(req);
     const body: any = req.body || {};
     const payload: Record<string, any> = {};
     for (const f of ["content_id", "platform", "status", "message", "uploaded_video_url", "uploaded_video_id"]) {
       if (Object.prototype.hasOwnProperty.call(body, f)) payload[f] = body[f];
     }
+    payload.user_id = ownerId; // P2: stamp the owner
     const { data, error } = await supabase.from("upload_logs").insert(payload).select().single();
     if (error) throw error;
     res.status(201).json(data);
@@ -5894,9 +6069,10 @@ app.post("/api/upload-logs", async (req, res) => {
 app.get("/api/accounts", async (req, res) => {
     try {
         if (!supabase) return res.json([]);
-        const { data, error } = await supabase
+        const ownerId = await ownerIdForReq(req);
+        const { data, error } = await owned(supabase
           .from("connected_accounts")
-          .select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token");
+          .select("id, platform, account_name, status, external_id, created_at, expires_at, access_token, refresh_token"), ownerId);
         if (error) throw error;
         res.json((data || []).map(toSafeAccount));
     } catch (e) {
@@ -5907,7 +6083,10 @@ app.get("/api/accounts", async (req, res) => {
 app.delete("/api/accounts/:id", async (req, res) => {
     try {
         if (!supabase) return res.status(500).json({ error: "Supabase not initialized" });
-        await supabase.from("connected_accounts").delete().eq("id", req.params.id);
+        const ownerId = await ownerIdForReq(req);
+        const { data: current } = await owned(supabase.from("connected_accounts").select("id, platform").eq("id", req.params.id), ownerId).single();
+        await owned(supabase.from("connected_accounts").delete().eq("id", req.params.id), ownerId);
+        await logAudit(auditActor(req), "account.disconnect", "connected_account", req.params.id, { platform: (current as any)?.platform ?? null });
         res.json({ success: true });
     } catch (e) {
         res.status(500).json({ error: "Failed to delete account" });
