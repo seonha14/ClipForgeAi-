@@ -10,7 +10,7 @@ import BottomNav from './BottomNav';
 import AppFooter from './AppFooter';
 import { motion } from 'motion/react';
 import { Toaster } from 'react-hot-toast';
-import { Zap, Settings as SettingsIcon } from 'lucide-react';
+import { Settings as SettingsIcon } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 
 // Eagerly loaded (lightweight, critical-path pages)
@@ -115,7 +115,7 @@ export default function DashboardLayout() {
               onClick={() => navigate('/app/upload')}
               className="btn-primary cta-glow press-scale flex items-center gap-2"
             >
-              <Zap size={14} className="fill-neo-text" />
+              <img src="/icons/icon-192.png" alt="Uploadin" className="w-5 h-5" />
               <span className="hidden sm:inline">Create Content</span>
             </button>
 

@@ -12,8 +12,7 @@ import {
   Link2,
   Library,
   User,
-  ShieldCheck,
-  Zap
+  ShieldCheck
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { cn } from '../../lib/utils';
@@ -88,7 +87,7 @@ export default function Sidebar() {
                 className="w-10 h-10 bg-brand-yellow border-3 border-neo-border rounded-lg flex items-center justify-center transition-transform group-hover:-translate-y-0.5"
                 style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
               >
-                <Zap className="text-neo-text fill-neo-text" size={20} />
+                <img src="/icons/icon-192.png" alt="Uploadin" className="w-10 h-10 rounded-lg" />
               </div>
               <span className="text-xl font-black tracking-tight text-neo-text">
                 Upload<span className="text-brand-purple">.in</span>
