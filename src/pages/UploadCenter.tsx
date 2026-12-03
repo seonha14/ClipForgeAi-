@@ -78,6 +78,21 @@ interface RepurposeState {
   originalSourcePlatform?: string;
 }
 
+// Display-only file name for a stored media URL. Never render the raw
+// URL: a Supabase signed URL carries a ?token= JWT, and printing it would
+// hand anyone who sees the screen a working download link.
+function fileNameFromUrl(url: string | null): string {
+  if (!url) return 'Video file';
+  let path = url;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    path = url.split(/[?#]/)[0];
+  }
+  const name = decodeURIComponent(path.split('/').filter(Boolean).pop() || '');
+  return name || 'Video file';
+}
+
 export default function UploadCenter() {
   const { addContent, scheduleUpload, linkQueueRowsToContent, accounts } = useStore();
   const location = useLocation();
@@ -549,8 +564,8 @@ export default function UploadCenter() {
                     <p className="text-neo-text font-black break-words mb-1">
                       {formData.title || 'Reused Library Item'}
                     </p>
-                    <p className="text-[11px] text-neo-text/60 font-medium break-all">
-                      {reusedMediaUrl}
+                    <p className="text-[11px] text-neo-text/60 font-medium break-words">
+                      {fileNameFromUrl(reusedMediaUrl)}
                     </p>
                     <button
                       type="button"
