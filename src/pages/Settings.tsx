@@ -15,16 +15,20 @@ import {
   Instagram,
   Facebook,
   Trash2,
-  User
+  User,
+  ShieldCheck
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import toast from 'react-hot-toast';
 import { useStore } from '../store/useStore';
+import { useIsOwner } from '../lib/useIsOwner';
 import { cn } from '../lib/utils';
 
 export default function Settings() {
   const navigate = useNavigate();
   const { accounts, connectPlatform, disconnectAccount, fetchInitialData } = useStore();
+  // Admin card below is owner-only (hidden for non-owner sessions).
+  const isOwner = useIsOwner();
 
   // 10-minute stagger ON/OFF (user 2026-12-03 10:22 WIB) — server-persisted
   // setting in Supabase app_settings. Loaded once here; the switch below
@@ -166,6 +170,33 @@ export default function Settings() {
                  </button>
               </div>
            </div>
+           {/* Admin — same mobile pattern as Profile above: the bottom bar
+               stays at 5 items, so phones reach Admin from here (Settings
+               is one tap away via the header gear). Desktop has the
+               sidebar item. Owner-only: hidden for non-owner sessions. */}
+           {isOwner && (
+           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
+              <div className="flex items-center justify-between gap-6">
+                 <div className="flex items-center gap-4 min-w-0">
+                    <div className="p-3 bg-neo-bg rounded-lg border-2 border-neo-border text-neo-text/70 shrink-0">
+                       <ShieldCheck size={20} />
+                    </div>
+                    <div className="min-w-0">
+                       <h3 className="text-lg font-black text-neo-text">Admin</h3>
+                       <p className="text-xs text-neo-text/60 font-medium">Users, connected accounts and recent activity.</p>
+                    </div>
+                 </div>
+                 <button
+                    type="button"
+                    onClick={() => navigate('/app/admin')}
+                    className="shrink-0 px-4 py-2 bg-brand-yellow text-neo-text text-xs font-black rounded-lg border-3 border-neo-border hover:translate-y-[-2px] active:translate-y-[1px] transition-all"
+                    style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                 >
+                    Open Admin
+                 </button>
+              </div>
+           </div>
+           )}
            <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-8" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
               <h3 className="text-xl font-black text-neo-text mb-8 border-b-2 border-neo-border pb-4">Connected Accounts</h3>
               <div className="space-y-4">

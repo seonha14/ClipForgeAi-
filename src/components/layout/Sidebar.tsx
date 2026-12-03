@@ -12,10 +12,12 @@ import {
   Link2,
   Library,
   User,
+  ShieldCheck,
   Zap
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { cn } from '../../lib/utils';
+import { useIsOwner } from '../../lib/useIsOwner';
 
 interface NavItem {
   name: string;
@@ -40,15 +42,21 @@ export const navItems: NavItem[] = [
 ];
 
 // Sidebar-only list: the 5 menus + Profile (P3, 6th menu, after Content
-// Library). BottomNav renders navItems, never this list.
+// Library) + Admin (7th menu). BottomNav renders navItems, never this list.
 export const sidebarNavItems: NavItem[] = [
   ...navItems,
   { name: 'Profile', shortName: 'Profile', id: 'profile', path: '/app/profile', icon: User },
+  { name: 'Admin', shortName: 'Admin', id: 'admin', path: '/app/admin', icon: ShieldCheck },
 ];
 
 export default function Sidebar() {
   const [isOpen, setIsOpen] = useState(false);
   const pathname = useLocation().pathname;
+  // Admin is owner-only: hidden from the sidebar for non-owner sessions.
+  // Hiding is cosmetic only — the Admin page redirects non-owners and the
+  // API returns 403 for them.
+  const isOwner = useIsOwner();
+  const visibleNavItems = sidebarNavItems.filter((item) => item.id !== 'admin' || isOwner);
   // The dashboard root (/app) should only highlight on exact match — otherwise
   // it would falsely match every sub-route. All other nav items match by prefix.
   const isActive = (path: string) =>
@@ -88,10 +96,10 @@ export default function Sidebar() {
             </Link>
           </div>
 
-          {/* Navigation — sidebar list (6 items incl. Profile, P3); the
-              mobile bottom bar renders navItems (5) instead. */}
+          {/* Navigation — sidebar list (7 items incl. Profile, P3, and Admin);
+              the mobile bottom bar renders navItems (5) instead. */}
           <nav className="flex-1 px-4 space-y-1.5 overflow-y-auto">
-            {sidebarNavItems.map((item) => {
+            {visibleNavItems.map((item) => {
               const active = isActive(item.path);
               return (
                 <Link

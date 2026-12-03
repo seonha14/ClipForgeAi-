@@ -24,6 +24,7 @@ import Settings from '../../pages/Settings';
 const ContentCalendar = lazy(() => import('../../pages/ContentCalendar'));
 const ContentLibrary = lazy(() => import('../../pages/ContentLibrary'));
 const Profile = lazy(() => import('../../pages/Profile'));
+const Admin = lazy(() => import('../../pages/Admin'));
 
 // Lightweight suspense fallback — skeleton shimmer that mimics page structure
 function PageLoader() {
@@ -62,6 +63,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/app/queue': 'Distribution Queue',
   '/app/settings': 'Settings',
   '/app/profile': 'Profile',
+  '/app/admin': 'Admin',
 };
 
 export default function DashboardLayout() {
@@ -166,6 +168,7 @@ export default function DashboardLayout() {
               <Route path="/queue" element={<UploadQueue />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/profile" element={<Suspense fallback={<PageLoader />}><Profile /></Suspense>} />
+              <Route path="/admin" element={<Suspense fallback={<PageLoader />}><Admin /></Suspense>} />
               <Route path="*" element={<Navigate to="/app" replace />} />
             </Routes>
           </motion.div>

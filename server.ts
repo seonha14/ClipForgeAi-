@@ -1175,13 +1175,17 @@ app.post("/api/auth/logout", async (req, res) => {
 app.get("/api/auth/me", async (req: any, res) => {
   const user = req.user as { id: string; email: string } | undefined;
   if (!user) return res.status(401).json({ error: "Unauthorized" });
+  // is_owner: the Admin Dashboard (route + menu) is owner-only — the owner
+  // is the session whose email is OWNER_EMAIL (the register-time owner
+  // identity). No other admin account exists in v1.
+  const isOwner = user.email.toLowerCase() === OWNER_EMAIL;
   if (supabase) {
     try {
       const { data } = await supabase.from("app_users").select("whatsapp").eq("id", user.id).single();
-      if (data) return res.json({ email: user.email, whatsapp: data.whatsapp ?? null });
+      if (data) return res.json({ email: user.email, whatsapp: data.whatsapp ?? null, is_owner: isOwner });
     } catch { /* fall through to email-only */ }
   }
-  res.json({ email: user.email, whatsapp: null });
+  res.json({ email: user.email, whatsapp: null, is_owner: isOwner });
 });
 
 // --- Scheduler Logic ---
@@ -6131,6 +6135,74 @@ app.get("/api/app-data", async (req, res) => {
   } catch (e: any) {
     console.error("[app-data] load error:", e?.message || e);
     res.status(500).json({ error: "Failed to load app data" });
+  }
+});
+
+// GET /api/admin/overview — Admin Dashboard v1 (read-only overview).
+// OWNER-ONLY: requireAuth alone is not enough — the session must belong to
+// the owner. Verified two ways (either passes): the session user id is the
+// single owner id from getOwnerId() (P2 ownership pattern), or the session
+// email is OWNER_EMAIL (the register-time owner identity). A non-owner
+// session gets 403 JSON and no data at all — the check runs BEFORE any
+// table is read, so nothing leaks. There is no other admin account and no
+// role management in v1; register stays owner-only-once (P0/P3).
+// Returns user + connected-account counts and lists plus the latest
+// audit_log entries. Never returns password hashes or email-verification
+// token hashes — the app_users select lists only safe columns. No new
+// tables, no migration.
+app.get("/api/admin/overview", async (req: any, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  const sessionUser = req.user as { id?: string; email?: string } | undefined;
+  const ownerId = await getOwnerId();
+  const isOwner =
+    (typeof sessionUser?.id === "string" && ownerId !== null && sessionUser.id === ownerId) ||
+    (typeof sessionUser?.email === "string" && sessionUser.email.toLowerCase() === OWNER_EMAIL);
+  if (!isOwner) return res.status(403).json({ error: "Forbidden" });
+  try {
+    const ownerIdForRows = await ownerIdForReq(req);
+    const [usersRes, accountsRes, auditRes] = await Promise.all([
+      supabase.from("app_users")
+        .select("id, email, whatsapp, email_verified, created_at")
+        .order("created_at", { ascending: true }),
+      owned(supabase.from("connected_accounts")
+        .select("id, platform, account_name, status, created_at")
+        .order("created_at", { ascending: true }), ownerIdForRows),
+      owned(supabase.from("audit_log")
+        .select("id, action, target_type, target_id, success, created_at")
+        .order("created_at", { ascending: false })
+        .limit(20), ownerIdForRows),
+    ]);
+    for (const r of [usersRes, accountsRes, auditRes]) {
+      if (r.error) throw r.error;
+    }
+    const users = usersRes.data || [];
+    const accounts = accountsRes.data || [];
+    const byPlatform: Record<string, number> = {
+      youtube: 0, tiktok: 0, instagram: 0, facebook_reels: 0,
+    };
+    for (const a of accounts) {
+      if (typeof a.platform === "string" && a.platform in byPlatform) byPlatform[a.platform] += 1;
+    }
+    res.json({
+      counts: {
+        totalUsers: users.length,
+        verifiedUsers: users.filter((u: any) => u.email_verified === true).length,
+        totalAccounts: accounts.length,
+        accountsByPlatform: byPlatform,
+      },
+      users,
+      accounts: accounts.map((a: any) => ({
+        id: a.id,
+        platform: a.platform,
+        account_name: a.account_name,
+        status: a.status,
+        created_at: a.created_at,
+      })),
+      recentActivity: auditRes.data || [],
+    });
+  } catch (e: any) {
+    console.error("[admin/overview] load error:", e?.message || e);
+    res.status(500).json({ error: "Failed to load admin overview" });
   }
 });
 
