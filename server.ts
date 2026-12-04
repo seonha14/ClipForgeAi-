@@ -7479,17 +7479,14 @@ app.get("/api/auth/instagram", (req, res) => {
     // in hotfix v1.4.1 (Meta hard-errored the dialog: permission not on
     // the app), re-added in v1.4.2 after the user added it in the portal
     // (09:12 WIB) — but the dialog STILL rejected it (screenshot 10:09
-    // WIB). The permission was most likely added under the wrong variant:
+    // WIB). Root cause: the permission was added under the wrong variant —
     // the portal's "Manage content on Instagram" use case is the
     // Instagram-Login one (instagram_business_manage_insights), while this
     // Facebook-Login path needs the plain instagram_manage_insights under
-    // the "Instagram API with Facebook Login" use case. Until the user
-    // verifies/adds that exact permission there, the scope stays OUT so
-    // the legacy connect works — legacy accounts' total views stay behind
-    // "needs reconnect" meanwhile (the direct Instagram login already
-    // requests instagram_business_manage_insights and covers insights for
-    // accounts connected that way).
-    const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement";
+    // the "Instagram API with Facebook Login" use case. The user added
+    // that exact permission there 2026-12-04 11:19 WIB (variant confirmed
+    // 11:25 WIB), so the scope is restored in v1.5.1.
+    const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,instagram_manage_insights";
     // P1 (H3): crypto-random single-use state (was Math.random, never verified).
     const state = issueOAuthState(res, "instagram");
 
