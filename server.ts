@@ -6997,10 +6997,12 @@ app.get("/api/auth/instagram", (req, res) => {
 
     // Instagram OAuth uses the Facebook/Meta authorization dialog
     // Required scopes for Instagram Reels: instagram_basic, instagram_content_publish, pages_show_list
-    // Analytics (2026-12-04): instagram_manage_insights added for total
-    // views (per-media insights). Tokens issued before that lack it; the
-    // analytics endpoints detect the gap and ask for a reconnect.
-    const scopes = "instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement";
+    // Analytics (2026-12-04): instagram_manage_insights was added for total
+    // views but REMOVED again in hotfix v1.4.1 — the permission is not
+    // configured on the Meta app, so Meta hard-errors the whole login dialog
+    // ("Invalid Scopes"). Views stay behind the reconnect state until the
+    // permission is added in the Meta portal.
+    const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement";
     // P1 (H3): crypto-random single-use state (was Math.random, never verified).
     const state = issueOAuthState(res, "instagram");
 
@@ -7823,10 +7825,12 @@ app.get("/api/auth/facebook-reels", (req, res) => {
     // Note: publish_video was removed because it is invalid for this app configuration and blocks
     // the OAuth login entirely. If Meta rejects actual publishing due to missing permissions,
     // the Graph API error will surface during publishToFacebookReels() instead.
-    // Analytics (2026-12-04): read_insights added for total views (Page
-    // insights) + per-video views. Tokens issued before that lack it; the
-    // analytics endpoints detect the gap and ask for a reconnect.
-    const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts,read_insights";
+    // Analytics (2026-12-04): read_insights was added for total views but
+    // REMOVED again in hotfix v1.4.1 — the permission is not configured on
+    // the Meta app, so Meta hard-errors the whole login dialog
+    // ("Invalid Scopes"). Views stay behind the reconnect state until the
+    // permission is added in the Meta portal.
+    const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts";
     // P1 (H3): crypto-random single-use state (was Math.random, never verified).
     const state = issueOAuthState(res, "facebook-reels");
 
