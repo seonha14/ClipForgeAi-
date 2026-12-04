@@ -934,13 +934,16 @@ async function resolvePublishVideoUrl(videoUrl: string): Promise<string> {
       .from(VIDEO_BUCKET)
       .createSignedUrl(objectPath, SIGNED_URL_TTL_SECONDS);
     if (error || !data?.signedUrl) {
-      console.warn("[STORAGE] Signed URL creation failed, falling back to stored URL:", error?.message || "no URL");
-      return videoUrl;
+      // DEF-10: never silently fall back to the stored URL — if the object
+      // was deleted, createSignedUrl fails and the stored (expired) URL
+      // only produces a misleading "Video fetch failed: HTTP 400" later.
+      throw new Error(`Could not re-sign video URL (object may have been deleted): ${error?.message || "no URL"}`);
     }
     return data.signedUrl;
   } catch (e: any) {
-    console.warn("[STORAGE] Signed URL creation threw, falling back to stored URL:", e?.message || e);
-    return videoUrl;
+    // DEF-10: same — a failed re-sign must fail fast with a clear reason.
+    if (e?.message?.startsWith("Could not re-sign video URL")) throw e;
+    throw new Error(`Could not re-sign video URL (object may have been deleted): ${e?.message || e}`);
   }
 }
 
@@ -1075,7 +1078,10 @@ async function fetchVideoSafe(
       continue;
     }
     if (status < 200 || status >= 300) {
-      throw new Error(`Video fetch failed: HTTP ${status}`);
+      // DEF-10: preserve Supabase's reason — it distinguishes an expired
+      // token from a missing object instead of a bare HTTP status.
+      const bodyText = await res.text().catch(() => "");
+      throw new Error(`Video fetch failed: HTTP ${status} ${bodyText.slice(0, 120)}`.trim());
     }
     const declaredLen = Number(res.headers?.get?.("content-length") || "0");
     if (declaredLen && declaredLen > opts.maxBytes) {
@@ -5079,6 +5085,10 @@ app.get("/api/analytics/channels", async (req, res) => {
 
     const entries: any[] = [];
     for (const account of accounts) entries.push(await buildChannelAccount(account, platform, ownerId));
+    // DEF-09: top videos must show the same (live) name as the account
+    // list above — entries carry the live name, the stored account_name
+    // is stale for YouTube (Google profile name at connect time).
+    const nameById = new Map(entries.map((e: any) => [e.id, e.name]));
 
     const sumStat = (key: string) => {
       let total = 0;
@@ -5116,11 +5126,15 @@ app.get("/api/analytics/channels", async (req, res) => {
       }
       return { state: "unavailable", reason: "Not available." };
     };
-    const mkCard = (key: string, label: string, value: number | null, reason?: string | null) => {
+    const mkCard = (key: string, label: string, value: number | null, reason?: string | null, forceState?: string) => {
       if (value !== null) return { key, label, value, state: "ok", reason: null };
       const g = gap();
-      return { key, label, value: null, state: g.state, reason: reason || g.reason };
+      return { key, label, value: null, state: forceState || g.state, reason: reason || g.reason };
     };
+    // DEF-06: scope-gated Views cards must offer Reconnect — the Views
+    // value is null because a permission is missing, not because the
+    // account is broken. Promote them to needs_reconnect so the UI links.
+    const viewsNeedsReconnect = entries.some((e: any) => e.viewsState === "needs_reconnect") ? "needs_reconnect" : undefined;
     let cards: any[] = [];
     if (platform === "youtube") {
       cards = [
@@ -5134,7 +5148,7 @@ app.get("/api/analytics/channels", async (req, res) => {
         mkCard("following", "Following", totals.following),
         mkCard("likes", "Likes", totals.likes),
         mkCard("videos", "Videos", totals.videos),
-        mkCard("views", "Views", totals.views, "Total views need the 'video.list' permission — reconnect TikTok to enable it."),
+        mkCard("views", "Views", totals.views, "Total views need the 'video.list' permission — reconnect TikTok to enable it.", viewsNeedsReconnect),
       ];
     } else if (platform === "instagram") {
       cards = [
@@ -5142,13 +5156,13 @@ app.get("/api/analytics/channels", async (req, res) => {
         mkCard("following", "Following", totals.following),
         mkCard("likes", "Likes", totals.likes),
         mkCard("videos", "Videos", totals.videos),
-        mkCard("views", "Views", totals.views, "Total views need the insights permission — reconnect Instagram to enable it."),
+        mkCard("views", "Views", totals.views, "Total views need the insights permission — reconnect Instagram to enable it.", viewsNeedsReconnect),
       ];
     } else {
       cards = [
         mkCard("followers", "Followers", totals.followers),
         mkCard("videos", "Videos", totals.videos),
-        mkCard("views", "Views (28 days)", totals.views, "Total views need the 'read_insights' permission — reconnect the Page to enable it."),
+        mkCard("views", "Views (28 days)", totals.views, "Total views need the 'read_insights' permission — reconnect the Page to enable it.", viewsNeedsReconnect),
       ];
     }
 
@@ -5174,13 +5188,13 @@ app.get("/api/analytics/channels", async (req, res) => {
     } else {
       const jobs = accounts.map(async (a: any) => {
         try {
-          if (platform === "youtube") return (await fetchYtTopVideos(a.id, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: a.account_name || a.platform }));
-          if (platform === "tiktok") return (await fetchTikTokTopVideos(a, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: a.account_name || a.platform }));
+          if (platform === "youtube") return (await fetchYtTopVideos(a.id, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
+          if (platform === "tiktok") return (await fetchTikTokTopVideos(a, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
           if (platform === "instagram") {
             const viewsById = await channelContentViewsById(a.id, ownerId);
-            return (await fetchIgTopVideos(a, effectiveRankBy, limit, viewsById)).map((v: any) => ({ ...v, accountId: a.id, accountName: a.account_name || a.platform }));
+            return (await fetchIgTopVideos(a, effectiveRankBy, limit, viewsById)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
           }
-          return (await fetchFbTopVideos(a, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: a.account_name || a.platform }));
+          return (await fetchFbTopVideos(a, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
         } catch (e: any) {
           return { __error: e };
         }
@@ -5308,6 +5322,10 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
 
         let refreshCount = 0;
         let errors = [];
+        // DEF-06: accounts whose 15-min cache is still fresh are skipped,
+        // not refreshed — report them so the UI can say so instead of
+        // silently claiming a successful refresh.
+        let skipped: string[] = [];
 
         for (const account of accounts) {
                     if (account.platform === 'youtube') {
@@ -5316,7 +5334,7 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                     const cached = youtubeMetadataCache.get(cacheKey);
                     if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
                         console.log(`[YouTube] Using cached refresh for ${account.id}`);
-                        refreshCount++;
+                        skipped.push(`YouTube (${account.account_name || account.id})`);
                         continue;
                     }
 
@@ -5327,6 +5345,12 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                         mine: true 
                     });
                     const channel = channelRes.data.items?.[0];
+                    // DEF-09: heal the stored name — account_name was the
+                    // Google profile name at connect time; the live channel
+                    // title is the display name every surface should show.
+                    if (channel?.snippet?.title && channel.snippet.title !== account.account_name) {
+                        await owned(supabase.from("connected_accounts").update({ account_name: channel.snippet.title }).eq("id", account.id), ownerId);
+                    }
                     const uploadsPlaylistId = channel?.contentDetails?.relatedPlaylists?.uploads;
                     
                     if (channel) {
@@ -5422,8 +5446,15 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                 // list. A scope gap (user.info.stats / video.list) throws
                 // with needsReconnect — recorded in errors, never faked.
                 try {
-                    await refreshTikTokChannel(account, ownerId);
-                    refreshCount++;
+                    // DEF-06: cache-hit inside the helper is silent — check
+                    // here so a skipped account is reported, not counted.
+                    const ttCached = youtubeMetadataCache.get(`ref_tt_${account.id}`);
+                    if (ttCached && Date.now() - ttCached.timestamp < CACHE_TTL) {
+                        skipped.push(`TikTok (${account.account_name || account.id})`);
+                    } else {
+                        await refreshTikTokChannel(account, ownerId);
+                        refreshCount++;
+                    }
                 } catch (e: any) {
                     errors.push(`TikTok Error (${account.account_name || account.id}): ${e.message || 'Unknown error'}`);
                 }
@@ -5431,8 +5462,13 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                 // Channel analytics (2026-12-04): profile + video media;
                 // total views need the insights scope (see helper).
                 try {
-                    await refreshInstagramChannel(account, ownerId);
-                    refreshCount++;
+                    const igCached = youtubeMetadataCache.get(`ref_ig_${account.id}`);
+                    if (igCached && Date.now() - igCached.timestamp < CACHE_TTL) {
+                        skipped.push(`Instagram (${account.account_name || account.id})`);
+                    } else {
+                        await refreshInstagramChannel(account, ownerId);
+                        refreshCount++;
+                    }
                 } catch (e: any) {
                     errors.push(`Instagram Error (${account.account_name || account.id}): ${e.message || 'Unknown error'}`);
                 }
@@ -5440,8 +5476,13 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
                 // Channel analytics (2026-12-04): Page followers + videos;
                 // total views need read_insights (see helper).
                 try {
-                    await refreshFacebookChannel(account, ownerId);
-                    refreshCount++;
+                    const fbCached = youtubeMetadataCache.get(`ref_fb_${account.id}`);
+                    if (fbCached && Date.now() - fbCached.timestamp < CACHE_TTL) {
+                        skipped.push(`Facebook (${account.account_name || account.id})`);
+                    } else {
+                        await refreshFacebookChannel(account, ownerId);
+                        refreshCount++;
+                    }
                 } catch (e: any) {
                     errors.push(`Facebook Error (${account.account_name || account.id}): ${e.message || 'Unknown error'}`);
                 }
@@ -5453,6 +5494,7 @@ app.post("/api/analytics/refresh", strictLimiter, async (req, res) => {
         res.json({ 
             message: errors.length > 0 ? "Refresh partially complete" : "Refresh complete", 
             refreshed: refreshCount,
+            skipped: skipped.length > 0 ? skipped : undefined,
             errors: errors.length > 0 ? errors : undefined
         });
     } catch (e: any) {
@@ -5753,6 +5795,9 @@ app.post("/api/scheduled-uploads", async (req, res) => {
     // P2: the client must not choose the owner — strip any user_id it
     // sends and stamp the session owner instead.
     const { user_id: _ignoredUserId, ...row } = (req.body || {}) as Record<string, any>;
+    // DEF-10: default the title so queue rows never render blank (the
+    // Library already defaults to "Untitled Video" in the API path).
+    if (typeof row.title !== "string" || !row.title.trim()) row.title = "Untitled Video";
     const { data, error } = await supabase.from("scheduled_uploads").insert({ ...row, user_id: ownerId }).select().single();
     if (error) throw error;
     res.json(data);
@@ -6551,7 +6596,19 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
   }
   cleanupFile();
 
-  const title = typeof body.title === "string" ? body.title : "";
+  // DEF-10: same guard as the web path — refuse to create queue rows for
+  // a video file that no longer exists in storage (e.g. deleted after an
+  // earlier batch published), instead of letting every row fail later
+  // at publish time with "Video fetch failed: HTTP 400".
+  const republishPath = typeof videoUrl === "string" ? supabaseStoragePathFromUrl(videoUrl) : null;
+  if (republishPath && !(await storageObjectExists(republishPath))) {
+    return res.status(400).json({ error: "Video file no longer exists in storage — it was deleted after publishing. Re-upload the video first to schedule it again.", code: "VIDEO_FILE_MISSING" });
+  }
+
+  // DEF-10: default the title once so queue rows and the Library row agree
+  // (previously the Library defaulted to "Untitled Video" while queue rows
+  // kept the raw empty string, producing blank-titled rows).
+  const title = (typeof body.title === "string" ? body.title.trim() : "") || "Untitled Video";
   const description = typeof body.description === "string" ? body.description : "";
   const hashtags = normalizeHashtags(body.hashtags);
 
@@ -6582,6 +6639,17 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
   try {
     const firstSlot = mode === "now" ? new Date().toISOString() : scheduledAt;
     const platforms = [...new Set(targets.map((t) => t.platform))];
+    // DEF-11: idempotency for bot retries — if the caller sends an
+    // idempotency_key the bot already used (e.g. after a timeout where
+    // the server inserted but the caller saw an error), reuse the
+    // existing contents row instead of creating a duplicate Library row.
+    const v1IdemKey = typeof body.idempotency_key === "string" && body.idempotency_key ? body.idempotency_key : null;
+    if (v1IdemKey) {
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const { data: existingContent } = await supabase.from("contents").select("id").eq("user_id", await getOwnerId()).filter("payload->>idempotency_key", "eq", v1IdemKey).gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (existingContent) contentId = (existingContent as any)?.id ?? null;
+    }
+    if (!contentId) {
     const { data: contentRow, error: contentErr } = await supabase
       .from("contents")
       .insert({
@@ -6597,11 +6665,13 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
         schedule_time: firstSlot.slice(11, 16),
         visibility: "public",
         user_id: await getOwnerId(),
+        ...(v1IdemKey ? { payload: { idempotency_key: v1IdemKey } } : {}),
       })
       .select("id")
       .single();
     if (contentErr) throw contentErr;
     contentId = (contentRow as any)?.id ?? null;
+    }
   } catch (e: any) {
     console.error("[API v1] contents row create failed (continuing without link):", e?.message || e);
   }
@@ -6914,6 +6984,19 @@ app.get("/api/auth/google/callback", async (req, res) => {
     const { data: userInfo } = await oauth2.userinfo.get();
     console.log("User info fetched:", { id: userInfo.id, name: userInfo.name, email: userInfo.email });
 
+    // DEF-09: store the live channel title, not the Google profile name —
+    // account_name is the display name every surface reads, and the profile
+    // name (e.g. "Sanha D") disagrees with the channel title ("Testingggg").
+    let channelTitle: string | undefined;
+    try {
+      const yt = google.youtube({ version: "v3", auth: tempClient });
+      const { data: chData } = await yt.channels.list({ part: ["snippet"], mine: true });
+      channelTitle = chData.items?.[0]?.snippet?.title || undefined;
+    } catch (e: any) {
+      console.warn("[OAuth] Could not fetch YouTube channel title, using profile name:", e?.message || e);
+    }
+    const displayName = channelTitle || userInfo.name || userInfo.email || userInfo.id;
+
     if (!tokens.refresh_token) {
       console.warn("No refresh_token returned. This might happen if the user already granted consent. Ensure prompt=consent is used.");
     }
@@ -6925,7 +7008,7 @@ app.get("/api/auth/google/callback", async (req, res) => {
     const { error } = await supabase.from("connected_accounts").upsert({
       platform: "youtube",
       user_id: await getOwnerId(),
-      account_name: userInfo.name || userInfo.email || userInfo.id,
+      account_name: displayName,
       access_token: encryptTokenValue(tokens.access_token),
       refresh_token: encryptTokenValue(tokens.refresh_token), // May be undefined if already consented but prompt=consent should fix it
       expires_at: tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null,
@@ -6939,7 +7022,7 @@ app.get("/api/auth/google/callback", async (req, res) => {
     }
 
     console.log("OAuth Callback successful. Sending success script.");
-    await logAudit({ userId: await getOwnerId(), ip: auditActor(req).ip }, "account.connect", "connected_account", null, { platform: "youtube", account_name: userInfo.name || userInfo.email || userInfo.id });
+    await logAudit({ userId: await getOwnerId(), ip: auditActor(req).ip }, "account.connect", "connected_account", null, { platform: "youtube", account_name: displayName });
 
     res.send(`
       <html>
@@ -9649,6 +9732,29 @@ app.post("/api/contents", async (req, res) => {
     const ownerId = await ownerIdForReq(req);
     const payload = pickContentFields(req.body);
     if (!payload.status) payload.status = "scheduled";
+    // DEF-10: never store a blank title — the Library and Queue must agree.
+    if (typeof payload.title !== "string" || !payload.title.trim()) payload.title = "Untitled Video";
+    // DEF-11: idempotency — a retried submit (double-click, timeout retry,
+    // bot retry after a partial failure) with the same key returns the
+    // existing row instead of creating a duplicate. Key lives in the
+    // payload JSONB so no migration is needed; window is 24 hours.
+    const idemKey = (typeof req.headers["idempotency-key"] === "string" && req.headers["idempotency-key"]) ||
+      (typeof (req.body || {}).idempotency_key === "string" && (req.body || {}).idempotency_key) || null;
+    const extraPayload: Record<string, any> = {};
+    if (idemKey) {
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const { data: existing } = await supabase.from("contents").select("*").eq("user_id", ownerId).filter("payload->>idempotency_key", "eq", idemKey).gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (existing) return res.status(200).json(existing);
+      extraPayload.idempotency_key = idemKey;
+    }
+    // DEF-11: trace repurposes — the copy records which Library row it
+    // came from, so a same-title/same-URL row is explainable, not a mystery.
+    if (typeof (req.body || {}).repurpose_of === "string" && (req.body || {}).repurpose_of) {
+      extraPayload.repurpose_of = (req.body as any).repurpose_of;
+    }
+    if (Object.keys(extraPayload).length > 0) {
+      payload.payload = { ...((req.body || {}).payload && typeof (req.body as any).payload === "object" ? (req.body as any).payload : {}), ...extraPayload };
+    }
     payload.user_id = ownerId; // P2: stamp the owner (pickContentFields never accepts user_id from the client)
     const { data, error } = await supabase.from("contents").insert(payload).select().single();
     if (error) throw error;
@@ -9782,10 +9888,22 @@ async function startServer() {
       // immutable — cache them for a year so slow networks don't
       // re-download the whole bundle on every visit.
       app.use(express.static(distPath, {
+        // DEF-04: "/" must fall through to the app.get("*") below so
+        // index.html is always served with Cache-Control: no-cache.
+        // express.static otherwise serves dist/index.html itself for "/"
+        // with default headers, letting browsers keep a stale shell (old
+        // title + old version badge) after a deploy.
+        index: false,
         setHeaders: (res, filePath) => {
           // PWA: serve the manifest with its proper MIME type.
           if (filePath.endsWith('.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json');
+          }
+          // DEF-04: sw.js + manifest must revalidate every load so a new
+          // service worker is picked up promptly after deploy (browsers
+          // cap SW-script caching at 24h).
+          if (filePath.endsWith('sw.js') || filePath.endsWith('.webmanifest')) {
+            res.setHeader("Cache-Control", "no-cache");
           }
           if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css|png|jpg|jpeg|webp|svg|woff2?)$/.test(filePath)) {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");

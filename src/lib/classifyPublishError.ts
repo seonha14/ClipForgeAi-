@@ -85,6 +85,11 @@ const NON_RETRYABLE_PATTERNS: Array<string | RegExp> = [
   // Simulated URL guard
   'simulated video url',
   'please upload a real video',
+
+  // DEF-10: a deleted/expired video source fails fast instead of burning
+  // 3 retries — the file will not come back on its own.
+  'video fetch failed',
+  'could not re-sign video url',
 ];
 
 const RETRYABLE_PATTERNS: Array<string | RegExp> = [

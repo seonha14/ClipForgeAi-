@@ -10,8 +10,9 @@
  *   /privacy   → Privacy (public legal — eager, tiny)
  *   /docs      → Docs (public getting-started — eager, tiny)
  *   /login     → Login (public auth — eager, tiny)
- *   /register  → Register (public auth — eager, tiny; bootstrap-only
- *                since v1.5.0 #10 — no link from Login anymore)
+ *   /register  → redirects to /login (DEF-03: public signup hidden —
+ *                Register.tsx + POST /api/auth/register stay as the
+ *                owner-bootstrap path; restore the route to re-enable)
  *   /forgot-password → ForgotPassword (public auth — eager, tiny)
  *   /reset-password  → ResetPassword (public auth — eager, tiny)
  *   /confirm-password-change → ConfirmPasswordChange (public auth —
@@ -24,12 +25,13 @@
  */
 
 import { lazy, Suspense } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import Terms from './pages/Terms';
 import Privacy from './pages/Privacy';
 import Docs from './pages/Docs';
 import Login from './pages/Login';
-import Register from './pages/Register';
+// DEF-03: Register.tsx is kept on disk (owner-bootstrap path) but no
+// longer routed — see the /register redirect below.
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import ConfirmPasswordChange from './pages/ConfirmPasswordChange';
@@ -53,7 +55,10 @@ export default function App() {
       <Route path="/docs" element={<Docs />} />
       {/* P0 (C2): public auth pages. /app/* is guarded by AppShell. */}
       <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
+      {/* DEF-03: public signup hidden — /register redirects to /login.
+          Register.tsx and POST /api/auth/register are kept untouched so
+          first-owner bootstrap still works by restoring this one line. */}
+      <Route path="/register" element={<Navigate to="/login" replace />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/confirm-password-change" element={<ConfirmPasswordChange />} />

@@ -45,23 +45,33 @@ export default function Profile() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // DEF-12: reload key for the Retry button below.
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    // DEF-12: the fetch had no timeout — on a cold-starting trial machine
+    // it could hang forever and the card stuck on "Loading…". 8 s matches
+    // fetchInitialData's timeout; a hung load now errors with a Retry.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     async function load() {
       try {
-        const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+        const res = await fetch('/api/auth/me', { credentials: 'same-origin', signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = await res.json();
         setEmail(typeof body?.email === 'string' ? body.email : null);
         setWhatsapp(typeof body?.whatsapp === 'string' ? body.whatsapp : null);
-      } catch {
-        setError('Could not load your profile. Please try again.');
+      } catch (e: any) {
+        if (e?.name === 'AbortError') setError('Profile took too long to load (server may be waking up). Please try again.');
+        else setError('Could not load your profile. Please try again.');
       } finally {
+        clearTimeout(timer);
         setLoading(false);
       }
     }
     load();
-  }, []);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [reloadKey]);
 
   async function onLogout() {
     setBusy(true);
@@ -88,7 +98,9 @@ export default function Profile() {
 
       {error && (
         <p className="text-xs font-bold text-rose-700 bg-rose-100 border-2 border-rose-300 rounded-lg px-3 py-2">
-          {error}
+          {error}{' '}
+          {/* DEF-12: retry without a full page reload. */}
+          <button type="button" onClick={() => { setError(''); setLoading(true); setReloadKey((k) => k + 1); }} className="underline font-black">Retry</button>
         </p>
       )}
 

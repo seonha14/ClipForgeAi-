@@ -183,7 +183,11 @@ function ChannelStatCard({ card }: { card: ChannelCard }) {
       {unavailable && card.reason && (
         <p className="text-xs text-neo-text/60 font-bold mt-2 leading-snug">{card.reason}</p>
       )}
-      {unavailable && (card.state === 'needs_reconnect' || card.state === 'expired') && (
+      {unavailable && (card.state === 'needs_reconnect' || card.state === 'expired' ||
+        // DEF-06: fallback — an "unavailable" card whose reason tells the
+        // user to reconnect still links, even if the server did not
+        // promote its state (future scope gaps).
+        (card.state === 'unavailable' && /reconnect/i.test(card.reason || ''))) && (
         <Link
           to="/app/accounts"
           className="inline-block mt-2 text-xs font-black text-brand-purple hover:underline"
@@ -202,13 +206,18 @@ export default function Analytics() {
   const [rankBy, setRankBy] = useState<ChannelRankBy>('views');
   const [limit, setLimit] = useState<number>(10);
 
-  const { data, loading, error, refreshing, refreshErrors, refresh, reload, fromCache, cachedLabel, revalidating } = useChannelAnalytics(
+  const { data: rawData, loading, error, refreshing, refreshErrors, refreshSkipped, refresh, reload, fromCache, cachedLabel, revalidating } = useChannelAnalytics(
     platform,
     period,
     account,
     rankBy,
     limit
   );
+
+  // DEF-02 (render guard): never render a payload for another platform —
+  // a superseded fetch or stale cache shows skeletons/empty states, never
+  // the wrong platform's numbers. (The hook also sequence-guards load().)
+  const data = rawData?.platform === platform ? rawData : null;
 
   const meta = PLATFORM_META[platform];
   const accounts = data?.accounts ?? [];
@@ -234,7 +243,8 @@ export default function Analytics() {
           className="p-3 bg-neo-surface hover:bg-brand-lime/30 rounded-lg border-2 border-neo-border text-neo-text transition-all disabled:opacity-50 self-start md:self-auto"
           style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
           aria-label="Refresh analytics"
-          title="Refresh analytics"
+          // DEF-06: say why the button is disabled instead of going silent.
+          title={loading ? 'Loading analytics…' : refreshing ? 'Refreshing analytics…' : 'Refresh analytics'}
         >
           <RefreshCw size={18} className={cn((refreshing || loading || revalidating) && 'animate-spin')} />
         </button>
@@ -334,9 +344,11 @@ export default function Analytics() {
               disabled={refreshing || loading}
               className="mt-5 w-full sm:w-auto px-5 py-2.5 bg-neo-surface hover:bg-brand-lime/30 rounded-lg border-2 border-neo-border text-sm font-black text-neo-text transition-all disabled:opacity-50 flex items-center justify-center gap-2"
               style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+              // DEF-06: busy label + title so a disabled Refresh explains itself.
+              title={loading ? 'Loading analytics…' : refreshing ? 'Refreshing analytics…' : 'Refresh analytics'}
             >
               <RefreshCw size={16} className={cn((refreshing || revalidating) && 'animate-spin')} />
-              Refresh
+              {refreshing ? 'Refreshing…' : loading ? 'Loading…' : 'Refresh'}
             </button>
             <div className="flex flex-col sm:flex-row gap-4 mt-5">
               <label className="flex flex-col gap-1 flex-1">
@@ -377,6 +389,16 @@ export default function Analytics() {
                 <p>Refresh partially complete:</p>
                 {refreshErrors.map((e, i) => (
                   <p key={i}>• {e}</p>
+                ))}
+              </div>
+            )}
+            {/* DEF-06: the server skips accounts whose 15-min cache is
+                still fresh — say so instead of a silent "success". */}
+            {refreshSkipped && refreshSkipped.length > 0 && (
+              <div className="mt-4 p-3 border-2 border-neo-border/30 bg-neo-surface rounded-lg text-xs font-bold text-neo-text/70 space-y-1">
+                <p>Already fresh — no new data fetched for:</p>
+                {refreshSkipped.map((s, i) => (
+                  <p key={i}>• {s}</p>
                 ))}
               </div>
             )}

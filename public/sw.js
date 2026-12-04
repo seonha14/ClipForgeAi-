@@ -6,11 +6,14 @@
  * - /api/* always goes straight to the network (API responses are never
  *   cached, so publishes/queue state can never go stale).
  * - Hashed files under /assets/ are immutable, so cache-first is safe.
- * - Everything else (navigations, index.html) is network-first with a
- *   cache fallback, so an offline open still shows the app shell.
+ * - Navigations are network-only (DEF-04): a cached index.html is worse
+ *   than an offline error — a stale shell shows the old title/version
+ *   after a deploy, and the app needs the network for /api/* anyway.
  * - POST/PUT/DELETE are never intercepted.
  */
-const CACHE = 'clipforge-v1';
+// DEF-04: bump on every release that changes index.html/shell so the old
+// cache is dropped on activate.
+const CACHE = 'clipforge-v1.8.6';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -52,16 +55,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigations + other same-origin GETs: network-first, cache fallback.
-  event.respondWith(
-    fetch(request)
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(request)),
-  );
+  // DEF-04: navigations are network-only — never cache index.html.
+  // A stale cached shell is worse than an offline error.
+  event.respondWith(fetch(request));
 });

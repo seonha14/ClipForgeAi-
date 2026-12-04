@@ -89,7 +89,7 @@ interface AppState {
   deleteSelectedUploads: (ids: string[]) => Promise<{ deleted: string[]; failed: { id: string; reason: string }[] }>;
   checkScheduledJobs: () => Promise<void>;
   startProcessing: (content: Content) => Promise<void>;
-  addContent: (content: Omit<Content, 'id' | 'createdAt' | 'status'>) => Promise<Content | null>;
+  addContent: (content: Omit<Content, 'id' | 'createdAt' | 'status'> & { idempotencyKey?: string; repurposeOf?: string }) => Promise<Content | null>;
   updateContent: (id: string, updates: Partial<Content>) => Promise<void>;
   deleteContent: (id: string) => Promise<void>;
   archiveContent: (id: string) => Promise<void>;
@@ -1095,9 +1095,14 @@ export const useStore = create<AppState>((set, get) => ({
 
     try {
       // P0: content insert goes through the authenticated server endpoint.
+      // DEF-11: idempotency — a retried submit with the same key returns
+      // the existing row instead of creating a duplicate Library row.
       const res = await fetch('/api/contents', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(contentData.idempotencyKey ? { 'Idempotency-Key': contentData.idempotencyKey } : {}),
+        },
         body: JSON.stringify({
           title: contentData.title,
           description: contentData.description,
@@ -1111,7 +1116,8 @@ export const useStore = create<AppState>((set, get) => ({
           ...(contentData.scheduleDate ? { schedule_date: contentData.scheduleDate } : {}),
           ...(contentData.scheduleTime ? { schedule_time: contentData.scheduleTime } : {}),
           visibility: contentData.visibility,
-          status: 'scheduled'
+          status: 'scheduled',
+          ...(contentData.repurposeOf ? { repurpose_of: contentData.repurposeOf } : {}),
         }),
       });
       // 2026-12-03 (P1 verification failure 1): surface the server's real

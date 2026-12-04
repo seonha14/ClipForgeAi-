@@ -117,6 +117,11 @@ export default function Admin() {
   const [restorePreview, setRestorePreview] = useState<Record<string, number> | null>(null);
   const [restoreTotal, setRestoreTotal] = useState(0);
   const [restoring, setRestoring] = useState(false);
+  // DEF-08: the preview used the same `restoring` flag as confirm, with no
+  // timeout — one hung dry-run stuck it true forever and disabled BOTH
+  // Restore buttons with no busy indication. Preview has its own per-file
+  // state now; `restoring` is confirm-only.
+  const [previewingFile, setPreviewingFile] = useState<string | null>(null);
   const [restoreMsg, setRestoreMsg] = useState('');
   const [restoreError, setRestoreError] = useState('');
 
@@ -241,13 +246,19 @@ export default function Admin() {
     setRestoreTotal(0);
     setRestoreMsg('');
     setRestoreError('');
-    setRestoring(true);
+    setPreviewingFile(file);
+    // DEF-08: the dry-run downloads the whole dump and does 17 chunked
+    // key reads — on a cold trial machine it can hang. A 30 s timeout
+    // guarantees the buttons always re-enable.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30_000);
     try {
       const res = await fetch('/api/adminwok/restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({ file }),
+        signal: ctrl.signal,
       });
       let message = '';
       let body: any = null;
@@ -261,9 +272,10 @@ export default function Admin() {
       setRestorePreview(body?.would_restore || {});
       setRestoreTotal(body?.total ?? 0);
     } catch (err: any) {
-      setRestoreError(err?.message || 'Could not preview the restore.');
+      setRestoreError(err?.name === 'AbortError' ? 'Restore preview timed out — please try again.' : (err?.message || 'Could not preview the restore.'));
     } finally {
-      setRestoring(false);
+      clearTimeout(timer);
+      setPreviewingFile(null);
     }
   }
 
@@ -423,10 +435,10 @@ export default function Admin() {
                           <button
                             type="button"
                             onClick={() => onRestorePreview(b.name)}
-                            disabled={restoring}
+                            disabled={previewingFile !== null}
                             className="px-3 py-1.5 bg-neo-bg text-neo-text text-xs font-black rounded-lg border-2 border-neo-border hover:translate-y-[-1px] transition-all disabled:opacity-50"
                           >
-                            Restore…
+                            {previewingFile === b.name ? 'Previewing…' : 'Restore…'}
                           </button>
                         </td>
                       </tr>
@@ -479,7 +491,10 @@ export default function Admin() {
                       setRestorePreview(null);
                       setRestoreFile('');
                     }}
-                    disabled={restoring}
+                    // DEF-08: Cancel must stay usable while a preview is
+                    // in flight (or hung) — only confirm is gated on
+                    // `restoring`.
+                    disabled={previewingFile !== null || restoring}
                     className="px-4 py-2 bg-neo-bg text-neo-text text-sm font-black rounded-lg border-2 border-neo-border disabled:opacity-50"
                   >
                     Cancel

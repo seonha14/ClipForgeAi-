@@ -421,7 +421,8 @@ export default function ConnectedAccounts() {
                         >
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <p className="text-[13px] font-bold text-neo-text truncate">{channel?.snippet?.title || account.accountName}</p>
+                              {/* DEF-09: stored name only — it is the live channel title now (see server: channel title stored at connect + healed on refresh). The modal at :565 already uses accountName; the card must agree with it. */}
+                              <p className="text-[13px] font-bold text-neo-text truncate">{account.accountName || channel?.snippet?.title}</p>
                               <Badge
                                 variant={account?.status === 'active' || account?.status === 'connected' ? 'success' : 'error'}
                                 className="text-[9px] px-1.5 py-0 flex-shrink-0"

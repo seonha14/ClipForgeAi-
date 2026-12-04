@@ -15,10 +15,11 @@ import {
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
-import { ScheduledUpload } from '../types';
+import { ScheduledUpload, Content } from '../types';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
 import { getPublicLiveUrl } from '../lib/publishUrl';
 import { ConfirmModal } from '../components/ui/Modal';
+import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import RowThumb from '../components/RowThumb';
 import { OfflineRetry } from '../components/Skeleton';
 import { motion, AnimatePresence } from 'motion/react';
@@ -134,6 +135,32 @@ function getPageNumbers(total: number, current: number): (number | '…')[] {
   return out;
 }
 
+// DEF-07: adapt a ScheduledUpload into the Content shape that
+// CalendarItemDetailModal expects — copied verbatim from Dashboard.tsx,
+// so the Queue reuses that modal instead of a parallel implementation.
+function queueItemToContent(q: ScheduledUpload): Content {
+  const d = parseScheduledAt(q.scheduledAt);
+  const scheduleDate = d ? d.toISOString().split('T')[0] : '';
+  const scheduleTime = d
+    ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    : '';
+  return {
+    id: q.id,
+    title: q.title || '',
+    description: q.description || '',
+    caption: q.description || '',
+    hashtags: q.hashtags || [],
+    thumbnailUrl: q.thumbnailUrl || '',
+    videoUrl: q.videoUrl || '',
+    platforms: [q.platform],
+    scheduleDate,
+    scheduleTime,
+    visibility: 'public',
+    status: q.status,
+    createdAt: q.createdAt,
+  };
+}
+
 export default function UploadQueue() {
   const { scheduledQueue, fetchQueue, publishNow, cancelUpload, deleteSelectedUploads, isQueueLoading, queueError, isBackendOnline, checkBackendHealth } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -161,6 +188,10 @@ export default function UploadQueue() {
   // copy of the row instead of just an id so the modal can render the title
   // even after the row is optimistically removed from the list.
   const [pendingRemoval, setPendingRemoval] = useState<ScheduledUpload | null>(null);
+
+  // DEF-07: row detail — the same CalendarItemDetailModal the Dashboard
+  // already uses for queue rows; UploadQueue never wired it up.
+  const [selectedQueueItem, setSelectedQueueItem] = useState<ScheduledUpload | null>(null);
 
   // Mass delete: checkbox selection across the rows in the current view.
   // Select-all covers the filtered list (not the whole queue), matching
@@ -507,7 +538,15 @@ export default function UploadQueue() {
                         v1.4.3: RowThumb chains stored thumb -> video first
                         frame -> Play placeholder, so old rows whose file was
                         auto-deleted never render a blank box. */}
-                    <div className="w-16 h-16 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border img-loading">
+                    {/* DEF-07: thumbnail opens the row detail modal. */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`View details for ${item.title || 'queue item'}`}
+                      onClick={() => setSelectedQueueItem(item)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedQueueItem(item); } }}
+                      className="w-16 h-16 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border img-loading cursor-pointer"
+                    >
                       <RowThumb
                         thumbnailUrl={item.thumbnailUrl}
                         videoUrl={item.videoUrl}
@@ -525,7 +564,8 @@ export default function UploadQueue() {
                     {/* Content — title + one compact meta line (no description, no separate status column) */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 min-w-0">
-                        <h3 className="text-sm font-black text-neo-text truncate">{item.title}</h3>
+                        {/* DEF-07: title opens the row detail modal. */}
+                        <button type="button" onClick={() => setSelectedQueueItem(item)} className="text-sm font-black text-neo-text truncate text-left hover:underline cursor-pointer">{item.title}</button>
                         <span className="flex-shrink-0 px-1.5 py-px bg-cyan-100 text-cyan-700 text-[9px] font-black uppercase rounded border border-cyan-300/60">
                           {item.platform}
                         </span>
@@ -754,6 +794,17 @@ export default function UploadQueue() {
         Backend behaviour is unchanged: we still call cancelUpload(id),
         which hits DELETE /api/scheduled-uploads/:id.
       */}
+      {/* DEF-07: row detail modal (same component the Dashboard uses for
+          queue rows). showOpenInQueue is false — we are already on the
+          Queue page, so the "Open in Distribution Queue" CTA is hidden. */}
+      <CalendarItemDetailModal
+        isOpen={!!selectedQueueItem}
+        onClose={() => setSelectedQueueItem(null)}
+        item={selectedQueueItem ? queueItemToContent(selectedQueueItem) : null}
+        queueMatch={selectedQueueItem ?? undefined}
+        showOpenInQueue={false}
+        onOpenInQueue={() => setSelectedQueueItem(null)}
+      />
       <ConfirmModal
         isOpen={!!pendingRemoval}
         onClose={() => setPendingRemoval(null)}

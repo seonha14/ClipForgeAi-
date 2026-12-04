@@ -110,7 +110,8 @@ export default function ConnectedAccountsSection({
                 return (
                   <div key={account.id} className="flex items-center justify-between p-3 bg-neo-surface border-2 border-neo-border rounded-lg">
                     <p className="text-xs text-neo-text font-bold truncate">
-                      @{account.username || account.accountName || account.platform_account_id}
+                      {/* DEF-09: no username column exists — the stored name is the display name (IG/TikTok already include @). */}
+                      {account.accountName || account.platform_account_id}
                     </p>
                     <div className="flex items-center gap-2">
                       <div

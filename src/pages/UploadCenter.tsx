@@ -681,6 +681,16 @@ export default function UploadCenter() {
         scheduleDate: formData.scheduleDate,
         scheduleTime: formData.scheduleTime,
         visibility: formData.visibility,
+        // DEF-11: stable key per logical submit — a retried submit (after
+        // a timeout/partial failure) reuses it and the server returns the
+        // existing row instead of a duplicate. Repurpose keys on the
+        // original Library row; fresh uploads key on file + title.
+        idempotencyKey: repurposeMeta?.originalContentId
+          ? `repurpose:${repurposeMeta.originalContentId}:${formData.title || 'Untitled Video'}`
+          : videoFile
+            ? `upload:${videoFileKey(videoFile)}:${formData.title || 'Untitled Video'}`
+            : `upload:${finalVideoUrl}:${formData.title || 'Untitled Video'}`,
+        ...(repurposeMeta?.originalContentId ? { repurposeOf: repurposeMeta.originalContentId } : {}),
       } as any;
 
       // For drafts, just create the Library item — no scheduling needed.
@@ -729,7 +739,9 @@ export default function UploadCenter() {
               content_id: contentId,
               platform,
               account_id: accountId,
-              title: formData.title,
+              // DEF-10: use the defaulted title — raw formData.title can
+              // be "" and would create blank-titled queue rows.
+              title: contentPayload.title,
               description: formData.description,
               hashtags: formData.hashtags.split(',').map(h => h.trim()).filter(h => h),
               video_url: finalVideoUrl,

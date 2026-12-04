@@ -16,7 +16,7 @@
 // needs_reconnect state — the UI renders "—" + reason + Reconnect,
 // never 0 and never a placeholder number.
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Platform } from '../types';
 
 export type ChannelPlatform = Platform;
@@ -108,6 +108,7 @@ export interface ChannelAnalyticsData {
 export interface ChannelRefreshResult {
   message: string;
   refreshed: number;
+  skipped?: string[];
   errors?: string[];
 }
 
@@ -174,6 +175,9 @@ export function useChannelAnalytics(
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshErrors, setRefreshErrors] = useState<string[] | null>(null);
+  // DEF-06: accounts the server skipped (15-min cache still fresh) —
+  // surfaced so a Refresh that fetched nothing says so.
+  const [refreshSkipped, setRefreshSkipped] = useState<string[] | null>(null);
   // Item 3: is the data on screen from the local cache (stale until the
   // background refresh lands), and when was it cached?
   const [fromCache, setFromCache] = useState(false);
@@ -182,8 +186,17 @@ export function useChannelAnalytics(
 
   const cacheKey = `${ANALYTICS_CACHE_PREFIX}${platform}:${period}:${account}:${rankBy}:${limit}`;
 
+  // DEF-02: request-sequence guard. Tab switches fire a new load() each
+  // time with no cleanup, and GET /channels is slow (live platform API
+  // calls) — the previous tab's fetch resolves after the next tab's, and
+  // the unconditional setData below let the last resolver win, so each
+  // tab showed the previous tab's payload. A superseded fetch now
+  // applies nothing, and a payload for another platform never applies.
+  const requestSeq = useRef(0);
+
   const load = useCallback(async (opts?: { background?: boolean }) => {
     const background = !!opts?.background;
+    const mySeq = ++requestSeq.current;
     if (!background) setError(null);
     if (background) setRevalidating(true);
     try {
@@ -192,6 +205,8 @@ export function useChannelAnalytics(
       );
       if (!res.ok) throw new Error(`Channel analytics failed (HTTP ${res.status})`);
       const json = (await res.json()) as ChannelAnalyticsData;
+      if (mySeq !== requestSeq.current) return; // superseded by a newer tab/filter
+      if (json.platform !== platform) return; // belt-and-braces: never apply another platform's payload
       setData(json);
       setFromCache(false);
       setCachedAt(null);
@@ -199,8 +214,10 @@ export function useChannelAnalytics(
     } catch (e: any) {
       // Keep whatever is on screen (cached data or a previous fetch) —
       // a failed refresh must never blank the page.
+      if (mySeq !== requestSeq.current) return;
       setError(e?.message || 'Failed to load channel analytics');
     } finally {
+      if (mySeq !== requestSeq.current) return;
       if (background) setRevalidating(false);
       else setLoading(false);
     }
@@ -213,7 +230,14 @@ export function useChannelAnalytics(
     // and only costs a round-trip on a slow connection.
     // No cache: the usual loading state (skeletons) + foreground fetch.
     const cached = readAnalyticsCache(cacheKey);
-    if (cached) {
+    // DEF-02: never render a cached payload for another platform.
+    if (cached && cached.data.platform !== platform) {
+      setData(null);
+      setFromCache(false);
+      setCachedAt(null);
+      setLoading(true);
+      void load();
+    } else if (cached) {
       setData(cached.data);
       setCachedAt(cached.savedAt);
       setFromCache(true);
@@ -229,6 +253,8 @@ export function useChannelAnalytics(
       setLoading(true);
       void load();
     }
+    // DEF-02: switching tabs invalidates any in-flight fetch.
+    return () => { requestSeq.current++; };
   }, [cacheKey, load]);
 
   // Manual sync: POST /api/analytics/refresh re-fetches every connected
@@ -237,11 +263,13 @@ export function useChannelAnalytics(
   const refresh = useCallback(async () => {
     setRefreshing(true);
     setRefreshErrors(null);
+    setRefreshSkipped(null);
     try {
       const res = await fetch('/api/analytics/refresh', { method: 'POST' });
       const body = (await res.json().catch(() => ({}))) as ChannelRefreshResult;
       if (!res.ok) throw new Error(body?.message || `Refresh failed (HTTP ${res.status})`);
       if (body?.errors?.length) setRefreshErrors(body.errors);
+      if (body?.skipped?.length) setRefreshSkipped(body.skipped);
       await load();
     } catch (e: any) {
       setError(e?.message || 'Failed to refresh channel analytics');
@@ -261,7 +289,7 @@ export function useChannelAnalytics(
       }) + ' UTC'
     : null;
 
-  return { data, loading, error, refreshing, refreshErrors, refresh, reload: load, fromCache, cachedLabel, revalidating };
+  return { data, loading, error, refreshing, refreshErrors, refreshSkipped, refresh, reload: load, fromCache, cachedLabel, revalidating };
 }
 
 // "Nov 4, 2026 – Dec 3, 2026 UTC" (Wahdx wording, UTC dates).

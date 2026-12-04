@@ -29,7 +29,6 @@ import {
 import Logo from './components/Logo';
 import Tag from './components/Tag';
 import PlatformIcon, { PLATFORM_LABELS } from './components/PlatformIcon';
-import { setBootProgress, hideBootSplash } from '../lib/bootSplash';
 import type { Platform } from '../types';
 
 const APP_HREF = '/app';
@@ -81,13 +80,6 @@ function FadeSection({
 
 // ─── Page composition ─────────────────────────────────────────────────
 export default function Landing() {
-  // Boot splash (batch 3): the lazy Landing chunk arrived and the page
-  // mounted — the landing is really ready, so the splash can go.
-  useEffect(() => {
-    setBootProgress(100);
-    hideBootSplash();
-  }, []);
-
   return (
     <div className="min-h-screen bg-neo-bg text-neo-text font-sans antialiased">
       <Nav />
