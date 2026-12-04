@@ -88,13 +88,13 @@ export default function DashboardLayout() {
 
         {/* Header — sticky translucent with backdrop blur */}
         <header className="h-16 border-b-3 border-neo-border px-4 lg:px-8 flex items-center justify-between bg-neo-surface/80 backdrop-blur-md z-20 shrink-0 gap-4 sticky top-0">
-          {/* Wordmark (batch 3, #6): the header no longer shows the
-              per-page menu name ('Overview Dashboard', 'Upload Center',
-              ...) — each page already titles itself in its content.
-              Text wordmark, zero extra requests; the upload + settings
-              icons stay as they were. */}
+          {/* Wordmark (batch 3, #6; header revision v1.8.1: enlarged
+              slightly): the header no longer shows the per-page menu
+              name ('Overview Dashboard', 'Upload Center', ...) — each
+              page already titles itself in its content. Text wordmark,
+              zero extra requests. */}
           <div className="flex items-center gap-4 min-w-0">
-            <span className="text-base lg:text-lg font-black text-neo-text tracking-tight truncate">
+            <span className="text-lg lg:text-xl font-black text-neo-text tracking-tight truncate">
               Upload<span className="text-brand-purple">In</span>
             </span>
             <span 
@@ -106,25 +106,31 @@ export default function DashboardLayout() {
           </div>
           
           <div className="flex items-center gap-3 lg:gap-6 shrink-0">
+            {/* Upload — yellow neo-brutalist box, same treatment as the
+                pre-v1.2.4 header buttons (bg-brand-yellow, border-3,
+                hard shadow). Icon kept at 20px inside the 40px box —
+                clearly visible, not shrunk. */}
             <button 
               onClick={() => navigate('/app/upload')}
               aria-label="Create Content"
               title="Create Content"
-              className="w-9 h-9 flex items-center justify-center text-neo-text/70 hover:text-neo-text transition-colors shrink-0"
+              className="w-10 h-10 rounded-lg border-3 border-neo-border bg-brand-yellow text-neo-text flex items-center justify-center transition-all press-scale shrink-0"
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
             >
-              <ArrowUp size={18} />
+              <ArrowUp size={20} />
             </button>
 
             {/* Settings — the only header entry to /app/settings. The sidebar
                 has exactly 6 items, so Settings lives here as a
-                gear instead of a 7th nav item. */}
+                gear instead of a 7th nav item. Yellow box, same as Upload. */}
             <button
               onClick={() => navigate('/app/settings')}
               aria-label="Settings"
               title="Settings"
-              className="w-9 h-9 flex items-center justify-center text-neo-text/70 hover:text-neo-text transition-colors shrink-0"
+              className="w-10 h-10 rounded-lg border-3 border-neo-border bg-brand-yellow text-neo-text flex items-center justify-center transition-all press-scale shrink-0"
+              style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
             >
-              <SettingsIcon size={18} />
+              <SettingsIcon size={20} />
             </button>
 
             <div className="flex items-center gap-3 lg:border-l-3 lg:border-neo-border lg:pl-6 h-8">
