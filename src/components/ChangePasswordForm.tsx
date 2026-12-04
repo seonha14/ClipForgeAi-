@@ -9,15 +9,17 @@ import toast from 'react-hot-toast';
 import PasswordField from './PasswordField';
 
 /**
- * ChangePasswordForm (v1.5.0, #10)
+ * ChangePasswordForm (v1.5.0, #10; v1.7.0, #5: email-verified two-step)
  *
- * Logged-in users change their own password from the Profile page.
- * Posts to POST /api/auth/change-password with the current + new
- * password; the server enforces the Secure SDLC policy (min 8 chars,
- * upper + lower + digit + symbol) and the lockout counters are cleared
- * on success. All errors are generic — the form never says whether the
- * current password was wrong vs anything else beyond the server's
- * message.
+ * Logged-in users change their own password from the Settings page
+ * (Security section — moved here from Profile in v1.7.0). Posts to
+ * POST /api/auth/change-password with the current + new password; the
+ * server verifies the current password, enforces the Secure SDLC policy
+ * (min 8 chars, upper + lower + digit + symbol), then emails a
+ * single-use confirmation link (1h) to the REGISTERED account email —
+ * the password only changes after the link is clicked. The form never
+ * says whether the current password was wrong vs anything else beyond
+ * the server's message.
  */
 export default function ChangePasswordForm() {
   const [currentPassword, setCurrentPassword] = useState('');
@@ -53,7 +55,7 @@ export default function ChangePasswordForm() {
         /* ignore parse error */
       }
       if (!res.ok) throw new Error(message || `HTTP ${res.status}`);
-      toast.success('Password changed');
+      toast.success('Confirmation link sent — check your email');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -75,11 +77,13 @@ export default function ChangePasswordForm() {
       </h3>
       <p className="text-xs text-neo-text/60 font-medium mb-6">
         At least 8 characters, with an uppercase letter, a lowercase letter, a number and a symbol.
+        For your security, we email a confirmation link to your registered address — your password
+        only changes after you click it.
       </p>
       {done && (
         <div className="flex items-start gap-2 bg-emerald-100 border-2 border-emerald-400 rounded-lg px-4 py-3 mb-4">
           <CheckCircle2 size={16} className="text-emerald-700 shrink-0 mt-0.5" />
-          <p className="text-sm font-bold text-emerald-800">Your password was changed.</p>
+          <p className="text-sm font-bold text-emerald-800">Check your email — we sent a confirmation link to your registered address. Your password changes only after you click it (link expires in 1 hour).</p>
         </div>
       )}
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -132,10 +136,10 @@ export default function ChangePasswordForm() {
         >
           {submitting ? (
             <>
-              <Loader2 size={16} className="animate-spin" /> Changing…
+              <Loader2 size={16} className="animate-spin" /> Sending…
             </>
           ) : (
-            'Change password'
+            'Send confirmation email'
           )}
         </button>
       </form>

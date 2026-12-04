@@ -18,7 +18,6 @@ import { User, Mail, MessageCircle, LogOut } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import { useIsOwner } from '../lib/useIsOwner';
 import ConnectedAccountsSection from '../components/ConnectedAccountsSection';
-import ChangePasswordForm from '../components/ChangePasswordForm';
 
 export default function Profile() {
   const navigate = useNavigate();
@@ -164,7 +163,8 @@ export default function Profile() {
         disconnectAccount={disconnectAccount}
       />
 
-      <ChangePasswordForm />
+      {/* Change Password moved to Settings → Security (batch 3, #5) —
+          Profile no longer shows the form. */}
 
       <button
         type="button"

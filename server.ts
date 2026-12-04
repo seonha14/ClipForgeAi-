@@ -344,6 +344,7 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/verify-email",
   "/api/auth/forgot-password",
   "/api/auth/reset-password",
+  "/api/auth/change-password/confirm",
   "/api/auth/google/callback",
   "/api/auth/tiktok/callback",
   "/api/auth/instagram/callback",
@@ -1426,11 +1427,19 @@ app.post("/api/auth/logout", async (req, res) => {
   res.json({ success: true });
 });
 
-// POST /api/auth/change-password — logged-in user changes their own
-// password (v1.5.0, #10). Requires the current password, enforces the
-// Secure SDLC policy on the new one, and clears the login lockout
-// counters. Rate-limited per IP like login (5 failures / 15 min share
-// the login limiter's key space via checkAuthRateLimit here).
+// POST /api/auth/change-password — REQUEST step of the email-verified
+// password change (revision batch 3, v1.7.0, #5). The new password is
+// NOT applied here: it is hashed with bcrypt and stored pending, a
+// single-use confirmation token (SHA-256, 1h, same pattern as
+// forgot-password) is emailed to the REGISTERED account email via
+// Resend, and the password only changes when POST
+// /api/auth/change-password/confirm consumes the link. Requires the
+// current password, enforces the Secure SDLC policy, and is rate-limited
+// per IP+account (5/15 min). The pending columns live in
+// supabase-password-change-verify.sql; until it is run this endpoint
+// answers 503 (fail closed, nothing sent). Other sessions are NOT
+// invalidated after a change — that needs server-side sessions (session
+// hardening, deferred by the owner 2026-12-03) — flagged as follow-up.
 app.post("/api/auth/change-password", async (req: any, res) => {
   const user = req.user as { id: string; email: string } | undefined;
   if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -1449,34 +1458,103 @@ app.post("/api/auth/change-password", async (req: any, res) => {
   }
   const passwordError = validatePassword(newPassword);
   if (passwordError) return res.status(400).json({ error: passwordError });
-  if (!currentPassword || newPassword === currentPassword) {
+  if (newPassword === currentPassword) {
     return res.status(400).json({ error: "New password must be different from the current one" });
   }
   if (!supabase) return res.status(503).json({ error: "Auth storage unavailable" });
   try {
     const { data: row, error } = await supabase
       .from("app_users")
-      .select("id, password_hash")
+      .select("id, email, password_hash")
       .eq("id", user.id)
       .single();
     if (error || !row) return res.status(401).json({ error: "Invalid email or password" });
     const ok = await bcrypt.compare(currentPassword, row.password_hash);
     if (!ok) return res.status(401).json({ error: "Invalid email or password" });
-    const passwordHash = await bcrypt.hash(newPassword, 12);
+    // Hash the NEW password now (bcrypt, same cost as login/reset) and
+    // store only the hash pending — plaintext is never stored or logged.
+    // A new request overwrites any earlier pending one (latest token
+    // wins); the per-IP+account rate limiter above bounds email spam.
+    const pendingHash = await bcrypt.hash(newPassword, 12);
+    const token = crypto.randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString();
     const { error: updateError } = await supabase
       .from("app_users")
-      .update({ password_hash: passwordHash })
+      .update({
+        pending_password_hash: pendingHash,
+        pending_password_token_hash: hashVerificationToken(token),
+        pending_password_expires_at: expiresAt,
+      })
       .eq("id", user.id);
     if (updateError) throw updateError;
-    // Clear the login lockout counters (best-effort pre-migration).
-    try {
-      await supabase.from("app_users").update({ failed_login_attempts: 0, locked_until: null }).eq("id", user.id);
-    } catch { /* pre-migration: nothing to reset */ }
-    await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_changed", "app_user", user.id, { email: user.email });
+    // The link goes ONLY to the registered account email from the DB
+    // row — never to a client-supplied address.
+    const protocol = req.headers["x-forwarded-proto"] || "https";
+    const host = req.get("host");
+    const origin = process.env.APP_URL || `${protocol}://${host}`;
+    const link = `${origin}/confirm-password-change?token=${token}`;
+    const sent = await sendResendEmail(
+      row.email,
+      "Confirm your ClipForge password change",
+      `<p>Click the link below to confirm your ClipForge password change. The link expires in 1 hour and can only be used once.</p><p><a href="${link}">Confirm password change</a></p><p>If you did not request this, ignore this email — your password stays unchanged.</p>`
+    );
+    if (!sent) {
+      console.error("[auth/change-password] confirmation email failed to send");
+      // Roll back the pending change so a stale token never lingers.
+      try {
+        await supabase
+          .from("app_users")
+          .update({ pending_password_hash: null, pending_password_token_hash: null, pending_password_expires_at: null })
+          .eq("id", user.id);
+      } catch { /* best-effort rollback */ }
+      return res.status(503).json({ error: "Could not send the confirmation email. Try again later." });
+    }
+    await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_change_requested", "app_user", user.id, { email: row.email });
     return res.json({ ok: true });
   } catch (e: any) {
     console.error("[auth/change-password] error:", e?.message || e);
-    return res.status(503).json({ error: "Auth storage unavailable" });
+    return res.status(503).json({ error: "Password change is unavailable right now. Try again later." });
+  }
+});
+
+// POST /api/auth/change-password/confirm — CONFIRM step (batch 3, #5).
+// PUBLIC, rate-limited per IP. Consumes the emailed link: the token is
+// single-use (cleared on success), SHA-256 compared with
+// timingSafeEqualStr, 1h expiry — same pattern as reset-password. On
+// success the pending bcrypt hash becomes the account password and the
+// login lockout counters are reset. Wrong/expired/used token answers
+// with the same generic 400 — never reveals whether the token existed.
+app.post("/api/auth/change-password/confirm", async (req, res) => {
+  const body: any = req.body || {};
+  const token = typeof body.token === "string" ? body.token : "";
+  if (!checkAuthRateLimit(`changepw-confirm:${req.ip || "unknown"}`, 10, 3600 * 1000)) {
+    return res.status(429).json({ error: "Too many requests. Try again later." });
+  }
+  const invalid = () => res.status(400).json({ error: "This confirmation link is invalid or expired. Request a password change again from Settings." });
+  if (!token || !supabase) return invalid();
+  try {
+    const { data: user, error } = await supabase
+      .from("app_users")
+      .select("id, email, pending_password_hash, pending_password_token_hash, pending_password_expires_at")
+      .eq("pending_password_token_hash", hashVerificationToken(token))
+      .maybeSingle();
+    if (error) throw error;
+    if (!user) return invalid();
+    const storedHash = typeof user.pending_password_token_hash === "string" ? user.pending_password_token_hash : "";
+    const pendingHash = typeof user.pending_password_hash === "string" ? user.pending_password_hash : "";
+    const expiresAt = user.pending_password_expires_at ? new Date(user.pending_password_expires_at).getTime() : 0;
+    if (!storedHash || !pendingHash || !timingSafeEqualStr(hashVerificationToken(token), storedHash)) return invalid();
+    if (!expiresAt || Date.now() > expiresAt) return invalid();
+    const { error: updateError } = await supabase
+      .from("app_users")
+      .update({ password_hash: pendingHash, pending_password_hash: null, pending_password_token_hash: null, pending_password_expires_at: null, failed_login_attempts: 0, locked_until: null })
+      .eq("id", user.id);
+    if (updateError) throw updateError;
+    await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_changed", "app_user", user.id, { email: user.email });
+    return res.json({ ok: true });
+  } catch (e: any) {
+    console.error("[auth/change-password/confirm] error:", e?.message || e);
+    return invalid();
   }
 });
 
@@ -8839,7 +8917,7 @@ app.get("/api/adminwok/overview", async (req: any, res) => {
 // bootstrap only (it 403s once any user exists), and the Login page no
 // longer links to it. Tester accounts are created email_verified=true —
 // the owner vouches for the address — so they can log in immediately;
-// they can change their password from Profile or via forgot-password.
+// they can change their password from Settings (email-verified) or via forgot-password.
 // Password policy (validatePassword) applies here too.
 app.post("/api/adminwok/users", async (req: any, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });

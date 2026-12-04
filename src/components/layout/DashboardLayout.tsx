@@ -56,24 +56,9 @@ function PageLoader() {
   );
 }
 
-const PAGE_TITLES: Record<string, string> = {
-  '/app': 'Overview Dashboard',
-  '/app/upload': 'Upload Center',
-  '/app/calendar': 'Content Calendar',
-  '/app/accounts': 'Connected Accounts',
-  '/app/library': 'Content Library',
-  '/app/analytics': 'Analytics',
-  '/app/queue': 'Distribution Queue',
-  '/app/settings': 'Settings',
-  '/app/profile': 'Profile',
-  '/app/adminwok': 'AdminWok',
-};
-
 export default function DashboardLayout() {
   const location = useLocation();
   const navigate = useNavigate();
-
-  const getPageTitle = () => PAGE_TITLES[location.pathname] || 'Overview';
 
   const { isBackendOnline } = useStore();
 
@@ -103,8 +88,15 @@ export default function DashboardLayout() {
 
         {/* Header — sticky translucent with backdrop blur */}
         <header className="h-16 border-b-3 border-neo-border px-4 lg:px-8 flex items-center justify-between bg-neo-surface/80 backdrop-blur-md z-20 shrink-0 gap-4 sticky top-0">
+          {/* Wordmark (batch 3, #6): the header no longer shows the
+              per-page menu name ('Overview Dashboard', 'Upload Center',
+              ...) — each page already titles itself in its content.
+              Text wordmark, zero extra requests; the upload + settings
+              icons stay as they were. */}
           <div className="flex items-center gap-4 min-w-0">
-            <h2 className="text-base lg:text-lg font-black text-neo-text tracking-tight truncate">{getPageTitle()}</h2>
+            <span className="text-base lg:text-lg font-black text-neo-text tracking-tight truncate">
+              Upload<span className="text-brand-purple">In</span>
+            </span>
             <span 
               className="hidden md:inline-block px-2.5 py-1 bg-brand-lime/30 text-neo-text rounded-md text-[9px] font-black uppercase tracking-wider border-2 border-neo-border"
               style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}

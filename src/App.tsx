@@ -13,6 +13,9 @@
  *                since v1.5.0 #10 — no link from Login anymore)
  *   /forgot-password → ForgotPassword (public auth — eager, tiny)
  *   /reset-password  → ResetPassword (public auth — eager, tiny)
+ *   /confirm-password-change → ConfirmPasswordChange (public auth —
+ *                eager, tiny; landing page of the email-verified
+ *                password-change confirmation link, v1.7.0 #5)
  *   /app/*     → AppShell → DashboardLayout (lazy, heavy: zustand,
  *                motion, recharts, googleapis, gemini)
  *
@@ -27,6 +30,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
+import ConfirmPasswordChange from './pages/ConfirmPasswordChange';
 
 const Landing = lazy(() => import('./landing/Landing'));
 const AppShell = lazy(() => import('./AppShell'));
@@ -49,6 +53,7 @@ export default function App() {
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/confirm-password-change" element={<ConfirmPasswordChange />} />
       <Route
         path="/app/*"
         element={

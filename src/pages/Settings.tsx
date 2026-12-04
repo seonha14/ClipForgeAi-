@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import ConnectedAccountsSection from '../components/ConnectedAccountsSection';
+import ChangePasswordForm from '../components/ChangePasswordForm';
 import { version as APP_VERSION } from '../../package.json';
 import toast from 'react-hot-toast';
 import { useStore } from '../store/useStore';
@@ -133,9 +134,11 @@ export default function Settings() {
         <div className="space-y-2">
            {/*
              * Only General and API Keys are shown. The other SaaS tabs
-             * (Profile, Automation, Notifications, Security, Billing,
-             * Database) are hidden until they actually work — the API Keys
-             * tab stays visible as the locked "Future SaaS" placeholder.
+             * (Profile, Automation, Notifications, Billing, Database)
+             * are hidden until they actually work — the API Keys tab
+             * stays visible as the locked "Future SaaS" placeholder.
+             * Security lives in the General column below (Change
+             * Password, email-verified since v1.7.0 #5).
              */}
            {(
              [
@@ -276,6 +279,18 @@ export default function Settings() {
                     <span className={`absolute top-[3px] w-5 h-5 rounded-full bg-neo-text border-2 border-neo-border transition-all ${retentionEnabled ? 'left-[29px]' : 'left-[3px]'}`} />
                  </button>
               </div>
+           </div>
+
+           {/* Security (batch 3, #5): Change Password moved here from
+               Profile. Email-verified two-step flow — the form sends a
+               confirmation link to the registered account email and the
+               password only changes after the link is clicked. */}
+           <div id="security" className="space-y-4">
+              <div className="flex items-center gap-2">
+                 <ShieldCheck size={18} className="text-neo-text shrink-0" />
+                 <h2 className="text-lg font-black text-neo-text">Security</h2>
+              </div>
+              <ChangePasswordForm />
            </div>
 
            <div className="pt-10 flex items-center justify-between">

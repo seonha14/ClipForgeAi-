@@ -61,6 +61,70 @@
     <style>
       html, body { background: #fffbeb; margin: 0; }
       body { font-family: "Space Grotesk", ui-sans-serif, system-ui, sans-serif; color: #1a1a1a; }
+
+      /* ── Boot splash (revision batch 3, v1.7.0) ──────────────────────
+         Pure inline HTML+CSS: zero extra network requests (inline SVG
+         logo, no font, no image, no JS file). Paints with index.html, so
+         on a slow connection the user sees a live logo + progress bar
+         instead of Chrome's frozen title/favicon placeholder while the
+         JS bundle downloads.
+         Logo only — no text anywhere on the splash. The progress bar is
+         stage-driven by the app JS (src/lib/bootSplash.ts) at real boot
+         milestones: 30 = bundle loaded, 50 = session check, 70 = session
+         OK, 100 = initial data ready. Before the bundle runs, the bar is
+         indeterminate (sliding = honestly "still connecting", e.g. while
+         the trial machine cold-starts) — never a fake timer. */
+      #boot-splash {
+        position: fixed; inset: 0; z-index: 9999;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 28px; background: #fffbeb;
+        transition: opacity 0.35s ease;
+      }
+      #boot-splash.boot-splash--done { opacity: 0; pointer-events: none; }
+      #boot-splash .boot-splash__logo { width: 96px; height: 96px; display: block; }
+      /* Up-arrow bobs up-down like an upload indicator (transform-only,
+         GPU-friendly). */
+      #boot-splash .boot-splash__arrow {
+        animation: boot-arrow-bob 1.2s ease-in-out infinite;
+        transform-box: fill-box; transform-origin: center;
+      }
+      @keyframes boot-arrow-bob {
+        0%, 100% { transform: translateY(4px); }
+        50% { transform: translateY(-6px); }
+      }
+      /* Facebook-style progress bar: thin track + yellow fill. */
+      #boot-splash .boot-splash__track {
+        width: 160px; height: 4px; border-radius: 9999px;
+        background: #e8e4d3; overflow: hidden;
+      }
+      #boot-splash .boot-splash__fill {
+        height: 100%; width: 0; border-radius: 9999px; background: #facc15;
+        transition: width 0.35s ease; position: relative; overflow: hidden;
+      }
+      /* Indeterminate (pre-bundle): the bar slides across the track. */
+      #boot-splash .boot-splash__fill.is-indeterminate {
+        width: 40%;
+        animation: boot-slide 1.3s ease-in-out infinite alternate;
+      }
+      @keyframes boot-slide {
+        from { transform: translateX(-110%); }
+        to { transform: translateX(400%); }
+      }
+      /* Determinate (boot stages): a shimmer sweeps across the fill. */
+      #boot-splash .boot-splash__fill:not(.is-indeterminate)::after {
+        content: ""; position: absolute; inset: 0;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+        animation: boot-shimmer 1.6s linear infinite;
+      }
+      @keyframes boot-shimmer {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(100%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash .boot-splash__arrow,
+        #boot-splash .boot-splash__fill,
+        #boot-splash .boot-splash__fill::after { animation: none; }
+      }
     </style>
 
     <!-- JSON-LD structured data -->
@@ -83,6 +147,21 @@
     </script>
   </head>
   <body>
+    <!-- Boot splash (batch 3, v1.7.0): logo only, no text. Sits outside
+         #root so React never touches it; the app JS hides it once boot
+         really completes (see src/lib/bootSplash.ts). -->
+    <div id="boot-splash" aria-hidden="true" data-boot-stage="0">
+      <svg class="boot-splash__logo" viewBox="0 0 96 96" aria-hidden="true">
+        <rect x="6" y="6" width="84" height="84" rx="18" fill="#facc15" stroke="#1a1a1a" stroke-width="9" />
+        <g class="boot-splash__arrow" fill="none" stroke="#1a1a1a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M48 66V33" />
+          <path d="M33 46.5L48 31.5L63 46.5" />
+        </g>
+      </svg>
+      <div class="boot-splash__track" aria-hidden="true">
+        <div class="boot-splash__fill is-indeterminate"></div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

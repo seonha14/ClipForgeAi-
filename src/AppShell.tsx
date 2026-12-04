@@ -14,6 +14,7 @@
 import { useEffect } from 'react';
 import DashboardLayout from './components/layout/DashboardLayout';
 import { useStore } from './store/useStore';
+import { setBootProgress, hideBootSplash } from './lib/bootSplash';
 
 export default function AppShell() {
   const { fetchInitialData, checkScheduledJobs, isDemoMode } = useStore();
@@ -22,23 +23,34 @@ export default function AppShell() {
     console.log('[BOOT][phase1] Starting progressive bootstrap');
     const bootStart = performance.now();
 
-    async function init() {
+    // Boot splash (batch 3): stage-driven by real events — the bar
+    // advances only when a milestone actually happens, and hides only
+    // when boot really settles (session + data, or a handled error).
+    async function init(): Promise<boolean> {
       try {
         // Route guard: no session → login page.
+        setBootProgress(50);
         const meRes = await fetch('/api/auth/me');
         if (meRes.status === 401) {
           window.location.href = '/login';
-          return;
+          return false;
         }
+        setBootProgress(70);
         await fetchInitialData();
+        return true;
       } catch (err) {
         console.error('[BOOT][error] Initialization error:', err);
         // Even on error, the app shell is already rendered — no hard lock.
+        return true;
       }
     }
 
-    init().then(() => {
+    init().then((booted) => {
       console.log(`[BOOT][complete] Bootstrap finished in ${Math.round(performance.now() - bootStart)}ms`);
+      if (booted) {
+        setBootProgress(100);
+        hideBootSplash();
+      }
     });
   }, [fetchInitialData]);
 
