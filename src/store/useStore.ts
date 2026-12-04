@@ -1105,8 +1105,11 @@ export const useStore = create<AppState>((set, get) => ({
           thumbnail_url: contentData.thumbnailUrl,
           video_url: contentData.videoUrl,
           platforms: contentData.platforms,
-          schedule_date: contentData.scheduleDate,
-          schedule_time: contentData.scheduleTime,
+          // DEF-01 (2026-12-04): never send schedule_date/schedule_time as
+          // "" — Postgres rejects "" for a DATE column and the whole draft
+          // save 500s. Omit them when no date/time was picked.
+          ...(contentData.scheduleDate ? { schedule_date: contentData.scheduleDate } : {}),
+          ...(contentData.scheduleTime ? { schedule_time: contentData.scheduleTime } : {}),
           visibility: contentData.visibility,
           status: 'scheduled'
         }),

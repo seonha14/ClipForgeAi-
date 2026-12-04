@@ -9585,6 +9585,14 @@ function pickContentFields(body: any): Record<string, any> {
   for (const f of CONTENT_WRITE_FIELDS) {
     if (body && Object.prototype.hasOwnProperty.call(body, f)) out[f] = body[f];
   }
+  // DEF-01 (2026-12-04, QA QA-2026-1204-01): the Upload Center posts
+  // schedule_date: "" when no date is picked (Post Now / Save as Draft —
+  // the form initialises scheduleDate to ""). Postgres rejects "" for a
+  // DATE column ("invalid input syntax for type date"), which 500'd every
+  // draft save. An empty date/time means "no schedule" — drop the fields
+  // so the insert uses the column default instead of failing.
+  if (out.schedule_date === "") delete out.schedule_date;
+  if (out.schedule_time === "") delete out.schedule_time;
   return out;
 }
 
@@ -9600,7 +9608,11 @@ app.post("/api/contents", async (req, res) => {
     res.status(201).json(data);
   } catch (e: any) {
     console.error("[contents] insert error:", e?.message || e);
-    res.status(500).json({ error: "Failed to create content" });
+    // DEF-01 follow-up: surface the real reason instead of a generic
+    // message — the old "Failed to create content" hid the cause for a
+    // whole day (QA 2026-12-04). The endpoint is authenticated and the
+    // message names a column/type, never a secret.
+    res.status(500).json({ error: `Failed to create content: ${e?.message || "unknown error"}` });
   }
 });
 
