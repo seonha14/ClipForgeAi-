@@ -111,6 +111,57 @@ export interface ChannelRefreshResult {
   errors?: string[];
 }
 
+// Client-side cache for channel analytics (v1.8.4, item 3).
+//
+// Reopening Analytics used to re-fetch everything: on a slow connection
+// the page sat on skeletons for seconds. The payload is now cached in
+// localStorage per query (platform/period/account/rankBy/limit), TTL
+// 15 min to match the server-side cache. On open, cached data renders
+// immediately with a "Cached" indicator while a background refresh
+// revalidates; if the refresh fails or the user is offline, the cached
+// data stays on screen with a retry — never a blank page (consistent
+// with the v1.8.2 skeleton/offline work). The 15-min server-side
+// refresh throttle is untouched: this only caches GET responses, and
+// manual Refresh still POSTs /api/analytics/refresh.
+const ANALYTICS_CACHE_PREFIX = 'clipforge:analytics:v1:';
+const ANALYTICS_CACHE_TTL_MS = 15 * 60 * 1000;
+
+interface AnalyticsCacheEntry {
+  savedAt: number;
+  data: ChannelAnalyticsData;
+}
+
+function readAnalyticsCache(key: string): AnalyticsCacheEntry | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AnalyticsCacheEntry;
+    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.data) return null;
+    if (parsed.data.platform === undefined) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeAnalyticsCache(key: string, data: ChannelAnalyticsData): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), data } satisfies AnalyticsCacheEntry));
+  } catch {
+    // Storage full or unavailable (private mode): evict older analytics
+    // caches and retry once; if that fails, run uncached.
+    try {
+      for (let i = window.localStorage.length - 1; i >= 0; i--) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(ANALYTICS_CACHE_PREFIX) && k !== key) window.localStorage.removeItem(k);
+      }
+      window.localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), data } satisfies AnalyticsCacheEntry));
+    } catch {
+      /* run uncached */
+    }
+  }
+}
+
 export function useChannelAnalytics(
   platform: ChannelPlatform,
   period: ChannelPeriod,
@@ -123,26 +174,62 @@ export function useChannelAnalytics(
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshErrors, setRefreshErrors] = useState<string[] | null>(null);
+  // Item 3: is the data on screen from the local cache (stale until the
+  // background refresh lands), and when was it cached?
+  const [fromCache, setFromCache] = useState(false);
+  const [cachedAt, setCachedAt] = useState<number | null>(null);
+  const [revalidating, setRevalidating] = useState(false);
 
-  const load = useCallback(async () => {
-    setError(null);
+  const cacheKey = `${ANALYTICS_CACHE_PREFIX}${platform}:${period}:${account}:${rankBy}:${limit}`;
+
+  const load = useCallback(async (opts?: { background?: boolean }) => {
+    const background = !!opts?.background;
+    if (!background) setError(null);
+    if (background) setRevalidating(true);
     try {
       const res = await fetch(
         `/api/analytics/channels?platform=${platform}&period=${period}&account=${encodeURIComponent(account)}&rankBy=${rankBy}&limit=${limit}`
       );
       if (!res.ok) throw new Error(`Channel analytics failed (HTTP ${res.status})`);
-      setData((await res.json()) as ChannelAnalyticsData);
+      const json = (await res.json()) as ChannelAnalyticsData;
+      setData(json);
+      setFromCache(false);
+      setCachedAt(null);
+      writeAnalyticsCache(cacheKey, json);
     } catch (e: any) {
+      // Keep whatever is on screen (cached data or a previous fetch) —
+      // a failed refresh must never blank the page.
       setError(e?.message || 'Failed to load channel analytics');
     } finally {
-      setLoading(false);
+      if (background) setRevalidating(false);
+      else setLoading(false);
     }
-  }, [platform, period, account, rankBy, limit]);
+  }, [platform, period, account, rankBy, limit, cacheKey]);
 
   useEffect(() => {
-    setLoading(true);
-    load();
-  }, [load]);
+    // Show cached data immediately, then revalidate in the background —
+    // unless the cache is still fresh (<15 min, matching the server-side
+    // cache TTL), in which case a re-fetch would return the same payload
+    // and only costs a round-trip on a slow connection.
+    // No cache: the usual loading state (skeletons) + foreground fetch.
+    const cached = readAnalyticsCache(cacheKey);
+    if (cached) {
+      setData(cached.data);
+      setCachedAt(cached.savedAt);
+      setFromCache(true);
+      setError(null);
+      setLoading(false);
+      if (Date.now() - cached.savedAt >= ANALYTICS_CACHE_TTL_MS) {
+        void load({ background: true });
+      }
+    } else {
+      setData(null);
+      setFromCache(false);
+      setCachedAt(null);
+      setLoading(true);
+      void load();
+    }
+  }, [cacheKey, load]);
 
   // Manual sync: POST /api/analytics/refresh re-fetches every connected
   // account from its platform (throttled to once per 15 min per account
@@ -163,7 +250,18 @@ export function useChannelAnalytics(
     }
   }, [load]);
 
-  return { data, loading, error, refreshing, refreshErrors, refresh, reload: load };
+  const cachedLabel = cachedAt
+    ? new Date(cachedAt).toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+        timeZone: 'UTC',
+      }) + ' UTC'
+    : null;
+
+  return { data, loading, error, refreshing, refreshErrors, refresh, reload: load, fromCache, cachedLabel, revalidating };
 }
 
 // "Nov 4, 2026 – Dec 3, 2026 UTC" (Wahdx wording, UTC dates).

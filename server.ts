@@ -4692,13 +4692,27 @@ async function fetchYtTopVideos(accountId: string, rankBy: string, limit: number
   const meta = await youtube.channels.list({ part: ["contentDetails"], mine: true });
   const uploadsId = meta.data.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
   if (!uploadsId) return [];
-  trackQuota(1);
-  const listRes = await youtube.playlistItems.list({ part: ["snippet"], playlistId: uploadsId, maxResults: 50 });
-  const ids = (listRes.data.items || []).map((v: any) => v.snippet?.resourceId?.videoId).filter(Boolean);
+  // Paginate the uploads playlist (was: latest 50 only): a "Top views"
+  // list that only sees the newest 50 videos can miss the channel's
+  // most-viewed video. Cap 100 items (2 playlist pages + 2 details
+  // calls = 5 quota units total, cached 15 min).
+  let ids: string[] = [];
+  let pageToken: string | undefined = undefined;
+  while (ids.length < 100) {
+    trackQuota(1);
+    const listRes = await youtube.playlistItems.list({ part: ["snippet"], playlistId: uploadsId, maxResults: 50, ...(pageToken ? { pageToken } : {}) });
+    ids = ids.concat((listRes.data.items || []).map((v: any) => v.snippet?.resourceId?.videoId).filter(Boolean));
+    pageToken = listRes.data.nextPageToken || undefined;
+    if (!pageToken) break;
+  }
   if (ids.length === 0) return [];
-  trackQuota(1);
-  const detailsRes = await youtube.videos.list({ part: ["snippet", "statistics"], id: ids });
-  let videos = (detailsRes.data.items || []).map((v: any) => ({
+  let items: any[] = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    trackQuota(1);
+    const detailsRes = await youtube.videos.list({ part: ["snippet", "statistics"], id: ids.slice(i, i + 50) });
+    items = items.concat(detailsRes.data.items || []);
+  }
+  let videos = items.map((v: any) => ({
     title: v.snippet?.title || "",
     thumbnailUrl: v.snippet?.thumbnails?.medium?.url || v.snippet?.thumbnails?.default?.url || null,
     permalinkUrl: `https://www.youtube.com/watch?v=${v.id}`,
@@ -4717,32 +4731,45 @@ async function fetchTikTokTopVideos(account: any, rankBy: string, limit: number)
   const cached = youtubeMetadataCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
   const accessToken = await getValidTikTokAccessToken(account as TikTokAccountRow);
-  const res = await fetch("https://open.tiktokapis.com/v2/video/list/", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      max_count: 20,
-      cursor: 0,
-      fields: ["id", "title", "cover_image_url", "share_url", "view_count", "like_count", "comment_count", "share_count", "create_time"],
-    }),
-  });
-  const data: any = await res.json().catch(() => ({}));
-  const err = data?.error;
-  if (!res.ok || err) {
-    const e: any = new Error(err?.message || err?.code || `HTTP ${res.status}`);
-    e.kind = channelErrorKind(err || {});
-    e.missingScope = e.kind === "scope" ? "video.list" : null;
-    throw e;
+  // Paginate (was: first 20 videos only): the refresh path already pages
+  // to 200 for the same reason — a "Top views" list must see more than
+  // the newest 20. Cap 10 pages / 200 videos, same as refresh.
+  let videos: any[] = [];
+  let cursor: any = 0;
+  let hasMore = true;
+  let pages = 0;
+  while (hasMore && pages < 10) {
+    pages++;
+    const res = await fetch("https://open.tiktokapis.com/v2/video/list/", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        max_count: 20,
+        cursor,
+        fields: ["id", "title", "cover_image_url", "share_url", "view_count", "like_count", "comment_count", "share_count", "create_time"],
+      }),
+    });
+    const data: any = await res.json().catch(() => ({}));
+    const err = data?.error;
+    if (!res.ok || err) {
+      const e: any = new Error(err?.message || err?.code || `HTTP ${res.status}`);
+      e.kind = channelErrorKind(err || {});
+      e.missingScope = e.kind === "scope" ? "video.list" : null;
+      throw e;
+    }
+    videos = videos.concat((data?.data?.videos || []).map((v: any) => ({
+      title: v.title || "",
+      thumbnailUrl: v.cover_image_url || null,
+      permalinkUrl: v.share_url || null,
+      platformLabel: "TikTok",
+      views: Number(v.view_count) || 0,
+      likes: Number(v.like_count) || 0,
+      publishedAt: v.create_time ? new Date(Number(v.create_time) * 1000).toISOString() : null,
+    })));
+    hasMore = !!data?.data?.has_more;
+    cursor = data?.data?.cursor;
+    if (cursor === undefined || cursor === null) hasMore = false;
   }
-  let videos = (data?.data?.videos || []).map((v: any) => ({
-    title: v.title || "",
-    thumbnailUrl: v.cover_image_url || null,
-    permalinkUrl: v.share_url || null,
-    platformLabel: "TikTok",
-    views: Number(v.view_count) || 0,
-    likes: Number(v.like_count) || 0,
-    publishedAt: v.create_time ? new Date(Number(v.create_time) * 1000).toISOString() : null,
-  }));
   videos = sortTopVideos(videos, rankBy).slice(0, limit);
   youtubeMetadataCache.set(cacheKey, { data: videos, timestamp: Date.now() });
   return videos;
@@ -4759,8 +4786,18 @@ async function fetchIgTopVideos(account: any, rankBy: string, limit: number, vie
     throw e;
   }
   const mediaFields = "id,caption,media_type,media_product_type,thumbnail_url,timestamp,like_count,comments_count,permalink";
-  const page = await igGet(account, accessToken, `/media?fields=${mediaFields}&limit=50`);
-  let videos = (page?.data || [])
+  // Paginate (was: first 50 media only): same 2-page / 200-item cap as
+  // the refresh path, so Top-videos ranking sees the same set.
+  let media: any[] = [];
+  let after: string | null = null;
+  let mediaPages = 0;
+  do {
+    mediaPages++;
+    const page = await igGet(account, accessToken, `/media?fields=${mediaFields}&limit=100${after ? `&after=${after}` : ""}`);
+    media = media.concat(page?.data || []);
+    after = page?.paging?.cursors?.after || null;
+  } while (after && mediaPages < 2);
+  let videos = media
     .filter((m: any) => m.media_type === "VIDEO" || m.media_product_type === "REELS")
     .map((m: any) => ({
       title: m.caption || "",
@@ -4795,14 +4832,24 @@ async function fetchFbTopVideos(account: any, rankBy: string, limit: number): Pr
     throw e;
   }
   const pageId = account.external_id;
-  const res = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(pageId)}/videos?fields=id,title,description,created_time,permalink_url,picture&limit=20&access_token=${encodeURIComponent(pageAccessToken)}`, { method: "GET" });
-  const data: any = await res.json().catch(() => ({}));
-  if (!res.ok || data?.error) {
-    const e: any = new Error(data?.error?.message || `HTTP ${res.status}`);
-    e.kind = channelErrorKind(data?.error || {});
-    throw e;
-  }
-  let videos = (data?.data || []).map((v: any) => ({
+  // Paginate (was: first 20 videos only): same 3-page / 300-item cap as
+  // the refresh path, so Top-videos ranking sees the same set.
+  let raw: any[] = [];
+  let after: string | null = null;
+  let videoPages = 0;
+  do {
+    videoPages++;
+    const res = await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(pageId)}/videos?fields=id,title,description,created_time,permalink_url,picture&limit=100${after ? `&after=${after}` : ""}&access_token=${encodeURIComponent(pageAccessToken)}`, { method: "GET" });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok || data?.error) {
+      const e: any = new Error(data?.error?.message || `HTTP ${res.status}`);
+      e.kind = channelErrorKind(data?.error || {});
+      throw e;
+    }
+    raw = raw.concat(data?.data || []);
+    after = data?.paging?.cursors?.after || null;
+  } while (after && videoPages < 3);
+  let videos = raw.map((v: any) => ({
     title: v.title || v.description || "",
     thumbnailUrl: v.picture || null,
     permalinkUrl: v.permalink_url || null,

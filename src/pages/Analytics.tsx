@@ -202,7 +202,7 @@ export default function Analytics() {
   const [rankBy, setRankBy] = useState<ChannelRankBy>('views');
   const [limit, setLimit] = useState<number>(10);
 
-  const { data, loading, error, refreshing, refreshErrors, refresh, reload } = useChannelAnalytics(
+  const { data, loading, error, refreshing, refreshErrors, refresh, reload, fromCache, cachedLabel, revalidating } = useChannelAnalytics(
     platform,
     period,
     account,
@@ -236,7 +236,7 @@ export default function Analytics() {
           aria-label="Refresh analytics"
           title="Refresh analytics"
         >
-          <RefreshCw size={18} className={cn((refreshing || loading) && 'animate-spin')} />
+          <RefreshCw size={18} className={cn((refreshing || loading || revalidating) && 'animate-spin')} />
         </button>
       </div>
 
@@ -318,14 +318,24 @@ export default function Analytics() {
             <p className="text-sm font-bold text-neo-text/70 mt-1 flex flex-wrap items-center gap-2">
               Updated {data?.updatedLabel ?? '—'}
               <Badge variant="success">Live</Badge>
+              {fromCache && <Badge variant="warning">Cached</Badge>}
             </p>
+            {/* Item 3: the data on screen came from the local cache —
+                show when it was cached so the user can judge staleness;
+                a background refresh is already running (or the cache is
+                still fresh). */}
+            {fromCache && cachedLabel && (
+              <p className="text-xs font-bold text-amber-700 mt-1">
+                Showing cached data from {cachedLabel} — refreshes automatically when online.
+              </p>
+            )}
             <button
               onClick={refresh}
               disabled={refreshing || loading}
               className="mt-5 w-full sm:w-auto px-5 py-2.5 bg-neo-surface hover:bg-brand-lime/30 rounded-lg border-2 border-neo-border text-sm font-black text-neo-text transition-all disabled:opacity-50 flex items-center justify-center gap-2"
               style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
             >
-              <RefreshCw size={16} className={cn(refreshing && 'animate-spin')} />
+              <RefreshCw size={16} className={cn((refreshing || revalidating) && 'animate-spin')} />
               Refresh
             </button>
             <div className="flex flex-col sm:flex-row gap-4 mt-5">
@@ -371,6 +381,11 @@ export default function Analytics() {
               </div>
             )}
           </GlassCard>
+
+          {/* Item 3: background refresh failed while cached data is on
+              screen — the cached data stays visible (never a blank page)
+              and the retry sits here, next to the data it refreshes. */}
+          {error && data && <OfflineRetry onRetry={() => reload()} />}
 
           {/* Honest note — totals are CURRENT snapshots, not period totals */}
           <div className="p-5 bg-brand-cyan/15 border-3 border-neo-border rounded-lg text-sm font-bold text-neo-text leading-relaxed"

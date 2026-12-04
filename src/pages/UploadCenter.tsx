@@ -1271,14 +1271,17 @@ export default function UploadCenter() {
       </div>
 
        {/* Progress HUD Overlay — only shown during real file uploads,
-           NOT during repurpose scheduling (uploadProgress === -1). */}
+           NOT during repurpose scheduling (uploadProgress === -1).
+           v1.8.4: bottom-24 on mobile so it clears the bottom nav (the
+           repurpose indicator was already moved for exactly this reason);
+           desktop keeps bottom-right. */}
        <AnimatePresence>
         {isUploading && uploadProgress >= 0 && (
           <motion.div 
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
-            className="fixed bottom-8 right-8 z-50 w-80 bg-neo-surface border-3 border-neo-border p-6 rounded-lg"
+            className="fixed bottom-24 right-4 sm:bottom-8 sm:right-8 z-50 w-80 bg-neo-surface border-3 border-neo-border p-6 rounded-lg"
             style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}
           >
             <div className="flex items-center justify-between mb-4">

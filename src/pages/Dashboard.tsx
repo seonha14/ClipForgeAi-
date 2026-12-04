@@ -378,7 +378,10 @@ export default function Dashboard() {
           <GlassCard className="p-6">
             <h3 className="text-xs font-black text-neo-text uppercase tracking-widest mb-6 flex items-center justify-between">
               Activity Feed
-              <span className="text-[10px] text-neo-text/40 lowercase font-normal">Last 24h</span>
+              {/* v1.8.4: was "Last 24h" — /api/app-data returns the latest
+                  50 logs with NO time filter, so the feed is "latest",
+                  not "last 24 hours". */}
+              <span className="text-[10px] text-neo-text/40 lowercase font-normal">Latest</span>
             </h3>
             <div className="space-y-4">
               {isLoading || bootFailed ? (
