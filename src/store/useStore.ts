@@ -1097,12 +1097,15 @@ export const useStore = create<AppState>((set, get) => ({
       // P0: content insert goes through the authenticated server endpoint.
       // DEF-11: idempotency — a retried submit with the same key returns
       // the existing row instead of creating a duplicate Library row.
+      // v1.8.7: the key travels in the JSON BODY, never in a header — the
+      // raw key contains the user title, and a non-Latin-1 character
+      // (em dash, emoji) in the `Idempotency-Key` header made fetch()
+      // throw synchronously, killing Save as Draft before any request
+      // was sent. The key is already hashed to ASCII hex at the call
+      // site (stableIdemKey), so it is safe in any transport.
       const res = await fetch('/api/contents', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(contentData.idempotencyKey ? { 'Idempotency-Key': contentData.idempotencyKey } : {}),
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: contentData.title,
           description: contentData.description,
@@ -1117,6 +1120,9 @@ export const useStore = create<AppState>((set, get) => ({
           ...(contentData.scheduleTime ? { schedule_time: contentData.scheduleTime } : {}),
           visibility: contentData.visibility,
           status: 'scheduled',
+          // v1.8.7: idempotency key in the body (see above) — the server
+          // reads body.idempotency_key on this endpoint.
+          ...(contentData.idempotencyKey ? { idempotency_key: contentData.idempotencyKey } : {}),
           ...(contentData.repurposeOf ? { repurpose_of: contentData.repurposeOf } : {}),
         }),
       });

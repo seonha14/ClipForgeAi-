@@ -29,6 +29,7 @@ import {
 import type { ConnectedAccount, AccountGroup } from '../types';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { cn } from '../lib/utils';
+import { stableIdemKey } from '../lib/idempotency';
 import { useStore } from '../store/useStore';
 import { storageService } from '../services/storageService';
 import { combineDateAndTime } from '../lib/dateUtils';
@@ -685,11 +686,17 @@ export default function UploadCenter() {
         // a timeout/partial failure) reuses it and the server returns the
         // existing row instead of a duplicate. Repurpose keys on the
         // original Library row; fresh uploads key on file + title.
-        idempotencyKey: repurposeMeta?.originalContentId
-          ? `repurpose:${repurposeMeta.originalContentId}:${formData.title || 'Untitled Video'}`
-          : videoFile
-            ? `upload:${videoFileKey(videoFile)}:${formData.title || 'Untitled Video'}`
-            : `upload:${finalVideoUrl}:${formData.title || 'Untitled Video'}`,
+        // v1.8.7: the key is HASHED to ASCII hex — the raw key contains the
+        // user title, and a non-Latin-1 character (em dash, emoji) in an
+        // HTTP header made fetch() throw before the request was sent.
+        // The hash travels in the JSON body only (see useStore.addContent).
+        idempotencyKey: stableIdemKey(
+          repurposeMeta?.originalContentId
+            ? `repurpose:${repurposeMeta.originalContentId}:${formData.title || 'Untitled Video'}`
+            : videoFile
+              ? `upload:${videoFileKey(videoFile)}:${formData.title || 'Untitled Video'}`
+              : `upload:${finalVideoUrl}:${formData.title || 'Untitled Video'}`,
+        ),
         ...(repurposeMeta?.originalContentId ? { repurposeOf: repurposeMeta.originalContentId } : {}),
       } as any;
 
