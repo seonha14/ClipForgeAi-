@@ -511,14 +511,16 @@ app.use(requireAuth);
 // app_users. The server uses the service-role key (bypasses RLS), so
 // ownership is enforced in the query itself, not by RLS policies:
 // every read/update/delete on a user-data table filters
-// `user_id = owner OR user_id IS NULL`, and every insert stamps
-// `user_id = owner`. Legacy rows created before P2 have user_id NULL —
-// they are the owner's (no second tenant ever existed), so the IS NULL
-// arm keeps them visible until the P2 migration
-// (supabase-p2-user-id.sql) backfills them. app_users holds exactly one
-// row (the owner); getOwnerId() caches it for 60s so background jobs
-// and the v1 API key (no session) resolve the same id the session
-// carries in req.user.id.
+// `user_id = owner` — plus `OR user_id IS NULL` ONLY for the owner
+// (hacker fix #6, 2026-12-04: a tester session must never match NULL
+// rows, or an owner's legacy connected_accounts row would leak to the
+// tester) — and every insert stamps `user_id = owner`. Legacy rows
+// created before P2 have user_id NULL — they are the owner's (no
+// second tenant ever existed), so the IS NULL arm keeps them visible
+// to the owner until the P2 migration (supabase-p2-user-id.sql)
+// backfills them. app_users holds exactly one row (the owner);
+// getOwnerId() caches it for 60s so background jobs and the v1 API key
+// (no session) resolve the same id the session carries in req.user.id.
 let cachedOwnerId: string | null = null;
 let cachedOwnerIdAt = 0;
 async function getOwnerId(): Promise<string | null> {
@@ -534,14 +536,34 @@ async function getOwnerId(): Promise<string | null> {
 // and background jobs have no session, so they resolve the single owner.
 async function ownerIdForReq(req: any): Promise<string | null> {
   const sessionId = req?.user?.id;
-  if (typeof sessionId === "string" && sessionId) return sessionId;
+  if (typeof sessionId === "string" && sessionId) {
+    // Warm the owner cache so owned() can tell an owner session from a
+    // tester session (hacker fix #6) — getOwnerId() caches for 60s, so
+    // this costs at most one extra lookup per minute per process.
+    await getOwnerId();
+    return sessionId;
+  }
   return getOwnerId();
 }
 // Apply the ownership filter to a supabase-js query builder. Chainable:
-// existing filters AND (user_id = owner OR user_id IS NULL). No-op while
-// the owner is unknown (no owner registered yet — nothing can be owned).
+// existing filters AND (user_id = owner OR user_id IS NULL — NULL only
+// for the owner, hacker fix #6). No-op while the owner is unknown (no
+// owner registered yet — nothing can be owned).
 function owned(q: any, ownerId: string | null): any {
   if (!ownerId) return q;
+  // Hacker fix #6 (2026-12-04): the `user_id IS NULL` arm exists for
+  // legacy rows created before P2 stamped user_id — but it must only
+  // apply to the OWNER. A tester session's id is not the owner id, so
+  // a tester must never match NULL rows: an owner's legacy
+  // connected_accounts row (OAuth tokens) would otherwise leak to the
+  // tester. The owner id is the first app_users row (getOwnerId,
+  // cached 60s, warmed by ownerIdForReq/getOwnerId before every call
+  // here). While the cache is still cold/unknown, keep the old
+  // behavior so the owner is never locked out of legacy rows by a
+  // cold cache.
+  if (cachedOwnerId && ownerId !== cachedOwnerId) {
+    return q.eq("user_id", ownerId);
+  }
   return q.or(`user_id.eq.${ownerId},user_id.is.null`);
 }
 
