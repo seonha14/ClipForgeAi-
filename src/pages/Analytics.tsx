@@ -42,6 +42,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
+import SafeImg from '../components/SafeImg';
 import { cn, formatNumber } from '../lib/utils';
 import type { Platform } from '../types';
 import {
@@ -124,19 +125,23 @@ function statusBadge(state: ChannelAccountEntry['state']) {
 }
 
 function AccountAvatar({ entry }: { entry: ChannelAccountEntry }) {
-  if (entry.avatarUrl) {
-    return (
-      <img
-        src={entry.avatarUrl}
-        alt=""
-        className="w-10 h-10 rounded-full border-2 border-neo-border object-cover shrink-0"
-      />
-    );
-  }
-  return (
+  // v1.4.3: a failed avatar load used to show the browser's broken-image
+  // icon (the YouTube avatar URL is an external yt3.ggpht.com URL). Fall
+  // back to the initial letter instead.
+  const initials = (
     <span className="w-10 h-10 rounded-full bg-brand-yellow border-2 border-neo-border flex items-center justify-center text-sm font-black text-neo-text shrink-0">
       {(entry.name || '?').charAt(0).toUpperCase()}
     </span>
+  );
+  if (!entry.avatarUrl) return initials;
+  return (
+    <SafeImg
+      src={entry.avatarUrl}
+      alt=""
+      className="w-10 h-10 rounded-full border-2 border-neo-border object-cover shrink-0"
+      fallback={initials}
+      loading="eager"
+    />
   );
 }
 
@@ -508,10 +513,15 @@ export default function Analytics() {
                         <td className="py-4 pr-4">
                           <span className="flex items-start gap-3">
                             {v.thumbnailUrl ? (
-                              <img
+                              <SafeImg
                                 src={v.thumbnailUrl}
                                 alt=""
                                 className="w-16 h-16 rounded-lg border-2 border-neo-border object-cover shrink-0"
+                                fallback={
+                                  <span className="w-16 h-16 rounded-lg bg-brand-yellow border-2 border-neo-border flex items-center justify-center shrink-0">
+                                    <Video size={20} />
+                                  </span>
+                                }
                               />
                             ) : (
                               <span className="w-16 h-16 rounded-lg bg-brand-yellow border-2 border-neo-border flex items-center justify-center shrink-0">

@@ -26,6 +26,7 @@ import { cn, formatNumber } from '../lib/utils';
 import { ConnectedAccount, Platform } from '../types';
 import toast from 'react-hot-toast';
 import FacebookPageSelectionModal from '../components/FacebookPageSelectionModal';
+import InstagramAccountSelectionModal from '../components/InstagramAccountSelectionModal';
 
 export default function ConnectedAccounts() {
   const {
@@ -54,20 +55,31 @@ export default function ConnectedAccounts() {
   // it once into local state and immediately strip the URL so a refresh
   // doesn't re-open the modal with a token that may already be consumed.
   const [fbPageSelectionToken, setFbPageSelectionToken] = useState<string | null>(null);
+  // Same pattern for the legacy Instagram picker (v1.5.0, #7): the
+  // callback redirects with ?instagram_select_account=<token> when more
+  // than one IG account is linked to the user's Pages.
+  const [igSelectionToken, setIgSelectionToken] = useState<string | null>(null);
 
-  // Handle OAuth callback query params (success, error, detail, facebook_reels_select_page)
+  // Handle OAuth callback query params (success, error, detail, facebook_reels_select_page, instagram_select_account)
   useEffect(() => {
     const success = searchParams.get('success');
     const error = searchParams.get('error');
     const detail = searchParams.get('detail');
     const fbSelectToken = searchParams.get('facebook_reels_select_page');
+    const igSelectToken = searchParams.get('instagram_select_account');
 
-    if (!success && !error && !fbSelectToken) return;
+    if (!success && !error && !fbSelectToken && !igSelectToken) return;
 
     if (fbSelectToken) {
       // Open the manual Page selection modal. Stripping the URL afterwards
       // ensures a refresh doesn't reopen the modal against a consumed token.
       setFbPageSelectionToken(fbSelectToken);
+    }
+
+    if (igSelectToken) {
+      // Open the manual Instagram account selection modal (same
+      // strip-the-URL-afterwards reasoning as the FB Page picker).
+      setIgSelectionToken(igSelectToken);
     }
 
     if (success === 'youtube_connected') {
@@ -510,6 +522,22 @@ export default function ConnectedAccounts() {
         onClose={() => setFbPageSelectionToken(null)}
         onConnected={() => {
           setFbPageSelectionToken(null);
+          fetchInitialData();
+        }}
+      />
+
+      {/*
+        * Legacy Instagram manual account selection modal (v1.5.0, #7).
+        * Only mounted when the OAuth callback redirected here with
+        * ?instagram_select_account=<token>. On success, refresh accounts
+        * so the new connected_accounts row appears immediately.
+        */}
+      <InstagramAccountSelectionModal
+        token={igSelectionToken || ''}
+        isOpen={!!igSelectionToken}
+        onClose={() => setIgSelectionToken(null)}
+        onConnected={() => {
+          setIgSelectionToken(null);
           fetchInitialData();
         }}
       />

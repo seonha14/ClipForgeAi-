@@ -9,6 +9,12 @@
  * P3: ?verified=1 shows the "email verified" banner (the verify-email
  * endpoint redirects here); ?verified=0 means the link was invalid or
  * expired; a 403 means the email is not verified yet.
+ * v1.5.0 (#9): ?reset=1 shows the "password reset" banner (the
+ * reset-password endpoint redirects here after a successful reset).
+ * v1.5.0 (#10): the public "Create the owner account" link was removed —
+ * new accounts are created by the owner from /app/adminwok. The
+ * /register route still exists for first-owner bootstrap only (the
+ * server 403s once any user exists).
  */
 
 import { useState } from 'react';
@@ -18,6 +24,7 @@ export default function Login() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const verified = searchParams.get('verified');
+  const reset = searchParams.get('reset');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -68,6 +75,11 @@ export default function Login() {
             That verification link is invalid or expired.
           </p>
         )}
+        {reset === '1' && (
+          <p className="text-xs font-bold text-emerald-800 bg-emerald-100 border-2 border-emerald-300 rounded-lg px-3 py-2">
+            Password reset — you can log in with the new password.
+          </p>
+        )}
         {error && (
           <p className="text-xs font-bold text-rose-700 bg-rose-100 border-2 border-rose-300 rounded-lg px-3 py-2">
             {error}
@@ -112,9 +124,8 @@ export default function Login() {
           {busy ? 'Logging in…' : 'Log in'}
         </button>
         <p className="text-xs text-neo-text/60 text-center">
-          First time here?{' '}
-          <Link to="/register" className="font-bold text-neo-text underline">
-            Create the owner account
+          <Link to="/forgot-password" className="font-bold text-neo-text underline">
+            Forgot password?
           </Link>
         </p>
         <p className="text-xs text-neo-text/40 text-center">

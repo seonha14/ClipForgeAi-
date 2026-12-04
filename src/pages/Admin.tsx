@@ -2,23 +2,26 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * AdminWok Dashboard v1. Read-only overview for the owner: registered users
+ * AdminWok Dashboard v1. Overview for the owner: registered users
  * (app_users), connected social accounts (connected_accounts) and the
- * latest audit_log entries — all from GET /api/adminwok/overview. No
- * destructive actions in v1; management (disconnect, etc.) still lives on
- * the Connected Accounts page and in the Supabase dashboard.
+ * latest audit_log entries — all from GET /api/adminwok/overview. The
+ * owner can also create tester accounts here (POST /api/adminwok/users,
+ * v1.5.0 #10) — that is the ONLY way to create accounts now that public
+ * self-registration is hidden. Testers can only log in; they see only
+ * their own data.
  *
  * OWNER-ONLY: the route renders for the owner session only. On load the
  * page checks GET /api/auth/me (is_owner) and redirects non-owners to
  * /app; a 403 from /api/adminwok/overview redirects too. The menu entries
  * (sidebar + Settings card) are hidden for non-owners via useIsOwner, but
- * hiding is cosmetic only — route + API are the real guards. No
- * add-admin / invite-admin / role mechanism exists in v1.
+ * hiding is cosmetic only — route + API are the real guards.
  */
 
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShieldCheck, Users, UserCheck, Link2, Activity } from 'lucide-react';
+import { useStore } from '../store/useStore';
+import { QuotaMonitor } from '../components/QuotaMonitor';
 
 interface AdminUser {
   id: string;
@@ -26,6 +29,8 @@ interface AdminUser {
   whatsapp: string | null;
   email_verified: boolean | null;
   created_at: string | null;
+  /** 'owner' for the OWNER_EMAIL identity, 'tester' otherwise (v1.5.0, #10). */
+  role?: string;
 }
 
 interface AdminAccount {
@@ -83,6 +88,24 @@ export default function Admin() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  // Create tester account form (v1.5.0, #10): owner-only. The new
+  // account is created verified (the owner vouches for the address) and
+  // can log in immediately; it can change its password from Profile.
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newWhatsapp, setNewWhatsapp] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [createSuccess, setCreateSuccess] = useState('');
+
+  // YouTube Quota lives here now (moved off the user Dashboard in v1.4.3):
+  // quotaStatus only populates when fetchQuotaStatus runs, and the card
+  // renders nothing until then.
+  const fetchQuotaStatus = useStore((s) => s.fetchQuotaStatus);
+  useEffect(() => {
+    fetchQuotaStatus();
+  }, [fetchQuotaStatus]);
+
   useEffect(() => {
     async function load() {
       try {
@@ -110,6 +133,44 @@ export default function Admin() {
     }
     load();
   }, [navigate]);
+
+  async function onCreateUser(e: React.FormEvent) {
+    e.preventDefault();
+    if (creating) return;
+    setCreateError('');
+    setCreateSuccess('');
+    if (newPassword.length < 8) {
+      setCreateError('Password must be at least 8 characters.');
+      return;
+    }
+    setCreating(true);
+    try {
+      const res = await fetch('/api/adminwok/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ email: newEmail, password: newPassword, whatsapp: newWhatsapp || undefined }),
+      });
+      let message = '';
+      try {
+        const body = await res.json();
+        if (body?.error) message = body.error;
+      } catch {
+        /* ignore parse error */
+      }
+      if (!res.ok) throw new Error(message || `HTTP ${res.status}`);
+      setCreateSuccess(`Tester account created for ${newEmail}. They can log in immediately.`);
+      setNewEmail('');
+      setNewPassword('');
+      setNewWhatsapp('');
+      const overviewRes = await fetch('/api/adminwok/overview', { credentials: 'same-origin' });
+      if (overviewRes.ok) setData(await overviewRes.json());
+    } catch (err: any) {
+      setCreateError(err?.message || 'Could not create the account.');
+    } finally {
+      setCreating(false);
+    }
+  }
 
   const counts = data?.counts;
   const byPlatform = counts?.accountsByPlatform || {};
@@ -172,6 +233,88 @@ export default function Admin() {
             </div>
           </div>
 
+          {/* YouTube Quota — admin-only view (moved from the user Dashboard in v1.4.3) */}
+          <QuotaMonitor />
+
+          {/* Create tester account (v1.5.0, #10): the only way to create
+              accounts now that public self-registration is hidden. */}
+          <div
+            className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 sm:p-8"
+            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+          >
+            <h2 className="text-lg font-black text-neo-text mb-1">Create tester account</h2>
+            <p className="text-xs text-neo-text/60 font-medium mb-4">
+              Testers can log in and use the app; they see only their own data. The account is created verified — no email confirmation needed.
+            </p>
+            <form onSubmit={onCreateUser} className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="admin-new-email" className="text-[11px] font-black uppercase tracking-wider text-neo-text/60">
+                    Email
+                  </label>
+                  <input
+                    id="admin-new-email"
+                    type="email"
+                    autoComplete="off"
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 bg-neo-bg border-2 border-neo-border rounded-lg text-sm font-bold text-neo-text placeholder:text-neo-text/40 focus:outline-none focus:ring-2 focus:ring-brand-yellow"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="admin-new-password" className="text-[11px] font-black uppercase tracking-wider text-neo-text/60">
+                    Password
+                  </label>
+                  <input
+                    id="admin-new-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                    minLength={8}
+                    className="w-full px-3 py-2 bg-neo-bg border-2 border-neo-border rounded-lg text-sm font-bold text-neo-text placeholder:text-neo-text/40 focus:outline-none focus:ring-2 focus:ring-brand-yellow"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="admin-new-whatsapp" className="text-[11px] font-black uppercase tracking-wider text-neo-text/60">
+                    WhatsApp (optional)
+                  </label>
+                  <input
+                    id="admin-new-whatsapp"
+                    type="tel"
+                    autoComplete="off"
+                    value={newWhatsapp}
+                    onChange={(e) => setNewWhatsapp(e.target.value)}
+                    className="w-full px-3 py-2 bg-neo-bg border-2 border-neo-border rounded-lg text-sm font-bold text-neo-text placeholder:text-neo-text/40 focus:outline-none focus:ring-2 focus:ring-brand-yellow"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-neo-text/50 font-medium">
+                Password policy: at least 8 characters, with an uppercase letter, a lowercase letter, a number and a symbol.
+              </p>
+              {createError && (
+                <p className="text-xs font-bold text-rose-700 bg-rose-100 border-2 border-rose-300 rounded-lg px-3 py-2">
+                  {createError}
+                </p>
+              )}
+              {createSuccess && (
+                <p className="text-xs font-bold text-emerald-800 bg-emerald-100 border-2 border-emerald-300 rounded-lg px-3 py-2">
+                  {createSuccess}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={creating}
+                className="px-5 py-2.5 bg-brand-yellow text-neo-text text-sm font-black rounded-lg border-3 border-neo-border hover:translate-y-[-2px] active:translate-y-[1px] transition-all disabled:opacity-50"
+                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+              >
+                {creating ? 'Creating…' : 'Create tester account'}
+              </button>
+            </form>
+          </div>
+
           {/* Users table */}
           <div
             className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 sm:p-8"
@@ -209,7 +352,7 @@ export default function Admin() {
                           )}
                         </td>
                         <td className="py-3 pr-4 font-medium text-neo-text/80 whitespace-nowrap">{formatDate(u.created_at)}</td>
-                        <td className="py-3 font-black text-neo-text">Owner</td>
+                        <td className="py-3 font-black text-neo-text">{u.role === 'owner' ? 'Owner' : 'Tester'}</td>
                       </tr>
                     ))}
                   </tbody>

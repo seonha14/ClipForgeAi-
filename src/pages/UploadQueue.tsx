@@ -19,7 +19,7 @@ import { ScheduledUpload } from '../types';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
 import { getPublicLiveUrl } from '../lib/publishUrl';
 import { ConfirmModal } from '../components/ui/Modal';
-import SignedVideo from '../components/SignedVideo';
+import RowThumb from '../components/RowThumb';
 import { motion, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
 
@@ -494,35 +494,17 @@ export default function UploadQueue() {
                   style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
                 >
                   <div className="flex items-center gap-2 sm:gap-3">
-                    {/* Thumbnail — compact 64px so many rows fit on one screen */}
+                    {/* Thumbnail — compact 64px so many rows fit on one screen.
+                        v1.4.3: RowThumb chains stored thumb -> video first
+                        frame -> Play placeholder, so old rows whose file was
+                        auto-deleted never render a blank box. */}
                     <div className="w-16 h-16 rounded-lg overflow-hidden bg-neo-bg flex-shrink-0 relative border-2 border-neo-border img-loading">
-                      {item.thumbnailUrl ? (
-                        <img
-                          src={item.thumbnailUrl}
-                          alt={item.title}
-                          className="w-full h-full object-cover img-loaded"
-                          loading="lazy"
-                          decoding="async"
-                        />
-                      ) : item.videoUrl ? (
-                        // No stored thumbnail (e.g. rows posted via the API
-                        // before it accepted thumbnails, or rows whose file
-                        // was already auto-deleted) — let the browser show
-                        // the video's first frame instead of a blank icon.
-                        // preload="metadata" fetches only the header + first
-                        // frame, not the whole video. SignedVideo mints a
-                        // fresh signed URL: the stored URL expires after 1h
-                        // and stops working once the bucket is private.
-                        <SignedVideo
-                          src={item.videoUrl}
-                          className="w-full h-full object-cover"
-                          preload="metadata"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-neo-text/20">
-                          <Play size={20} />
-                        </div>
-                      )}
+                      <RowThumb
+                        thumbnailUrl={item.thumbnailUrl}
+                        videoUrl={item.videoUrl}
+                        title={item.title}
+                        className="w-full h-full object-cover img-loaded"
+                      />
                       {/* Uploading overlay on thumbnail */}
                       {item.status === 'uploading' && (
                         <div className="absolute inset-0 bg-neo-text/30 backdrop-blur-[1px] flex items-center justify-center">

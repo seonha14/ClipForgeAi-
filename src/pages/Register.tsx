@@ -5,10 +5,14 @@
  * Owner registration (P0, C2; P3: WhatsApp + email verification). Only the
  * owner email configured on the server (OWNER_EMAIL) may register, and
  * only while no owner exists yet — the server answers 403 otherwise.
- * Password minimum is 10 characters. P3: the form also collects a
- * WhatsApp number (marketing only, never used for login), and register no
- * longer logs the owner in — the server sends a verification link via
- * Resend first, and login only works after the link is clicked.
+ * v1.5.0 (#10): the route is bootstrap-only — the Login page no longer
+ * links here; new accounts are created by the owner from /app/adminwok.
+ * Password policy (Secure SDLC, mirrors the server's validatePassword):
+ * min 8 characters, with an uppercase letter, a lowercase letter, a
+ * number and a symbol. P3: the form also collects a WhatsApp number
+ * (marketing only, never used for login), and register no longer logs
+ * the owner in — the server sends a verification link via Resend first,
+ * and login only works after the link is clicked.
  */
 
 import { useState } from 'react';
@@ -33,8 +37,14 @@ export default function Register() {
       setError('Enter a valid WhatsApp number.');
       return;
     }
-    if (password.length < 10 || password.length > 128) {
-      setError('Password must be 10–128 characters.');
+    // Password policy (v1.5.0, #10) — mirrors the server's
+    // validatePassword; the server is authoritative.
+    if (password.length < 8 || password.length > 128) {
+      setError('Password must be 8–128 characters.');
+      return;
+    }
+    if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+      setError('Password must include an uppercase letter, a lowercase letter, a number and a symbol.');
       return;
     }
     if (password !== confirm) {
@@ -142,7 +152,7 @@ export default function Register() {
         </div>
         <div>
           <label className="text-xs font-black text-neo-text/60 uppercase tracking-widest block mb-2" htmlFor="register-password">
-            Password (min 10 characters)
+            Password (min 8 characters — upper, lower, number, symbol)
           </label>
           <input
             id="register-password"

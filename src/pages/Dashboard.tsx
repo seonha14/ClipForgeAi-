@@ -20,7 +20,6 @@ import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { ConfirmModal } from '../components/ui/Modal';
 import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import { useStore } from '../store/useStore';
-import { QuotaMonitor } from '../components/QuotaMonitor';
 import { cn } from '../lib/utils';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
 import type { Content, ScheduledUpload, ContentStatus } from '../types';
@@ -109,7 +108,6 @@ export default function Dashboard() {
     cancelUpload,
     publishNow,
     isBackendOnline,
-    fetchQuotaStatus,
   } = useStore();
   const [nextPostTimer, setNextPostTimer] = useState<string>('');
 
@@ -132,10 +130,6 @@ export default function Dashboard() {
     if (item.id) params.set('focus', item.id);
     navigate(`/app/queue?${params.toString()}`);
   };
-
-  useEffect(() => {
-    fetchQuotaStatus();
-  }, [fetchQuotaStatus]);
 
   useEffect(() => {
     const calculateTime = () => {
@@ -205,7 +199,6 @@ export default function Dashboard() {
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-4">
-          <QuotaMonitor />
           <div
             className="px-5 py-3 bg-neo-surface border-3 border-neo-border rounded-lg flex items-center gap-4"
             style={{ boxShadow: '4px 4px 0px 0px #1a1a1a' }}

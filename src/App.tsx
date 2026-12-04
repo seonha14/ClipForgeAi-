@@ -9,7 +9,10 @@
  *   /terms     → Terms (public legal — eager, tiny)
  *   /privacy   → Privacy (public legal — eager, tiny)
  *   /login     → Login (public auth — eager, tiny)
- *   /register  → Register (public auth — eager, tiny)
+ *   /register  → Register (public auth — eager, tiny; bootstrap-only
+ *                since v1.5.0 #10 — no link from Login anymore)
+ *   /forgot-password → ForgotPassword (public auth — eager, tiny)
+ *   /reset-password  → ResetPassword (public auth — eager, tiny)
  *   /app/*     → AppShell → DashboardLayout (lazy, heavy: zustand,
  *                motion, recharts, googleapis, gemini)
  *
@@ -22,6 +25,8 @@ import Terms from './pages/Terms';
 import Privacy from './pages/Privacy';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
 
 const Landing = lazy(() => import('./landing/Landing'));
 const AppShell = lazy(() => import('./AppShell'));
@@ -42,6 +47,8 @@ export default function App() {
       {/* P0 (C2): public auth pages. /app/* is guarded by AppShell. */}
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route
         path="/app/*"
         element={

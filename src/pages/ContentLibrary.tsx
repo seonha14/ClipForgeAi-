@@ -24,7 +24,7 @@ import { SectionHeader, Badge } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
 import { formatDate, cn, normalizeHashtags } from '../lib/utils';
 import { ConfirmModal } from '../components/ui/Modal';
-import SignedVideo from '../components/SignedVideo';
+import RowThumb from '../components/RowThumb';
 import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import type { Content, ScheduledUpload } from '../types';
 
@@ -328,28 +328,16 @@ export default function ContentLibrary() {
                 style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
               >
                 <div className="relative aspect-[9/16] bg-neo-bg overflow-hidden rounded-t-[inherit]">
-                  {item.thumbnailUrl ? (
-                    <img
-                      src={item.thumbnailUrl}
-                      alt={item.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    />
-                  ) : item.videoUrl ? (
-                    // No stored thumbnail — show the video's first frame
-                    // instead of a broken image (see UploadQueue).
-                    // SignedVideo mints a fresh signed URL: the stored URL
-                    // expires after 1h and stops working once the bucket
-                    // is private.
-                    <SignedVideo
-                      src={item.videoUrl}
-                      className="w-full h-full object-cover"
-                      preload="metadata"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-neo-text/20">
-                      <Play size={28} />
-                    </div>
-                  )}
+                  {/* v1.4.3: RowThumb chains stored thumb -> video first
+                      frame -> Play placeholder, so old rows whose file was
+                      auto-deleted never render a blank box. */}
+                  <RowThumb
+                    thumbnailUrl={item.thumbnailUrl}
+                    videoUrl={item.videoUrl}
+                    title={item.title}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    playSize={28}
+                  />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
 
                   <div className="absolute top-4 left-4 flex gap-2">
@@ -479,21 +467,13 @@ export default function ContentLibrary() {
                 className="p-4 flex items-center gap-6 hover:bg-brand-lime/10 transition-colors group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-cyan"
               >
                 <div className="w-12 h-12 rounded-lg overflow-hidden bg-neo-bg shrink-0 border-2 border-neo-border flex items-center justify-center">
-                  {item.thumbnailUrl ? (
-                    <img
-                      src={item.thumbnailUrl}
-                      alt={item.title}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : item.videoUrl ? (
-                    <SignedVideo
-                      src={item.videoUrl}
-                      className="w-full h-full object-cover"
-                      preload="metadata"
-                    />
-                  ) : (
-                    <Play size={16} className="text-neo-text/20" />
-                  )}
+                  <RowThumb
+                    thumbnailUrl={item.thumbnailUrl}
+                    videoUrl={item.videoUrl}
+                    title={item.title}
+                    className="w-full h-full object-cover"
+                    playSize={16}
+                  />
                 </div>
                 <div className="flex-1 min-w-0">
                   <h4 className="font-black text-neo-text truncate mb-0.5">{item.title}</h4>

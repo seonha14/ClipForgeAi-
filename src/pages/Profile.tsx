@@ -2,9 +2,11 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Profile (P3). Shows the owner's email + WhatsApp number (from
- * GET /api/auth/me) and holds the Logout button — POST /api/auth/logout
- * clears the httpOnly session cookie, then the owner lands on /login.
+ * Profile (P3). Shows the account email + WhatsApp number (from
+ * GET /api/auth/me), the connected-account count + Connected Accounts
+ * section (moved here from Settings in v1.5.0, #8), the change-password
+ * form, and the Logout button — POST /api/auth/logout clears the
+ * httpOnly session cookie, then the user lands on /login.
  * This menu will eventually replace the "Alex Creator / PRO ACCOUNT"
  * demo footer in the sidebar; the footer is intentionally NOT removed
  * yet (later step).
@@ -13,9 +15,32 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User, Mail, MessageCircle, LogOut } from 'lucide-react';
+import { useStore } from '../store/useStore';
+import { useIsOwner } from '../lib/useIsOwner';
+import ConnectedAccountsSection from '../components/ConnectedAccountsSection';
+import ChangePasswordForm from '../components/ChangePasswordForm';
 
 export default function Profile() {
   const navigate = useNavigate();
+  const isOwner = useIsOwner();
+  // AppShell calls fetchInitialData on load, so the store's accounts
+  // are populated by the time Profile renders.
+  const { accounts, connectPlatform, connectInstagramDirect, disconnectAccount } = useStore();
+
+  // Connected-account count at the top (v1.5.0, #8). Mirrors the
+  // section's rule: TikTok / Instagram / Facebook Reels rows count only
+  // when they have a real token (hasToken); a bare placeholder row
+  // (mid-OAuth) does not count.
+  const connectedAccounts = accounts.filter((a) => {
+    if (a.platform === 'tiktok' || a.platform === 'instagram' || a.platform === 'facebook_reels') return !!a.hasToken;
+    return true;
+  });
+  const connectedCount = connectedAccounts.length;
+  const connectedByPlatform = connectedAccounts.reduce<Record<string, number>>((acc, a) => {
+    acc[a.platform] = (acc[a.platform] || 0) + 1;
+    return acc;
+  }, {});
+
   const [email, setEmail] = useState<string | null>(null);
   const [whatsapp, setWhatsapp] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,7 +83,7 @@ export default function Profile() {
           <User size={24} /> Profile
         </h1>
         <p className="text-xs text-neo-text/60 font-medium mt-1">
-          Your owner account details.
+          Your account details.
         </p>
       </div>
 
@@ -103,12 +128,43 @@ export default function Profile() {
               </div>
               <div className="min-w-0">
                 <p className="text-[10px] font-black uppercase tracking-[0.2em] text-neo-text/60">Account</p>
-                <p className="text-sm font-black text-neo-text">Owner</p>
+                <p className="text-sm font-black text-neo-text">{isOwner ? 'Owner' : 'Tester'}</p>
               </div>
             </div>
           </>
         )}
       </div>
+
+      {/* Connected accounts summary (v1.5.0, #8): the section moved
+          here from Settings; the count lives at the top of Profile. */}
+      <div
+        className="bg-neo-surface border-3 border-neo-border rounded-lg p-6"
+        style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+      >
+        <p className="text-lg font-black text-neo-text">
+          {connectedCount} account{connectedCount === 1 ? '' : 's'} connected
+        </p>
+        <div className="flex flex-wrap gap-2 mt-3">
+          {(['youtube', 'tiktok', 'instagram', 'facebook_reels'] as const).map((p) => {
+            const n = connectedByPlatform[p] || 0;
+            const label = p === 'facebook_reels' ? 'Facebook Reels' : p === 'youtube' ? 'YouTube' : p === 'tiktok' ? 'TikTok' : 'Instagram';
+            return (
+              <span key={p} className="px-3 py-1 rounded-lg border-2 border-neo-border bg-neo-bg text-[11px] font-black text-neo-text/80">
+                {label}: {n}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+
+      <ConnectedAccountsSection
+        accounts={accounts}
+        connectPlatform={connectPlatform}
+        connectInstagramDirect={connectInstagramDirect}
+        disconnectAccount={disconnectAccount}
+      />
+
+      <ChangePasswordForm />
 
       <button
         type="button"

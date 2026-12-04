@@ -21,7 +21,6 @@ import {
   Loader2,
   Calendar as CalendarIcon,
   Clock,
-  Eye,
   Type,
   Recycle,
   Info,
@@ -1224,28 +1223,13 @@ export default function UploadCenter() {
               </div>
                 </>
               )}
-              <div>
-                <label className="text-xs font-bold text-neo-text/50 uppercase tracking-widest mb-2 block flex items-center gap-2">
-                  <Eye size={14} /> Initial Visibility
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {['public', 'private', 'unlisted'].map((v) => (
-                    <button 
-                      key={v}
-                      onClick={() => setFormData({...formData, visibility: v as any})}
-                      className={cn(
-                        "px-3 py-2 rounded-lg text-xs font-bold border-2 transition-all",
-                        formData.visibility === v 
-                          ? "bg-cyan-200 border-cyan-400 text-cyan-800" 
-                          : "bg-neo-bg border-neo-border text-neo-text/50 hover:text-neo-text"
-                      )}
-                      style={formData.visibility === v ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
-                    >
-                      {v.charAt(0).toUpperCase() + v.slice(1)}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {/* NOTE (v1.4.3): the "Initial Visibility" selector used to
+                  live here. Removed — it was decorative: the value was saved
+                  on the queue row but the publish flow never read it
+                  (YouTube always publishes public, TikTok always SELF_ONLY
+                  while unaudited, IG/FB have no visibility option in their
+                  APIs). formData.visibility still defaults to 'public' and
+                  is still sent in the payload so nothing downstream breaks. */}
             </div>
             
             <div className="mt-8 space-y-3">

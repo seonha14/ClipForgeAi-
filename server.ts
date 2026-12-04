@@ -94,7 +94,45 @@ if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
 }
 
 app.disable("x-powered-by");
-app.use(helmet());
+// 2026-12-04 (v1.4.3, issues #4/#6): helmet()'s DEFAULT CSP is
+// `img-src 'self' data:` and media falls back to `default-src 'self'`,
+// so the browser blocked EVERY external image/video the app renders:
+// YouTube avatars (yt3.ggpht.com) + video thumbnails (i.ytimg.com),
+// TikTok/IG/FB avatars + covers, and Supabase Storage media. That is why
+// Analytics avatars + Top-videos thumbnails showed broken-image icons and
+// Library/Queue video previews stayed blank. Widen img-src/media-src to
+// the hosts this app actually loads from; everything else keeps helmet's
+// defaults (verified live: the old header was
+// `img-src 'self' data:` on every response).
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+        "img-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "https://i.ytimg.com", // YouTube video thumbnails
+          "https://yt3.ggpht.com", // YouTube channel avatars
+          "https://*.supabase.co", // Supabase Storage (thumbnails)
+          "https://*.tiktokcdn.com", // TikTok avatars + covers
+          "https://*.cdninstagram.com", // Instagram media
+          "https://*.fbcdn.net", // Facebook/Instagram CDN (incl. scontent)
+          "https://graph.facebook.com", // Facebook Page pictures
+          "https://platform-lookaside.fbsbx.com", // Facebook avatars
+          "https://*.googleusercontent.com", // Google profile pictures
+        ],
+        "media-src": [
+          "'self'",
+          "blob:",
+          "data:",
+          "https://*.supabase.co", // Supabase Storage video previews
+        ],
+      },
+    },
+  })
+);
 
 // P0 (C1/M1): CORS same-origin only — origin from env APP_URL
 // (fallback: the Fly production URL), credentials allowed so the
@@ -229,14 +267,11 @@ function hashVerificationToken(token: string): string {
   return crypto.createHash("sha256").update(token, "utf8").digest("hex");
 }
 
-// Sends the verification email. Returns true on Resend 2xx. On failure
-// returns false (the caller rolls back the unverified account); logs only
-// the HTTP status, never the token, the link, or the response body.
-async function sendVerificationEmail(req: any, email: string, token: string): Promise<boolean> {
-  const protocol = req.headers["x-forwarded-proto"] || "https";
-  const host = req.get("host");
-  const origin = process.env.APP_URL || `${protocol}://${host}`;
-  const link = `${origin}/api/auth/verify-email?token=${encodeURIComponent(token)}`;
+// Sends one transactional email via Resend. Returns true on Resend 2xx.
+// On failure returns false; logs only the HTTP status, never the
+// recipient content, tokens, links, or the response body.
+async function sendResendEmail(to: string, subject: string, html: string): Promise<boolean> {
+  if (!RESEND_API_KEY) return false;
   try {
     const res: any = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -244,23 +279,58 @@ async function sendVerificationEmail(req: any, email: string, token: string): Pr
         Authorization: `Bearer ${RESEND_API_KEY}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        from: RESEND_FROM,
-        to: [email],
-        subject: "Verify your ClipForge email",
-        html: `<p>Click the link below to verify your ClipForge email address. The link expires in 24 hours.</p><p><a href="${link}">Verify my email</a></p><p>If you did not create this account, ignore this email.</p>`,
-      }),
+      body: JSON.stringify({ from: RESEND_FROM, to: [to], subject, html }),
     });
     if (!res.ok) {
-      console.error("[auth/verify-email] Resend send failed: HTTP", res.status);
+      console.error("[auth/email] Resend send failed: HTTP", res.status);
       return false;
     }
     return true;
   } catch (e: any) {
-    console.error("[auth/verify-email] Resend send error:", e?.message || e);
+    console.error("[auth/email] Resend send error:", e?.message || e);
     return false;
   }
 }
+
+// Sends the verification email. Returns true on Resend 2xx. On failure
+// returns false (the caller rolls back the unverified account); logs only
+// the HTTP status, never the token, the link, or the response body.
+async function sendVerificationEmail(req: any, email: string, token: string): Promise<boolean> {
+  const protocol = req.headers["x-forwarded-proto"] || "https";
+  const host = req.get("host");
+  const origin = process.env.APP_URL || `${protocol}://${host}`;
+  const link = `${origin}/api/auth/verify-email?token=${token}`;
+  return sendResendEmail(
+    email,
+    "Verify your ClipForge email",
+    `<p>Click the link below to verify your ClipForge email address. The link expires in 24 hours.</p><p><a href="${link}">Verify my email</a></p><p>If you did not create this account, ignore this email.</p>`
+  );
+}
+
+// --- Password policy (Secure SDLC, revision batch #10, v1.5.0) ----------
+// Minimum 8 characters, maximum 128, and at least one uppercase letter,
+// one lowercase letter, one digit, and one symbol. Enforced server-side
+// on register, admin user creation, password reset, and password change —
+// the client-side hints mirror this but the server is authoritative.
+// Returns null when the password is acceptable, else a human-readable
+// reason (safe to show: it describes the rule, never the stored hash).
+function validatePassword(password: string): string | null {
+  if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+    return "Password must be 8-128 characters";
+  }
+  if (!/[A-Z]/.test(password)) return "Password must include an uppercase letter";
+  if (!/[a-z]/.test(password)) return "Password must include a lowercase letter";
+  if (!/[0-9]/.test(password)) return "Password must include a digit";
+  if (!/[^A-Za-z0-9]/.test(password)) return "Password must include a symbol";
+  return null;
+}
+
+// Password-reset token: single-use, 1h expiry, stored only as a SHA-256
+// hash (same helper as the verification token), compared with
+// timingSafeEqualStr. See supabase-password-reset.sql — until that SQL is
+// run, forgot-password cannot store a token and sends nothing (generic
+// response either way), and reset-password answers "invalid or expired".
+const RESET_TOKEN_TTL_MS = 3600 * 1000; // 1h
 
 // /api/* paths that do NOT need a session. Everything else under /api/*
 // requires one. /api/v1/* is excluded here because it has its own auth
@@ -272,6 +342,8 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/login",
   "/api/auth/logout",
   "/api/auth/verify-email",
+  "/api/auth/forgot-password",
+  "/api/auth/reset-password",
   "/api/auth/google/callback",
   "/api/auth/tiktok/callback",
   "/api/auth/instagram/callback",
@@ -979,9 +1051,10 @@ app.post("/api/auth/register", async (req, res) => {
     await logAudit(auditActor(req), "auth.register", null, null, { reason: "invalid_whatsapp" }, false);
     return res.status(400).json({ error: "Enter a valid WhatsApp number" });
   }
-  if (password.length < 10 || password.length > 128) {
+  const passwordError = validatePassword(password);
+  if (passwordError) {
     await logAudit(auditActor(req), "auth.register", null, null, { reason: "invalid_password" }, false);
-    return res.status(400).json({ error: "Password must be 10-128 characters" });
+    return res.status(400).json({ error: passwordError });
   }
   if (email !== OWNER_EMAIL) {
     await logAudit(auditActor(req), "auth.register", null, null, { email, reason: "not_owner_email" }, false);
@@ -1079,6 +1152,118 @@ app.get("/api/auth/verify-email", async (req, res) => {
   }
 });
 
+// Tiny in-memory per-IP rate limiter for the public password endpoints
+// (same pattern as the login limiter below). Returns true when the call
+// is allowed, false when the caller is over the limit.
+const authRateLimits = new Map<string, { count: number; firstAt: number }>();
+function checkAuthRateLimit(key: string, max: number, windowMs: number): boolean {
+  const now = Date.now();
+  const entry = authRateLimits.get(key);
+  if (entry && now - entry.firstAt >= windowMs) authRateLimits.delete(key);
+  const cur = authRateLimits.get(key);
+  if (cur && cur.count >= max) return false;
+  if (!cur) authRateLimits.set(key, { count: 1, firstAt: now });
+  else cur.count += 1;
+  return true;
+}
+
+// POST /api/auth/forgot-password — request a password-reset link by email.
+// PUBLIC. The response is ALWAYS the same generic 200, whether or not the
+// email is registered — never reveals account existence. Rate-limited per
+// IP (5/hour). When the account exists, stores a single-use token hash
+// (1h) and emails the link via Resend (same sender as verification). If
+// the reset columns don't exist yet (supabase-password-reset.sql not run)
+// the token cannot be stored: nothing is sent, the generic answer is
+// still returned, and the failure is logged server-side.
+app.post("/api/auth/forgot-password", async (req, res) => {
+  const body: any = req.body || {};
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (!checkAuthRateLimit(`forgot:${req.ip || "unknown"}`, 5, 3600 * 1000)) {
+    return res.status(429).json({ error: "Too many requests. Try again later." });
+  }
+  if (!email || !supabase) {
+    // Same generic answer even for a missing/invalid email or storage
+    // outage — never reveal which.
+    return res.json({ ok: true });
+  }
+  try {
+    const { data: user, error } = await supabase
+      .from("app_users")
+      .select("id, email")
+      .eq("email", email)
+      .maybeSingle();
+    if (error) throw error;
+    if (user) {
+      const token = crypto.randomBytes(32).toString("hex");
+      const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString();
+      const { error: updateError } = await supabase
+        .from("app_users")
+        .update({ password_reset_token_hash: hashVerificationToken(token), password_reset_expires_at: expiresAt })
+        .eq("id", user.id);
+      if (updateError) throw updateError;
+      const protocol = req.headers["x-forwarded-proto"] || "https";
+      const host = req.get("host");
+      const origin = process.env.APP_URL || `${protocol}://${host}`;
+      const link = `${origin}/reset-password?token=${token}`;
+      const sent = await sendResendEmail(
+        user.email,
+        "Reset your ClipForge password",
+        `<p>Click the link below to reset your ClipForge password. The link expires in 1 hour and can only be used once.</p><p><a href="${link}">Reset my password</a></p><p>If you did not request this, ignore this email — your password stays unchanged.</p>`
+      );
+      if (!sent) {
+        console.error("[auth/forgot-password] reset email failed to send");
+      }
+      await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_reset_requested", "app_user", user.id, { email: user.email });
+    }
+    // Deliberately identical whether or not the email exists.
+    return res.json({ ok: true });
+  } catch (e: any) {
+    console.error("[auth/forgot-password] error:", e?.message || e);
+    return res.json({ ok: true });
+  }
+});
+
+// POST /api/auth/reset-password — consume a reset link and set a new
+// password. PUBLIC, rate-limited per IP. Token is single-use: it is
+// cleared on success (and the login lockout counters are reset with it).
+// Wrong/expired/used token answers with the same generic 400 — never
+// reveals whether the token ever existed.
+app.post("/api/auth/reset-password", async (req, res) => {
+  const body: any = req.body || {};
+  const token = typeof body.token === "string" ? body.token : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!checkAuthRateLimit(`reset:${req.ip || "unknown"}`, 10, 3600 * 1000)) {
+    return res.status(429).json({ error: "Too many requests. Try again later." });
+  }
+  const invalid = () => res.status(400).json({ error: "This reset link is invalid or expired. Request a new one from the login page." });
+  if (!token || !supabase) return invalid();
+  const passwordError = validatePassword(password);
+  if (passwordError) return res.status(400).json({ error: passwordError });
+  try {
+    const { data: user, error } = await supabase
+      .from("app_users")
+      .select("id, email, password_reset_token_hash, password_reset_expires_at")
+      .eq("password_reset_token_hash", hashVerificationToken(token))
+      .maybeSingle();
+    if (error) throw error;
+    if (!user) return invalid();
+    const storedHash = typeof user.password_reset_token_hash === "string" ? user.password_reset_token_hash : "";
+    const expiresAt = user.password_reset_expires_at ? new Date(user.password_reset_expires_at).getTime() : 0;
+    if (!storedHash || !timingSafeEqualStr(hashVerificationToken(token), storedHash)) return invalid();
+    if (!expiresAt || Date.now() > expiresAt) return invalid();
+    const passwordHash = await bcrypt.hash(password, 12);
+    const { error: updateError } = await supabase
+      .from("app_users")
+      .update({ password_hash: passwordHash, password_reset_token_hash: null, password_reset_expires_at: null, failed_login_attempts: 0, locked_until: null })
+      .eq("id", user.id);
+    if (updateError) throw updateError;
+    await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_reset", "app_user", user.id, { email: user.email });
+    return res.json({ ok: true });
+  } catch (e: any) {
+    console.error("[auth/reset-password] error:", e?.message || e);
+    return invalid();
+  }
+});
 // Login rate limit: 5 failed attempts / 15 min per IP+email, then 429.
 // In-memory by design (single owner, single process); resets on success.
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -1131,9 +1316,40 @@ app.post("/api/auth/login", async (req, res) => {
       await logAudit(auditActor(req), "auth.login", null, null, { email, reason: "unknown_user" }, false);
       return res.status(401).json({ error: "Invalid email or password" });
     }
+    // DB-backed brute-force lockout (v1.5.0, #10): 5 failed logins lock
+    // the account for 15 minutes. The lockout columns live in
+    // supabase-password-reset.sql; until it is run this lookup errors
+    // and login proceeds with only the in-memory per-IP limiter above.
+    // The 429 message is identical to the rate-limit one — no leak that
+    // the account exists or is locked.
+    let lockAttempts = 0;
+    let lockedUntil = 0;
+    try {
+      const { data: lockRow, error: lockErr } = await supabase
+        .from("app_users")
+        .select("failed_login_attempts, locked_until")
+        .eq("id", user.id)
+        .single();
+      if (!lockErr && lockRow) {
+        lockAttempts = Number(lockRow.failed_login_attempts) || 0;
+        lockedUntil = lockRow.locked_until ? new Date(lockRow.locked_until).getTime() : 0;
+      }
+    } catch { /* pre-migration: treat as unlocked */ }
+    if (lockedUntil > Date.now()) {
+      await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.login", "app_user", user.id, { email, reason: "account_locked" }, false);
+      return res.status(429).json({ error: "Too many failed attempts. Try again later." });
+    }
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) {
       recordFailure();
+      // Best-effort DB counter (ignored pre-migration, when the columns
+      // don't exist yet — the in-memory limiter still applies).
+      try {
+        const attempts = lockAttempts + 1;
+        const updates: any = { failed_login_attempts: attempts };
+        if (attempts >= 5) updates.locked_until = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        await supabase.from("app_users").update(updates).eq("id", user.id);
+      } catch { /* pre-migration: nothing to update */ }
       await logAudit(auditActor(req), "auth.login", "app_user", user.id, { email, reason: "wrong_password" }, false);
       return res.status(401).json({ error: "Invalid email or password" });
     }
@@ -1146,6 +1362,10 @@ app.post("/api/auth/login", async (req, res) => {
       return res.status(403).json({ error: "Please verify your email first — click the verification link we sent to your inbox." });
     }
     loginFailures.delete(rateKey);
+    // Clear the DB lockout counters (best-effort pre-migration).
+    try {
+      await supabase.from("app_users").update({ failed_login_attempts: 0, locked_until: null }).eq("id", user.id);
+    } catch { /* pre-migration: nothing to reset */ }
     setAuthCookie(res, signSession({ id: user.id, email: user.email }));
     await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.login", "app_user", user.id, { email: user.email });
     res.json({ email: user.email });
@@ -1168,6 +1388,53 @@ app.post("/api/auth/logout", async (req, res) => {
   );
   clearAuthCookie(res);
   res.json({ success: true });
+});
+
+// POST /api/auth/change-password — logged-in user changes their own
+// password (v1.5.0, #10). Requires the current password, enforces the
+// Secure SDLC policy on the new one, and clears the login lockout
+// counters. Rate-limited per IP like login (5 failures / 15 min share
+// the login limiter's key space via checkAuthRateLimit here).
+app.post("/api/auth/change-password", async (req: any, res) => {
+  const user = req.user as { id: string; email: string } | undefined;
+  if (!user) return res.status(401).json({ error: "Unauthorized" });
+  const body: any = req.body || {};
+  const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
+  const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
+  if (!checkAuthRateLimit(`changepw:${req.ip || "unknown"}:${user.id}`, 5, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: "Too many attempts. Try again later." });
+  }
+  const passwordError = validatePassword(newPassword);
+  if (passwordError) return res.status(400).json({ error: passwordError });
+  if (!currentPassword || newPassword === currentPassword) {
+    return res.status(400).json({ error: "New password must be different from the current one" });
+  }
+  if (!supabase) return res.status(503).json({ error: "Auth storage unavailable" });
+  try {
+    const { data: row, error } = await supabase
+      .from("app_users")
+      .select("id, password_hash")
+      .eq("id", user.id)
+      .single();
+    if (error || !row) return res.status(401).json({ error: "Invalid email or password" });
+    const ok = await bcrypt.compare(currentPassword, row.password_hash);
+    if (!ok) return res.status(401).json({ error: "Invalid email or password" });
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    const { error: updateError } = await supabase
+      .from("app_users")
+      .update({ password_hash: passwordHash })
+      .eq("id", user.id);
+    if (updateError) throw updateError;
+    // Clear the login lockout counters (best-effort pre-migration).
+    try {
+      await supabase.from("app_users").update({ failed_login_attempts: 0, locked_until: null }).eq("id", user.id);
+    } catch { /* pre-migration: nothing to reset */ }
+    await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_changed", "app_user", user.id, { email: user.email });
+    return res.json({ ok: true });
+  } catch (e: any) {
+    console.error("[auth/change-password] error:", e?.message || e);
+    return res.status(503).json({ error: "Auth storage unavailable" });
+  }
 });
 
 // GET /api/auth/me — session probe for the AppShell route guard.
@@ -6989,6 +7256,217 @@ app.get("/api/auth/tiktok/callback", async (req, res) => {
 
 // --- Instagram/Meta Auth Endpoints ---
 
+// --- Instagram account-selection stash: Supabase-backed (primary) ------
+// Same pattern as fb_page_selections (PR #40): the legacy Instagram
+// callback can now return MORE than one Instagram account linked to the
+// user's Pages. Instead of auto-picking the first one, the callback
+// stashes the candidates under a short-lived selection token and the
+// Accounts page shows a picker. The DB table `ig_account_selections` is
+// the primary store (see supabase-ig-selections.sql); the Map is kept
+// ONLY as a fallback when the DB call fails — never as the primary.
+// Payload holds short-lived Page access tokens (10-min TTL, single-use,
+// deleted on consume) — the same tokens that end up in
+// connected_accounts; the table has RLS with no policies (service-role
+// only) and is never exposed to the frontend.
+interface IgCandidate {
+    igAccountId: string;
+    linkedPageId: string;
+    pageName: string;
+    discoveryField: string;
+    pageAccessToken: string;
+    username: string | null;
+    profilePic: string | null;
+}
+
+interface PendingInstagramAccount {
+    id: string;
+    username: string;
+    profilePictureUrl?: string | null;
+    pageId: string;
+    pageName: string;
+    access_token?: string;
+}
+
+interface PendingInstagramSelection {
+    userAccessToken: string;
+    /** Display name of the Facebook login that owns the Pages (or ""). */
+    userName?: string;
+    accounts: PendingInstagramAccount[];
+    expiresAt: number;
+}
+
+const pendingInstagramSelections = new Map<string, PendingInstagramSelection>();
+const IG_SELECTION_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+// Periodically purge expired entries so the map can't grow unbounded if a
+// user starts an OAuth flow and never finishes it.
+setInterval(() => {
+    const now = Date.now();
+    for (const [token, entry] of pendingInstagramSelections.entries()) {
+        if (entry.expiresAt < now) pendingInstagramSelections.delete(token);
+    }
+}, 60_000).unref?.();
+
+function generateInstagramSelectionToken(): string {
+    // P1 (L3): crypto-random token. Still single-use + 10-minute TTL.
+    return crypto.randomBytes(24).toString("hex");
+}
+
+async function stashInstagramSelection(
+    token: string,
+    entry: PendingInstagramSelection
+): Promise<void> {
+    // Map copy first so a DB failure below still leaves a usable fallback.
+    pendingInstagramSelections.set(token, entry);
+    if (!supabase) return;
+    try {
+        const { error } = await supabase.from("ig_account_selections").insert({
+            selection_token: token,
+            payload: {
+                userAccessToken: entry.userAccessToken,
+                userName: entry.userName || "",
+                accounts: entry.accounts,
+            },
+            user_name: entry.userName || null,
+            expires_at: new Date(entry.expiresAt).toISOString(),
+        });
+        if (error) {
+            console.error(
+                "[Instagram] ig_account_selections insert failed, in-memory fallback active:",
+                error.message
+            );
+            return;
+        }
+        // DB write succeeded — the DB is now the source of truth; drop
+        // the map copy so a stale fallback can't shadow it.
+        pendingInstagramSelections.delete(token);
+    } catch (e: any) {
+        console.error(
+            "[Instagram] ig_account_selections insert failed, in-memory fallback active:",
+            e?.message || e
+        );
+    }
+}
+
+// Best-effort delete of a stashed selection (DB row + map copy).
+async function deleteInstagramSelection(token: string): Promise<void> {
+    pendingInstagramSelections.delete(token);
+    if (!supabase) return;
+    try {
+        const { error } = await supabase
+            .from("ig_account_selections")
+            .delete()
+            .eq("selection_token", token);
+        if (error) {
+            console.error("[Instagram] ig_account_selections delete failed:", error.message);
+        }
+    } catch (e: any) {
+        console.error("[Instagram] ig_account_selections delete failed:", e?.message || e);
+    }
+}
+
+// Reads a stashed selection. Returns { entry, expired }: entry is null
+// when not found OR expired; `expired` tells the caller which status to
+// use (404 not-found vs 410 expired) so the modal keeps its distinction.
+async function getInstagramSelection(
+    token: string
+): Promise<{ entry: PendingInstagramSelection | null; expired: boolean }> {
+    if (supabase) {
+        try {
+            const { data, error } = await supabase
+                .from("ig_account_selections")
+                .select("payload, user_name, expires_at")
+                .eq("selection_token", token)
+                .maybeSingle();
+            if (error) {
+                console.error(
+                    "[Instagram] ig_account_selections lookup failed, trying in-memory fallback:",
+                    error.message
+                );
+            } else if (data) {
+                const expiresAt = new Date(data.expires_at).getTime();
+                if (expiresAt < Date.now()) {
+                    void deleteInstagramSelection(token);
+                    return { entry: null, expired: true };
+                }
+                const p: any = data.payload || {};
+                return {
+                    entry: {
+                        userAccessToken: typeof p.userAccessToken === "string" ? p.userAccessToken : "",
+                        userName: typeof p.userName === "string" && p.userName
+                            ? p.userName
+                            : (typeof data.user_name === "string" ? data.user_name : ""),
+                        accounts: Array.isArray(p.accounts) ? p.accounts : [],
+                        expiresAt,
+                    },
+                    expired: false,
+                };
+            }
+            // No DB row: fall through to the map (covers selections stashed
+            // while the DB write failed, or before the SQL was run).
+        } catch (e: any) {
+            console.error(
+                "[Instagram] ig_account_selections lookup failed, trying in-memory fallback:",
+                e?.message || e
+            );
+        }
+    }
+    const entry = pendingInstagramSelections.get(token) || null;
+    if (!entry) return { entry: null, expired: false };
+    if (entry.expiresAt < Date.now()) {
+        pendingInstagramSelections.delete(token);
+        return { entry: null, expired: true };
+    }
+    return { entry, expired: false };
+}
+
+/**
+ * Persist a legacy Instagram connected_accounts row. Used by both the
+ * single-account branch of the OAuth callback AND the user-selected
+ * branch via /finalize, so the persistence shape stays in lockstep
+ * across both paths.
+ */
+async function saveInstagramAccount(
+    igAccountId: string,
+    igUsername: string,
+    igProfilePic: string | null,
+    accessToken: string,
+    expiresIn: number
+): Promise<{ igAccountId: string; igUsername: string }> {
+    if (!supabase) throw new Error("Supabase is not initialized");
+
+    // Clean up any placeholder rows
+    await owned(supabase
+        .from("connected_accounts")
+        .delete()
+        .eq("platform", "instagram")
+        .is("access_token", null), await getOwnerId());
+
+    // Use only columns that exist in connected_accounts (matching YouTube/TikTok schema):
+    // platform, account_name, access_token, refresh_token, expires_at, status, external_id
+    const upsertPayload = {
+        platform: "instagram",
+        user_id: await getOwnerId(),
+        account_name: `@${igUsername}`,
+        access_token: encryptTokenValue(accessToken), // P1 (C3): encrypted at rest (AES-256-GCM)
+        refresh_token: null,
+        expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
+        status: "active",
+        external_id: igAccountId,
+    };
+
+    const upsertResult = await supabase
+        .from("connected_accounts")
+        .upsert(upsertPayload, { onConflict: "external_id" });
+
+    if (upsertResult.error) {
+        throw new Error(`Supabase upsert failed: ${upsertResult.error.message}`);
+    }
+
+    await logAudit({ userId: await getOwnerId(), ip: null }, "account.connect", "connected_account", null, { platform: "instagram", account_name: `@${igUsername}` });
+    return { igAccountId, igUsername };
+}
+
 app.get("/api/auth/instagram", (req, res) => {
     if (!META_APP_ID || !INSTAGRAM_REDIRECT_URI) {
         console.error("[Instagram] OAuth not configured: META_APP_ID or INSTAGRAM_REDIRECT_URI missing");
@@ -6997,13 +7475,21 @@ app.get("/api/auth/instagram", (req, res) => {
 
     // Instagram OAuth uses the Facebook/Meta authorization dialog
     // Required scopes for Instagram Reels: instagram_basic, instagram_content_publish, pages_show_list
-    // Analytics (2026-12-04): instagram_manage_insights was added for total
-    // views, REMOVED in hotfix v1.4.1 (permission not configured on the Meta
-    // app → Meta hard-errored the whole login dialog), then RE-ADDED in
-    // v1.4.2 after the user added the permission in the Meta portal
-    // (Use Cases → Manage content on Instagram → Permissions and features,
-    // 2026-12-04 ~09:12 WIB).
-    const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,instagram_manage_insights";
+    // instagram_manage_insights (total views) was added in v1.4.0, removed
+    // in hotfix v1.4.1 (Meta hard-errored the dialog: permission not on
+    // the app), re-added in v1.4.2 after the user added it in the portal
+    // (09:12 WIB) — but the dialog STILL rejected it (screenshot 10:09
+    // WIB). The permission was most likely added under the wrong variant:
+    // the portal's "Manage content on Instagram" use case is the
+    // Instagram-Login one (instagram_business_manage_insights), while this
+    // Facebook-Login path needs the plain instagram_manage_insights under
+    // the "Instagram API with Facebook Login" use case. Until the user
+    // verifies/adds that exact permission there, the scope stays OUT so
+    // the legacy connect works — legacy accounts' total views stay behind
+    // "needs reconnect" meanwhile (the direct Instagram login already
+    // requests instagram_business_manage_insights and covers insights for
+    // accounts connected that way).
+    const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement";
     // P1 (H3): crypto-random single-use state (was Math.random, never verified).
     const state = issueOAuthState(res, "instagram");
 
@@ -7109,12 +7595,12 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
         // We check both `instagram_business_account` and `connected_instagram_account`
         // fields. The former covers Business accounts, the latter covers Creator accounts
         // that may not expose the business field.
-        let igAccountId: string | null = null;
-        let igUsername: string | null = null;
-        let igProfilePic: string | null = null;
-        let linkedPageId: string | null = null;
-        let discoveryField: string | null = null;
-        let pageAccessTokenUsed: string | null = null;
+        // Candidates collected across ALL Pages (v1.5.0, #7): the old code
+        // took the FIRST Instagram account it found and stopped, so a
+        // Meta login with several IG accounts silently connected the
+        // wrong one. Now every linked IG account is collected; one
+        // candidate connects directly, several go to the account picker.
+        const candidates: IgCandidate[] = [];
         const checkedPageNames: string[] = [];
         let graphApiErrors: string[] = [];
 
@@ -7148,22 +7634,28 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
 
                 // Primary: check instagram_business_account
                 if (igData.instagram_business_account?.id) {
-                    igAccountId = igData.instagram_business_account.id;
-                    linkedPageId = page.id;
-                    discoveryField = 'instagram_business_account';
-                    pageAccessTokenUsed = pageToken;
-                    console.log(`[Instagram] Found IG account via instagram_business_account: ${igAccountId} on page ${page.name}`);
-                    break;
-                }
-
-                // Fallback: check connected_instagram_account
-                if (igData.connected_instagram_account?.id) {
-                    igAccountId = igData.connected_instagram_account.id;
-                    linkedPageId = page.id;
-                    discoveryField = 'connected_instagram_account';
-                    pageAccessTokenUsed = pageToken;
-                    console.log(`[Instagram] Found IG account via connected_instagram_account: ${igAccountId} on page ${page.name}`);
-                    break;
+                    candidates.push({
+                        igAccountId: igData.instagram_business_account.id,
+                        linkedPageId: page.id,
+                        pageName: page.name || page.id,
+                        discoveryField: 'instagram_business_account',
+                        pageAccessToken: pageToken,
+                        username: null,
+                        profilePic: null,
+                    });
+                    console.log(`[Instagram] Found IG account via instagram_business_account: ${igData.instagram_business_account.id} on page ${page.name}`);
+                } else if (igData.connected_instagram_account?.id) {
+                    // Fallback: check connected_instagram_account
+                    candidates.push({
+                        igAccountId: igData.connected_instagram_account.id,
+                        linkedPageId: page.id,
+                        pageName: page.name || page.id,
+                        discoveryField: 'connected_instagram_account',
+                        pageAccessToken: pageToken,
+                        username: null,
+                        profilePic: null,
+                    });
+                    console.log(`[Instagram] Found IG account via connected_instagram_account: ${igData.connected_instagram_account.id} on page ${page.name}`);
                 }
             } catch (pageErr: any) {
                 const errMsg = `Page "${page.name}": fetch error - ${pageErr.message || 'unknown'}`;
@@ -7173,7 +7665,7 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
             }
         }
 
-        if (!igAccountId) {
+        if (candidates.length === 0) {
             const pageCount = pagesData.data.length;
             const pageNamesList = checkedPageNames.join(', ');
             const errorSummary = graphApiErrors.length > 0
@@ -7184,80 +7676,148 @@ app.get("/api/auth/instagram/callback", async (req, res) => {
             return res.redirect("/app/accounts?error=instagram_no_business_account&detail=" + encodeURIComponent(detailMessage));
         }
 
-        console.log(`[Instagram] Discovery complete: IG account ${igAccountId} found via '${discoveryField}' on page ${linkedPageId}`);
+        console.log(`[Instagram] Discovery complete: ${candidates.length} IG account(s) found on ${pagesData.data.length} Page(s)`);
 
-        // 5. Fetch Instagram account info using the page access token
-        //    This step is optional — if it fails we still save with fallback values.
-        const tokenForIgInfo = pageAccessTokenUsed || accessToken;
-        console.log("[Instagram] Fetching Instagram account info...");
-        try {
-            const igInfoRes = await fetch(
-                `https://graph.facebook.com/v23.0/${igAccountId}?fields=id,username,name,profile_picture_url&access_token=${tokenForIgInfo}`,
-                { method: "GET" }
-            );
-            const igInfo: any = await igInfoRes.json();
-
-            if (igInfo.error) {
-                console.warn("[Instagram] Profile fetch returned error (non-fatal):", igInfo.error.message || JSON.stringify(igInfo.error));
-            } else {
-                igUsername = igInfo.username || igInfo.name || "Instagram Account";
-                igProfilePic = igInfo.profile_picture_url || null;
+        // 5. Fetch each candidate's profile info (username, profile pic)
+        //    for the picker display. Best-effort per account — a failed
+        //    lookup leaves the fallback values, never blocks the connect.
+        console.log("[Instagram] Fetching Instagram account info for", candidates.length, "candidate(s)...");
+        for (const c of candidates) {
+            try {
+                const igInfoRes = await fetch(
+                    `https://graph.facebook.com/v23.0/${c.igAccountId}?fields=id,username,name,profile_picture_url&access_token=${c.pageAccessToken}`,
+                    { method: "GET" }
+                );
+                const igInfo: any = await igInfoRes.json();
+                if (igInfo.error) {
+                    console.warn(`[Instagram] Profile fetch for ${c.igAccountId} returned error (non-fatal):`, igInfo.error.message || JSON.stringify(igInfo.error));
+                } else {
+                    c.username = igInfo.username || igInfo.name || null;
+                    c.profilePic = igInfo.profile_picture_url || null;
+                }
+            } catch (profileErr: any) {
+                console.warn(`[Instagram] Profile fetch for ${c.igAccountId} failed (non-fatal):`, profileErr.message || 'unknown');
             }
-        } catch (profileErr: any) {
-            console.warn("[Instagram] Profile fetch failed (non-fatal), using fallback values:", profileErr.message || 'unknown');
         }
-        // Ensure fallback values
-        if (!igUsername) igUsername = "Instagram Account";
-        console.log(`[Instagram] Account info: @${igUsername}, profilePic: ${igProfilePic ? 'yes' : 'none'}`);
-
-        // 6. Save to Supabase
-        if (!supabase) {
-            console.error("[Instagram] Supabase not initialized, cannot save account");
-            return res.redirect("/app/accounts?error=instagram_save_failed");
+        for (const c of candidates) {
+            if (!c.username) c.username = "Instagram Account";
         }
 
-        // Clean up any placeholder rows
-        await owned(supabase
-            .from("connected_accounts")
-            .delete()
-            .eq("platform", "instagram")
-            .is("access_token", null), await getOwnerId());
-
-        // Use only columns that exist in connected_accounts (matching YouTube/TikTok schema):
-        // platform, account_name, access_token, refresh_token, expires_at, status, external_id
-        const upsertPayload = {
-            platform: "instagram",
-            user_id: await getOwnerId(),
-            account_name: `@${igUsername}`,
-            access_token: encryptTokenValue(accessToken), // P1 (C3): encrypted at rest (AES-256-GCM)
-            refresh_token: encryptTokenValue(null), // Meta long-lived tokens don't use refresh_token; they get refreshed via endpoint
-            expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
-            status: "active",
-            external_id: igAccountId,
-        };
-
-        console.log("[Instagram] Upsert payload keys:", Object.keys(upsertPayload).join(', '));
-
-        const upsertResult = await supabase
-            .from("connected_accounts")
-            .upsert(upsertPayload, { onConflict: "external_id" });
-
-        if (upsertResult.error) {
-            console.error("[Instagram] Supabase upsert failed:");
-            console.error("[Instagram]   message:", upsertResult.error.message);
-            console.error("[Instagram]   code:", upsertResult.error.code || 'none');
-            console.error("[Instagram]   details:", upsertResult.error.details || 'none');
-            console.error("[Instagram]   hint:", upsertResult.error.hint || 'none');
-            console.error("[Instagram]   payload keys sent:", Object.keys(upsertPayload).join(', '));
-            return res.redirect("/app/accounts?error=instagram_save_failed&detail=" + encodeURIComponent(upsertResult.error.message));
+        // 6a. Single candidate: connect directly (preserves the old UX —
+        //     users with one IG account never see a picker).
+        if (candidates.length === 1) {
+            const c = candidates[0];
+            if (!supabase) {
+                console.error("[Instagram] Supabase not initialized, cannot save account");
+                return res.redirect("/app/accounts?error=instagram_save_failed");
+            }
+            try {
+                const saved = await saveInstagramAccount(c.igAccountId, c.username || "Instagram Account", c.profilePic, c.pageAccessToken, expiresIn);
+                console.log(`[Instagram] Account saved successfully: @${saved.igUsername} [auto=true]`);
+                return res.redirect("/app/accounts?success=instagram_connected");
+            } catch (saveErr: any) {
+                console.error("[Instagram] Supabase upsert failed:", saveErr?.message || saveErr);
+                return res.redirect("/app/accounts?error=instagram_save_failed&detail=" + encodeURIComponent(saveErr?.message || 'Save failed'));
+            }
         }
 
-        console.log("[Instagram] Account saved successfully");
-        await logAudit({ userId: await getOwnerId(), ip: auditActor(req).ip }, "account.connect", "connected_account", null, { platform: "instagram", account_name: `@${igUsername}` });
-        res.redirect("/app/accounts?success=instagram_connected");
+        // 6b. Several candidates: stash them under a short-lived selection
+        //     token and let the user pick — same pattern as the Facebook
+        //     Page picker. Page access tokens stay server-side; the
+        //     frontend only ever sees id/username/picture/Page name.
+        let fbUserName = "";
+        try {
+            const meRes = await fetch(`https://graph.facebook.com/v23.0/me?fields=name&access_token=${accessToken}`);
+            const meData: any = await meRes.json();
+            if (typeof meData?.name === "string" && meData.name) fbUserName = meData.name;
+        } catch { /* name is display-only; the picker works without it */ }
+        const selectionToken = generateInstagramSelectionToken();
+        await stashInstagramSelection(selectionToken, {
+            userAccessToken: accessToken,
+            userName: fbUserName,
+            accounts: candidates.map((c) => ({
+                id: c.igAccountId,
+                username: c.username || "Instagram Account",
+                profilePictureUrl: c.profilePic || null,
+                pageId: c.linkedPageId,
+                pageName: c.pageName,
+                access_token: c.pageAccessToken,
+            })),
+            expiresAt: Date.now() + IG_SELECTION_TTL_MS,
+        });
+        console.log(
+            `[Instagram] ${candidates.length} IG accounts found — awaiting user selection. ` +
+            `tokenPrefix=${selectionToken.slice(0, 6)}... ttlMinutes=${IG_SELECTION_TTL_MS / 60_000}`
+        );
+        return res.redirect(
+            `/app/accounts?instagram_select_account=${selectionToken}`
+        );
     } catch (e: any) {
         console.error("[Instagram] Auth Error:", e);
         res.redirect(`/app/accounts?error=instagram_exception&detail=${encodeURIComponent(e.message || 'Unknown error')}`);
+    }
+});
+
+// --- Instagram account selection: pending + finalize (v1.5.0, #7) --------
+// Mirrors the Facebook Page picker endpoints below. The pending endpoint
+// returns ONLY the display fields (id, username, profile picture, Page
+// name) — the Page access tokens never leave the server.
+
+// GET /api/auth/instagram/pending/:token — the Accounts page fetches the
+// candidate list to render the picker modal. Requires an auth session
+// (the picker UI lives on /app/accounts, and the modal is mounted only
+// when ?instagram_select_account=<token> is present). 404 when the token
+// is unknown (already consumed / invalid), 410 when expired.
+app.get("/api/auth/instagram/pending/:token", async (req: any, res) => {
+    const token = req.params.token || "";
+    if (!token || token.length < 10) return res.status(404).json({ error: "Selection not found" });
+    const { entry, expired } = await getInstagramSelection(token);
+    if (!entry) return res.status(expired ? 410 : 404).json({ error: expired ? "Selection expired" : "Selection not found" });
+    return res.json({
+        accounts: entry.accounts.map((a) => ({
+            id: a.id,
+            username: a.username,
+            profilePictureUrl: a.profilePictureUrl || null,
+            pageId: a.pageId,
+            pageName: a.pageName,
+        })),
+        userName: entry.userName || "",
+    });
+});
+
+// POST /api/auth/instagram/finalize — the picker posts the chosen
+// account id; the server consumes the selection (single-use) and saves
+// the account via the same saveInstagramAccount helper the callback
+// uses for the single-account path. Returns the saved account's
+// external_id + account name.
+app.post("/api/auth/instagram/finalize", async (req: any, res) => {
+    const body: any = req.body || {};
+    const token = typeof body.token === "string" ? body.token : "";
+    const accountId = typeof body.accountId === "string" ? body.accountId : "";
+    if (!token || !accountId) return res.status(400).json({ error: "Missing token or accountId" });
+    const { entry, expired } = await getInstagramSelection(token);
+    if (!entry) return res.status(expired ? 410 : 404).json({ error: expired ? "Selection expired" : "Selection not found" });
+    const chosen = entry.accounts.find((a) => a.id === accountId);
+    if (!chosen) return res.status(400).json({ error: "Account not in this selection" });
+    if (!chosen.access_token) return res.status(400).json({ error: "No page token available for this account" });
+    if (!supabase) return res.status(503).json({ error: "Storage offline" });
+    try {
+        const saved = await saveInstagramAccount(
+            chosen.id,
+            chosen.username || "Instagram Account",
+            chosen.profilePictureUrl || null,
+            chosen.access_token,
+            60 * 24 * 60 * 60 // 60-day long-lived token (matches the callback exchange)
+        );
+        await deleteInstagramSelection(token);
+        return res.json({
+            success: true,
+            accountId: saved.igAccountId,
+            accountName: `@${saved.igUsername}`,
+        });
+    } catch (e: any) {
+        console.error("[Instagram] finalize failed:", e?.message || e);
+        return res.status(500).json({ error: "Failed to connect the selected account" });
     }
 });
 
@@ -8211,7 +8771,12 @@ app.get("/api/adminwok/overview", async (req: any, res) => {
         totalAccounts: accounts.length,
         accountsByPlatform: byPlatform,
       },
-      users,
+      users: users.map((u: any) => ({
+        ...u,
+        // No role column (v1 schema): the owner is the OWNER_EMAIL
+        // identity; every other account is a tester created by the owner.
+        role: typeof u.email === "string" && u.email.toLowerCase() === OWNER_EMAIL ? "owner" : "tester",
+      })),
       accounts: accounts.map((a: any) => ({
         id: a.id,
         platform: a.platform,
@@ -8224,6 +8789,66 @@ app.get("/api/adminwok/overview", async (req: any, res) => {
   } catch (e: any) {
     console.error("[adminwok/overview] load error:", e?.message || e);
     res.status(500).json({ error: "Failed to load AdminWok overview" });
+  }
+});
+
+// POST /api/adminwok/users — owner creates a tester account (v1.5.0, #10).
+// OWNER-ONLY (same two-way check as /api/adminwok/overview). This is the
+// ONLY way to create accounts now that public self-registration is hidden:
+// the public POST /api/auth/register still exists for first-owner
+// bootstrap only (it 403s once any user exists), and the Login page no
+// longer links to it. Tester accounts are created email_verified=true —
+// the owner vouches for the address — so they can log in immediately;
+// they can change their password from Profile or via forgot-password.
+// Password policy (validatePassword) applies here too.
+app.post("/api/adminwok/users", async (req: any, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  const sessionUser = req.user as { id?: string; email?: string } | undefined;
+  const ownerId = await getOwnerId();
+  const isOwner =
+    (typeof sessionUser?.id === "string" && ownerId !== null && sessionUser.id === ownerId) ||
+    (typeof sessionUser?.email === "string" && sessionUser.email.toLowerCase() === OWNER_EMAIL);
+  if (!isOwner) return res.status(403).json({ error: "Forbidden" });
+  const body: any = req.body || {};
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  const whatsapp = typeof body.whatsapp === "string" ? body.whatsapp.trim() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: "Invalid email address" });
+  }
+  if (email.toLowerCase() === OWNER_EMAIL) {
+    return res.status(400).json({ error: "That email is the owner account" });
+  }
+  const passwordError = validatePassword(password);
+  if (passwordError) return res.status(400).json({ error: passwordError });
+  if (whatsapp && !/^[+0-9][0-9+ ()-]{5,30}$/.test(whatsapp)) {
+    return res.status(400).json({ error: "Enter a valid WhatsApp number" });
+  }
+  try {
+    const { data: existing, error: checkError } = await supabase
+      .from("app_users")
+      .select("id")
+      .eq("email", email)
+      .maybeSingle();
+    if (checkError) throw checkError;
+    if (existing) return res.status(400).json({ error: "Email already registered" });
+    const passwordHash = await bcrypt.hash(password, 12);
+    const { data: created, error: insertError } = await supabase
+      .from("app_users")
+      .insert({
+        email,
+        password_hash: passwordHash,
+        whatsapp: whatsapp || null,
+        email_verified: true,
+      })
+      .select("id, email")
+      .single();
+    if (insertError) throw insertError;
+    await logAudit({ userId: sessionUser?.id ?? null, ip: auditActor(req).ip }, "auth.admin_create_user", "app_user", created.id, { email: created.email });
+    return res.status(201).json({ id: created.id, email: created.email, role: "tester" });
+  } catch (e: any) {
+    console.error("[adminwok/users] create error:", e?.message || e);
+    return res.status(503).json({ error: "Could not create the account" });
   }
 });
 
