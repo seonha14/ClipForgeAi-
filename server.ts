@@ -245,6 +245,120 @@ function verifySession(token: string): { id: string; email: string } | null {
   }
 }
 
+// --- Server-side sessions (hacker fix #1, 2026-12-04) --------------------
+// The JWT alone cannot be revoked: a stolen cookie stayed valid for its
+// full 7 days even after the password was changed or reset. Login now
+// also writes a row to `app_sessions` (see supabase-sessions.sql), and
+// requireAuth checks the presented JWT against that table on every
+// request. Changing or resetting the password deletes ALL rows for the
+// user, which kills every other session immediately — including a stolen
+// one. The 7-day lifetime and the httpOnly cookie are unchanged.
+// PRE-MIGRATION: until supabase-sessions.sql has been run, the table
+// does not exist and the check falls back to JWT-only verification (with
+// a loud one-time warning per process) so the deploy never locks the
+// owner out. Once the SQL is run, the hardening is active.
+function hashSessionToken(token: string): string {
+  return crypto.createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+// True when a Supabase error means "table does not exist" (pre-migration).
+function isMissingTableError(error: any): boolean {
+  if (!error) return false;
+  const code = typeof error.code === "string" ? error.code : "";
+  const message = typeof error.message === "string" ? error.message : "";
+  return code === "PGRST205" || code === "42P01" || /Could not find the table/i.test(message);
+}
+
+let sessionsTableMissingLogged = false;
+function noteSessionsTableMissing(): void {
+  if (sessionsTableMissingLogged) return;
+  sessionsTableMissingLogged = true;
+  console.error("[auth/sessions] app_sessions table missing — running JWT-only until supabase-sessions.sql is run; sessions cannot be revoked yet.");
+}
+
+// Write a session row for a fresh login. Best-effort: a failure never
+// fails the login itself (the cookie is already set); pre-migration the
+// table is missing and the row is simply skipped.
+async function createSession(userId: string, token: string, req: any): Promise<void> {
+  if (!supabase) return;
+  try {
+    // Opportunistic cleanup: drop expired rows so the table stays small.
+    await supabase.from("app_sessions").delete().lt("expires_at", new Date().toISOString());
+    const { error } = await supabase.from("app_sessions").insert({
+      user_id: userId,
+      token_hash: hashSessionToken(token),
+      expires_at: new Date(Date.now() + SESSION_MAX_AGE_S * 1000).toISOString(),
+      last_seen_at: new Date().toISOString(),
+      user_agent: typeof req?.headers?.["user-agent"] === "string" ? (req.headers["user-agent"] as string).slice(0, 255) : null,
+      ip: auditActor(req).ip,
+    });
+    if (error) {
+      if (isMissingTableError(error)) noteSessionsTableMissing();
+      else console.error("[auth/sessions] create failed:", error.message);
+    }
+  } catch (e: any) {
+    console.error("[auth/sessions] create error:", e?.message || e);
+  }
+}
+
+// Check a verified JWT against the session store. Returns:
+//   true  — row exists and is unexpired (session is live)
+//   false — row missing or expired (session revoked or never stored)
+//   null  — the table does not exist yet (pre-migration): caller falls
+//           back to JWT-only verification.
+async function isSessionLive(token: string): Promise<boolean | null> {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase
+      .from("app_sessions")
+      .select("id, expires_at, last_seen_at")
+      .eq("token_hash", hashSessionToken(token))
+      .maybeSingle();
+    if (error) {
+      if (isMissingTableError(error)) { noteSessionsTableMissing(); return null; }
+      console.error("[auth/sessions] lookup error:", error.message);
+      return false;
+    }
+    if (!data) return false;
+    if (data.expires_at && new Date(data.expires_at).getTime() <= Date.now()) return false;
+    // Throttled last-seen touch (at most once per hour per session),
+    // fire-and-forget so the request path never waits on it.
+    const lastSeen = data.last_seen_at ? new Date(data.last_seen_at).getTime() : 0;
+    if (Date.now() - lastSeen > 3600 * 1000) {
+      supabase.from("app_sessions").update({ last_seen_at: new Date().toISOString() }).eq("id", data.id).then(() => {}).catch(() => {});
+    }
+    return true;
+  } catch (e: any) {
+    console.error("[auth/sessions] lookup exception:", e?.message || e);
+    return false;
+  }
+}
+
+// Delete every session row for a user. Called after a password change or
+// reset — this is what makes the old password's sessions die. Best-effort
+// (a failure is logged loudly, never thrown).
+async function revokeAllSessions(userId: string): Promise<void> {
+  if (!supabase) return;
+  try {
+    const { error } = await supabase.from("app_sessions").delete().eq("user_id", userId);
+    if (error) {
+      if (isMissingTableError(error)) noteSessionsTableMissing();
+      else console.error("[auth/sessions] revoke-all failed:", error.message);
+    }
+  } catch (e: any) {
+    console.error("[auth/sessions] revoke-all error:", e?.message || e);
+  }
+}
+
+// Delete one session row (logout). Best-effort.
+async function revokeSession(token: string): Promise<void> {
+  if (!supabase || !token) return;
+  try {
+    const { error } = await supabase.from("app_sessions").delete().eq("token_hash", hashSessionToken(token));
+    if (error && !isMissingTableError(error)) console.error("[auth/sessions] revoke failed:", error.message);
+  } catch { /* logout never fails on a revoke error */ }
+}
+
 // --- Email verification (P3) ------------------------------------------------
 // Register sends a single-use verification link via Resend (transactional
 // email API — user choice 2026-12-03, "Gas P3 via Resend"; Gmail SMTP was
@@ -361,7 +475,7 @@ const PUBLIC_API_PATHS = new Set([
   "/api/diagnostics",
 ]);
 
-function requireAuth(req: any, res: any, next: any) {
+async function requireAuth(req: any, res: any, next: any) {
   const p: string = req.path || "";
   if (!p.startsWith("/api/")) return next();
   if (p.startsWith("/api/v1/")) return next();
@@ -369,8 +483,21 @@ function requireAuth(req: any, res: any, next: any) {
   if (!AUTH_JWT_SECRET) {
     return res.status(503).json({ error: "Auth is not configured" });
   }
-  const session = verifySession(parseCookies(req)[AUTH_COOKIE] || "");
+  const token = parseCookies(req)[AUTH_COOKIE] || "";
+  const session = verifySession(token);
   if (!session) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  // Hacker fix #1: the JWT must also have a live server-side row — a
+  // password change/reset revokes rows, so a stolen cookie dies with it.
+  // Pre-migration (table missing) isSessionLive returns null and the JWT
+  // alone is accepted; see the session block above verifySession.
+  try {
+    const live = await isSessionLive(token);
+    if (live === false) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+  } catch {
     return res.status(401).json({ error: "Unauthorized" });
   }
   req.user = session;
@@ -1293,6 +1420,9 @@ app.post("/api/auth/reset-password", async (req, res) => {
       .update({ password_hash: passwordHash, password_reset_token_hash: null, password_reset_expires_at: null, failed_login_attempts: 0, locked_until: null })
       .eq("id", user.id);
     if (updateError) throw updateError;
+    // Hacker fix #1: a reset must kill every existing session — a stolen
+    // cookie from before the reset dies here, not in 7 days.
+    await revokeAllSessions(user.id);
     await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_reset", "app_user", user.id, { email: user.email });
     return res.json({ ok: true });
   } catch (e: any) {
@@ -1402,7 +1532,10 @@ app.post("/api/auth/login", async (req, res) => {
     try {
       await supabase.from("app_users").update({ failed_login_attempts: 0, locked_until: null }).eq("id", user.id);
     } catch { /* pre-migration: nothing to reset */ }
-    setAuthCookie(res, signSession({ id: user.id, email: user.email }));
+    const token = signSession({ id: user.id, email: user.email });
+    setAuthCookie(res, token);
+    // Hacker fix #1: store the session server-side so it can be revoked.
+    await createSession(user.id, token, req);
     await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.login", "app_user", user.id, { email: user.email });
     res.json({ email: user.email });
   } catch (e: any) {
@@ -1416,6 +1549,9 @@ app.post("/api/auth/logout", async (req, res) => {
   // P2: audit the logout with the session's user (logout is a public
   // path, so requireAuth did not set req.user — verify the cookie here).
   const session = verifySession(parseCookies(req)[AUTH_COOKIE] || "");
+  // Hacker fix #1: also delete the server-side session row, so the
+  // logged-out cookie cannot be replayed.
+  await revokeSession(parseCookies(req)[AUTH_COOKIE] || "");
   await logAudit(
     { userId: session?.id ?? null, ip: auditActor(req).ip },
     "auth.logout",
@@ -1549,6 +1685,11 @@ app.post("/api/auth/change-password/confirm", async (req, res) => {
       .update({ password_hash: pendingHash, pending_password_hash: null, pending_password_token_hash: null, pending_password_expires_at: null, failed_login_attempts: 0, locked_until: null })
       .eq("id", user.id);
     if (updateError) throw updateError;
+    // Hacker fix #1: a confirmed password change must kill every
+    // existing session — a stolen cookie from before the change dies
+    // here, not in 7 days. The owner logs in again once; that is the
+    // point of the fix.
+    await revokeAllSessions(user.id);
     await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_changed", "app_user", user.id, { email: user.email });
     return res.json({ ok: true });
   } catch (e: any) {
@@ -9460,6 +9601,15 @@ async function startServer() {
 
     app.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on http://localhost:${PORT}`);
+      // Hacker fix #1: probe the sessions table at boot so the log says
+      // plainly whether revocation is active or still JWT-only.
+      if (supabase) {
+        supabase.from("app_sessions").select("id").limit(1).then(({ error }: any) => {
+          if (error && isMissingTableError(error)) noteSessionsTableMissing();
+          else if (error) console.error("[auth/sessions] boot probe error:", error.message);
+          else console.log("[auth/sessions] app_sessions table OK — server-side revocation active.");
+        }).catch(() => {});
+      }
     });
   } catch (error) {
     console.error("Critical server startup error:", error);
