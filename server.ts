@@ -1056,6 +1056,13 @@ app.post("/api/auth/register", async (req, res) => {
     await logAudit(auditActor(req), "auth.register", null, null, { reason: "invalid_whatsapp" }, false);
     return res.status(400).json({ error: "Enter a valid WhatsApp number" });
   }
+  // Secure-coding hardening (batch 2): a missing field must error
+  // explicitly instead of falling into validatePassword("") and producing
+  // the misleading "Password must be 8-128 characters" message.
+  if (!password) {
+    await logAudit(auditActor(req), "auth.register", null, null, { reason: "missing_password" }, false);
+    return res.status(400).json({ error: "Password is required" });
+  }
   const passwordError = validatePassword(password);
   if (passwordError) {
     await logAudit(auditActor(req), "auth.register", null, null, { reason: "invalid_password" }, false);
@@ -1173,13 +1180,19 @@ function checkAuthRateLimit(key: string, max: number, windowMs: number): boolean
 }
 
 // POST /api/auth/forgot-password — request a password-reset link by email.
-// PUBLIC. The response is ALWAYS the same generic 200, whether or not the
-// email is registered — never reveals account existence. Rate-limited per
-// IP (5/hour). When the account exists, stores a single-use token hash
-// (1h) and emails the link via Resend (same sender as verification). If
-// the reset columns don't exist yet (supabase-password-reset.sql not run)
-// the token cannot be stored: nothing is sent, the generic answer is
-// still returned, and the failure is logged server-side.
+// PUBLIC. Rate-limited per IP (5/hour). When the account exists, stores a
+// single-use token hash (1h) and emails the link via Resend (same sender
+// as verification), and answers { ok: true, registered: true }. When the
+// email is NOT registered it answers { ok: true, registered: false } and
+// sends nothing — revision batch 2 (#11, owner decision 2026-12-04): the
+// owner wants the UI to tell the user the email is not registered. That
+// makes user enumeration possible; the owner accepted the trade-off for
+// this closed app (owner + testers). When the email is invalid or the
+// storage is unavailable the answer stays the plain generic { ok: true }
+// (nothing can be verified). If the reset columns don't exist yet
+// (supabase-password-reset.sql not run) the token cannot be stored:
+// nothing is sent, the generic answer is still returned, and the failure
+// is logged server-side.
 app.post("/api/auth/forgot-password", async (req, res) => {
   const body: any = req.body || {};
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
@@ -1220,8 +1233,13 @@ app.post("/api/auth/forgot-password", async (req, res) => {
       }
       await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_reset_requested", "app_user", user.id, { email: user.email });
     }
-    // Deliberately identical whether or not the email exists.
-    return res.json({ ok: true });
+    if (!user) {
+      // Batch 2 (#11): the address is not registered — say so, so the
+      // frontend can show a "not registered" alert instead of the
+      // generic "link on its way" message.
+      return res.json({ ok: true, registered: false });
+    }
+    return res.json({ ok: true, registered: true });
   } catch (e: any) {
     console.error("[auth/forgot-password] error:", e?.message || e);
     return res.json({ ok: true });
@@ -1236,7 +1254,20 @@ app.post("/api/auth/forgot-password", async (req, res) => {
 app.post("/api/auth/reset-password", async (req, res) => {
   const body: any = req.body || {};
   const token = typeof body.token === "string" ? body.token : "";
-  const password = typeof body.password === "string" ? body.password : "";
+  // The client sends the new password as `newPassword` (ResetPassword.tsx);
+  // accept `password` too for compatibility. Revision batch 2 (#12a): the
+  // old code read only `body.password`, so it always validated an empty
+  // string and EVERY reset failed with "Password must be 8-128 characters".
+  const password =
+    typeof body.newPassword === "string"
+      ? body.newPassword
+      : typeof body.password === "string"
+        ? body.password
+        : "";
+  // Secure-coding hardening (batch 2): a missing field must error
+  // explicitly instead of falling into validatePassword("") and producing
+  // the misleading "Password must be 8-128 characters" message.
+  if (!password) return res.status(400).json({ error: "New password is required" });
   if (!checkAuthRateLimit(`reset:${req.ip || "unknown"}`, 10, 3600 * 1000)) {
     return res.status(429).json({ error: "Too many requests. Try again later." });
   }
@@ -1406,6 +1437,13 @@ app.post("/api/auth/change-password", async (req: any, res) => {
   const body: any = req.body || {};
   const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
   const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
+  // Secure-coding hardening (batch 2): missing fields must error
+  // explicitly instead of falling into validatePassword("") and producing
+  // the misleading "Password must be 8-128 characters" message (new
+  // password), or into a bcrypt compare that answers "Invalid email or
+  // password" (current password).
+  if (!currentPassword) return res.status(400).json({ error: "Current password is required" });
+  if (!newPassword) return res.status(400).json({ error: "New password is required" });
   if (!checkAuthRateLimit(`changepw:${req.ip || "unknown"}:${user.id}`, 5, 15 * 60 * 1000)) {
     return res.status(429).json({ error: "Too many attempts. Try again later." });
   }
@@ -8821,6 +8859,10 @@ app.post("/api/adminwok/users", async (req: any, res) => {
   if (email.toLowerCase() === OWNER_EMAIL) {
     return res.status(400).json({ error: "That email is the owner account" });
   }
+  // Secure-coding hardening (batch 2): a missing field must error
+  // explicitly instead of falling into validatePassword("") and producing
+  // the misleading "Password must be 8-128 characters" message.
+  if (!password) return res.status(400).json({ error: "Password is required" });
   const passwordError = validatePassword(password);
   if (passwordError) return res.status(400).json({ error: passwordError });
   if (whatsapp && !/^[+0-9][0-9+ ()-]{5,30}$/.test(whatsapp)) {

@@ -17,6 +17,7 @@
 
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import PasswordField from '../components/PasswordField';
 
 export default function Register() {
   const navigate = useNavigate();
@@ -154,13 +155,12 @@ export default function Register() {
           <label className="text-xs font-black text-neo-text/60 uppercase tracking-widest block mb-2" htmlFor="register-password">
             Password (min 8 characters — upper, lower, number, symbol)
           </label>
-          <input
+          <PasswordField
             id="register-password"
-            type="password"
             autoComplete="new-password"
             required
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={setPassword}
             className="w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan"
             placeholder="••••••••••"
           />
@@ -169,13 +169,12 @@ export default function Register() {
           <label className="text-xs font-black text-neo-text/60 uppercase tracking-widest block mb-2" htmlFor="register-confirm">
             Confirm password
           </label>
-          <input
+          <PasswordField
             id="register-confirm"
-            type="password"
             autoComplete="new-password"
             required
             value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
+            onChange={setConfirm}
             className="w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan"
             placeholder="••••••••••"
           />

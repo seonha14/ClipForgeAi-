@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { Lock, Loader2, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import PasswordField from './PasswordField';
 
 /**
  * ChangePasswordForm (v1.5.0, #10)
@@ -86,12 +87,11 @@ export default function ChangePasswordForm() {
           <label htmlFor="change-current-password" className="text-[11px] font-black uppercase tracking-wider text-neo-text/60">
             Current password
           </label>
-          <input
+          <PasswordField
             id="change-current-password"
-            type="password"
             autoComplete="current-password"
             value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
+            onChange={setCurrentPassword}
             required
             className={inputCls}
           />
@@ -100,12 +100,11 @@ export default function ChangePasswordForm() {
           <label htmlFor="change-new-password" className="text-[11px] font-black uppercase tracking-wider text-neo-text/60">
             New password
           </label>
-          <input
+          <PasswordField
             id="change-new-password"
-            type="password"
             autoComplete="new-password"
             value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
+            onChange={setNewPassword}
             required
             minLength={8}
             className={inputCls}
@@ -115,12 +114,11 @@ export default function ChangePasswordForm() {
           <label htmlFor="change-confirm-password" className="text-[11px] font-black uppercase tracking-wider text-neo-text/60">
             Confirm new password
           </label>
-          <input
+          <PasswordField
             id="change-confirm-password"
-            type="password"
             autoComplete="new-password"
             value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
+            onChange={setConfirmPassword}
             required
             minLength={8}
             className={inputCls}

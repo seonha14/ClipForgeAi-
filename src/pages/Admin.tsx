@@ -22,6 +22,7 @@ import { useNavigate } from 'react-router-dom';
 import { ShieldCheck, Users, UserCheck, Link2, Activity } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import { QuotaMonitor } from '../components/QuotaMonitor';
+import PasswordField from '../components/PasswordField';
 
 interface AdminUser {
   id: string;
@@ -518,12 +519,11 @@ export default function Admin() {
                   <label htmlFor="admin-new-password" className="text-[11px] font-black uppercase tracking-wider text-neo-text/60">
                     Password
                   </label>
-                  <input
+                  <PasswordField
                     id="admin-new-password"
-                    type="password"
                     autoComplete="new-password"
                     value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
+                    onChange={setNewPassword}
                     required
                     minLength={8}
                     className="w-full px-3 py-2 bg-neo-bg border-2 border-neo-border rounded-lg text-sm font-bold text-neo-text placeholder:text-neo-text/40 focus:outline-none focus:ring-2 focus:ring-brand-yellow"

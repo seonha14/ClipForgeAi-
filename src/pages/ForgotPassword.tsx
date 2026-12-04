@@ -5,21 +5,26 @@
 
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { KeyRound, Loader2, MailCheck, ArrowLeft } from 'lucide-react';
+import { KeyRound, Loader2, MailCheck, AlertTriangle, ArrowLeft } from 'lucide-react';
 
 /**
- * ForgotPassword (v1.5.0, #9)
+ * ForgotPassword (v1.5.0, #9; revised v1.6.1, #11)
  *
  * Public page at /forgot-password. The user enters their email; the
- * server sends a reset link via Resend when the address is registered —
- * and answers with the SAME generic message when it is not, so the
- * response never reveals whether an email is registered. The reset
- * link is single-use and expires after 1 hour.
+ * server sends a reset link via Resend when the address is registered.
+ * When it is NOT registered the server now answers
+ * { ok: true, registered: false } and this page shows a red
+ * "not registered" alert instead of the green generic message —
+ * revision batch 2 (#11, owner decision 2026-12-04): the owner wants
+ * the user told. That makes user enumeration possible; the owner
+ * accepted the trade-off for this closed app. The reset link is
+ * single-use and expires after 1 hour.
  */
 export default function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
+  const [notRegistered, setNotRegistered] = useState(false);
   const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -27,6 +32,7 @@ export default function ForgotPassword() {
     if (submitting) return;
     setSubmitting(true);
     setError('');
+    setNotRegistered(false);
     try {
       const res = await fetch('/api/auth/forgot-password', {
         method: 'POST',
@@ -43,9 +49,16 @@ export default function ForgotPassword() {
         }
         throw new Error(message || `HTTP ${res.status}`);
       }
-      // Generic by design: the server says the same thing whether or
-      // not the address is registered.
-      setSent(true);
+      // Batch 2 (#11): the server distinguishes registered from
+      // unregistered addresses. A missing `registered` field (e.g. an
+      // old server, or an unverifiable request) falls back to the
+      // generic green message.
+      const data = await res.json().catch(() => ({}));
+      if (data?.registered === false) {
+        setNotRegistered(true);
+      } else {
+        setSent(true);
+      }
     } catch (e: any) {
       setError(e?.message || 'Could not send the reset link. Please try again.');
     } finally {
@@ -74,6 +87,22 @@ export default function ForgotPassword() {
                 <p className="text-sm font-bold text-emerald-800 leading-relaxed">
                   If an account exists for that email, a reset link is on its way.
                   The link expires in 1 hour and can only be used once.
+                </p>
+              </div>
+              <Link
+                to="/login"
+                className="inline-flex items-center gap-2 text-sm font-black text-neo-text hover:underline"
+              >
+                <ArrowLeft size={16} /> Back to login
+              </Link>
+            </div>
+          ) : notRegistered ? (
+            <div className="space-y-4">
+              <div className="flex items-start gap-3 bg-rose-100 border-2 border-rose-400 rounded-lg p-4">
+                <AlertTriangle size={18} className="text-rose-600 shrink-0 mt-0.5" />
+                <p className="text-sm font-bold text-rose-700 leading-relaxed">
+                  No account is registered with that email. Check the spelling,
+                  or ask the admin to create an account for you.
                 </p>
               </div>
               <Link

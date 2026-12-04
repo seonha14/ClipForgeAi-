@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { KeyRound, Loader2, CheckCircle2, AlertTriangle, ArrowLeft } from 'lucide-react';
+import PasswordField from '../components/PasswordField';
 
 /**
  * ResetPassword (v1.5.0, #9)
@@ -17,6 +18,10 @@ import { KeyRound, Loader2, CheckCircle2, AlertTriangle, ArrowLeft } from 'lucid
  * invalid/expired tokens (never revealing whether the email exists).
  * The new password must meet the Secure SDLC policy: min 8 characters,
  * upper + lower + digit + symbol.
+ * v1.6.1 (#12a) fixed a field-name mismatch: the client sends
+ * `newPassword` and the server used to read only `body.password`, so
+ * every reset failed with "Password must be 8-128 characters".
+ * v1.6.1 (#12b) added the show/hide eye toggle to both password fields.
  */
 export default function ResetPassword() {
   const [searchParams] = useSearchParams();
@@ -111,12 +116,11 @@ export default function ResetPassword() {
                 <label htmlFor="reset-new-password" className="text-[11px] font-black uppercase tracking-wider text-neo-text/60">
                   New password
                 </label>
-                <input
+                <PasswordField
                   id="reset-new-password"
-                  type="password"
                   autoComplete="new-password"
                   value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
+                  onChange={setNewPassword}
                   required
                   minLength={8}
                   className="w-full px-4 py-3 bg-neo-bg border-2 border-neo-border rounded-lg text-sm font-bold text-neo-text placeholder:text-neo-text/40 focus:outline-none focus:ring-2 focus:ring-brand-yellow"
@@ -126,12 +130,11 @@ export default function ResetPassword() {
                 <label htmlFor="reset-confirm-password" className="text-[11px] font-black uppercase tracking-wider text-neo-text/60">
                   Confirm new password
                 </label>
-                <input
+                <PasswordField
                   id="reset-confirm-password"
-                  type="password"
                   autoComplete="new-password"
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onChange={setConfirmPassword}
                   required
                   minLength={8}
                   className="w-full px-4 py-3 bg-neo-bg border-2 border-neo-border rounded-lg text-sm font-bold text-neo-text placeholder:text-neo-text/40 focus:outline-none focus:ring-2 focus:ring-brand-yellow"

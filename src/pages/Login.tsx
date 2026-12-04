@@ -19,6 +19,7 @@
 
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import PasswordField from '../components/PasswordField';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -104,13 +105,12 @@ export default function Login() {
           <label className="text-xs font-black text-neo-text/60 uppercase tracking-widest block mb-2" htmlFor="login-password">
             Password
           </label>
-          <input
+          <PasswordField
             id="login-password"
-            type="password"
             autoComplete="current-password"
             required
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={setPassword}
             className="w-full bg-neo-bg border-2 border-neo-border rounded-lg px-4 py-3 text-neo-text outline-none focus:ring-2 focus:ring-brand-cyan"
             placeholder="••••••••••"
           />
