@@ -50,6 +50,13 @@ interface AuditEntry {
   created_at: string | null;
 }
 
+interface BackupFile {
+  name: string;
+  size: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
 interface AdminOverview {
   counts: {
     totalUsers: number;
@@ -98,6 +105,34 @@ export default function Admin() {
   const [createError, setCreateError] = useState('');
   const [createSuccess, setCreateSuccess] = useState('');
 
+  // Database backups (v1.6.0): daily automatic dumps + manual run + restore.
+  const [backups, setBackups] = useState<BackupFile[]>([]);
+  const [backupsLoading, setBackupsLoading] = useState(true);
+  const [runningBackup, setRunningBackup] = useState(false);
+  const [backupMsg, setBackupMsg] = useState('');
+  const [backupError, setBackupError] = useState('');
+  // Restore flow: pick a file -> dry-run preview -> confirm -> result.
+  const [restoreFile, setRestoreFile] = useState('');
+  const [restorePreview, setRestorePreview] = useState<Record<string, number> | null>(null);
+  const [restoreTotal, setRestoreTotal] = useState(0);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreMsg, setRestoreMsg] = useState('');
+  const [restoreError, setRestoreError] = useState('');
+
+  async function loadBackups() {
+    setBackupsLoading(true);
+    try {
+      const res = await fetch('/api/adminwok/backups', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = await res.json();
+      setBackups(Array.isArray(body.files) ? body.files : []);
+    } catch {
+      setBackups([]);
+    } finally {
+      setBackupsLoading(false);
+    }
+  }
+
   // YouTube Quota lives here now (moved off the user Dashboard in v1.4.3):
   // quotaStatus only populates when fetchQuotaStatus runs, and the card
   // renders nothing until then.
@@ -125,6 +160,7 @@ export default function Admin() {
         }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         setData(await res.json());
+        loadBackups();
       } catch {
         setError('Could not load the AdminWok overview. Please try again.');
       } finally {
@@ -169,6 +205,99 @@ export default function Admin() {
       setCreateError(err?.message || 'Could not create the account.');
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function onRunBackup() {
+    if (runningBackup) return;
+    setRunningBackup(true);
+    setBackupMsg('');
+    setBackupError('');
+    try {
+      const res = await fetch('/api/adminwok/backup', { method: 'POST', credentials: 'same-origin' });
+      let message = '';
+      try {
+        const body = await res.json();
+        if (body?.error) message = body.error;
+        if (res.ok && body?.file) {
+          setBackupMsg(`Backup saved: ${body.file} (${body.rows ?? 0} rows, ${Object.keys(body.counts || {}).length} tables).`);
+        }
+      } catch {
+        /* ignore parse error */
+      }
+      if (!res.ok) throw new Error(message || `HTTP ${res.status}`);
+      loadBackups();
+    } catch (err: any) {
+      setBackupError(err?.message || 'Backup failed.');
+    } finally {
+      setRunningBackup(false);
+    }
+  }
+
+  async function onRestorePreview(file: string) {
+    setRestoreFile(file);
+    setRestorePreview(null);
+    setRestoreTotal(0);
+    setRestoreMsg('');
+    setRestoreError('');
+    setRestoring(true);
+    try {
+      const res = await fetch('/api/adminwok/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ file }),
+      });
+      let message = '';
+      let body: any = null;
+      try {
+        body = await res.json();
+        if (body?.error) message = body.error;
+      } catch {
+        /* ignore parse error */
+      }
+      if (!res.ok) throw new Error(message || `HTTP ${res.status}`);
+      setRestorePreview(body?.would_restore || {});
+      setRestoreTotal(body?.total ?? 0);
+    } catch (err: any) {
+      setRestoreError(err?.message || 'Could not preview the restore.');
+    } finally {
+      setRestoring(false);
+    }
+  }
+
+  async function onRestoreConfirm() {
+    if (!restoreFile || restoring) return;
+    setRestoring(true);
+    setRestoreMsg('');
+    setRestoreError('');
+    try {
+      const res = await fetch('/api/adminwok/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ file: restoreFile, confirm: true }),
+      });
+      let message = '';
+      let body: any = null;
+      try {
+        body = await res.json();
+        if (body?.error) message = body.error;
+      } catch {
+        /* ignore parse error */
+      }
+      if (!res.ok) throw new Error(message || `HTTP ${res.status}`);
+      const failedTables = Object.keys(body?.failed || {});
+      setRestoreMsg(
+        `Restored ${body?.total_inserted ?? 0} missing rows from ${restoreFile}.` +
+          (failedTables.length > 0 ? ` Failed tables: ${failedTables.join(', ')}.` : '')
+      );
+      setRestorePreview(null);
+      setRestoreFile('');
+    } catch (err: any) {
+      setRestoreError(err?.message || 'Restore failed.');
+    } finally {
+      setRestoring(false);
     }
   }
 
@@ -235,6 +364,129 @@ export default function Admin() {
 
           {/* YouTube Quota — admin-only view (moved from the user Dashboard in v1.4.3) */}
           <QuotaMonitor />
+
+          {/* Database backups (v1.6.0): daily automatic dump + manual run + restore.
+              Dumps hold password hashes + account tokens and live in a private
+              bucket — restore only re-inserts missing rows, it never deletes. */}
+          <div
+            className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 sm:p-8"
+            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+          >
+            <h2 className="text-lg font-black text-neo-text mb-1">Database backups</h2>
+            <p className="text-xs text-neo-text/60 font-medium mb-4">
+              A full dump of every table runs automatically every day (~03:00 WIB) and is kept for 30 days. Video files are not in the dump — published videos already live on the platforms.
+            </p>
+            {backupError && (
+              <p className="text-xs font-bold text-rose-700 bg-rose-100 border-2 border-rose-300 rounded-lg px-3 py-2 mb-3">
+                {backupError}
+              </p>
+            )}
+            {backupMsg && (
+              <p className="text-xs font-bold text-emerald-800 bg-emerald-100 border-2 border-emerald-300 rounded-lg px-3 py-2 mb-3">
+                {backupMsg}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={onRunBackup}
+              disabled={runningBackup}
+              className="px-5 py-2.5 bg-brand-yellow text-neo-text text-sm font-black rounded-lg border-3 border-neo-border hover:translate-y-[-2px] active:translate-y-[1px] transition-all disabled:opacity-50 mb-4"
+              style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+            >
+              {runningBackup ? 'Backing up…' : 'Run backup now'}
+            </button>
+            {backupsLoading ? (
+              <p className="text-sm font-bold text-neo-text/60">Loading backups…</p>
+            ) : backups.length === 0 ? (
+              <p className="text-sm font-bold text-neo-text/60">No backups yet. The first automatic backup runs tonight, or run one now.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="text-[10px] font-black uppercase tracking-[0.15em] text-neo-text/60 border-b-2 border-neo-border">
+                      <th className="py-2 pr-4">Backup</th>
+                      <th className="py-2 pr-4">Size</th>
+                      <th className="py-2 pr-4">Created</th>
+                      <th className="py-2">Restore</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {backups.map((b) => (
+                      <tr key={b.name} className="border-b border-neo-border/20 last:border-0">
+                        <td className="py-3 pr-4 font-bold text-neo-text break-all">{b.name}</td>
+                        <td className="py-3 pr-4 font-medium text-neo-text/80 whitespace-nowrap">
+                          {typeof b.size === 'number' ? `${(b.size / 1024).toFixed(1)} KB` : '—'}
+                        </td>
+                        <td className="py-3 pr-4 font-medium text-neo-text/80 whitespace-nowrap">{formatDate(b.updated_at || b.created_at)}</td>
+                        <td className="py-3">
+                          <button
+                            type="button"
+                            onClick={() => onRestorePreview(b.name)}
+                            disabled={restoring}
+                            className="px-3 py-1.5 bg-neo-bg text-neo-text text-xs font-black rounded-lg border-2 border-neo-border hover:translate-y-[-1px] transition-all disabled:opacity-50"
+                          >
+                            Restore…
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {restoreError && (
+              <p className="text-xs font-bold text-rose-700 bg-rose-100 border-2 border-rose-300 rounded-lg px-3 py-2 mt-3">
+                {restoreError}
+              </p>
+            )}
+            {restoreMsg && (
+              <p className="text-xs font-bold text-emerald-800 bg-emerald-100 border-2 border-emerald-300 rounded-lg px-3 py-2 mt-3">
+                {restoreMsg}
+              </p>
+            )}
+            {restorePreview !== null && (
+              <div className="mt-4 border-2 border-neo-border rounded-lg p-4 bg-neo-bg">
+                <p className="text-sm font-black text-neo-text mb-2">
+                  {restoreFile} would restore {restoreTotal} missing row{restoreTotal === 1 ? '' : 's'}:
+                </p>
+                {restoreTotal === 0 ? (
+                  <p className="text-xs font-bold text-neo-text/60">Nothing is missing — the live tables already have every row from this backup.</p>
+                ) : (
+                  <ul className="text-xs font-bold text-neo-text/80 space-y-1 mb-3">
+                    {Object.entries(restorePreview).map(([table, n]) => (
+                      <li key={table}>
+                        {table}: {n} row{n === 1 ? '' : 's'}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex gap-2">
+                  {restoreTotal > 0 && (
+                    <button
+                      type="button"
+                      onClick={onRestoreConfirm}
+                      disabled={restoring}
+                      className="px-4 py-2 bg-brand-yellow text-neo-text text-sm font-black rounded-lg border-3 border-neo-border hover:translate-y-[-2px] transition-all disabled:opacity-50"
+                      style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+                    >
+                      {restoring ? 'Restoring…' : `Confirm restore (${restoreTotal} rows)`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRestorePreview(null);
+                      setRestoreFile('');
+                    }}
+                    disabled={restoring}
+                    className="px-4 py-2 bg-neo-bg text-neo-text text-sm font-black rounded-lg border-2 border-neo-border disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Create tester account (v1.5.0, #10): the only way to create
               accounts now that public self-registration is hidden. */}

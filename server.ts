@@ -349,6 +349,11 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/instagram/callback",
   "/api/auth/instagram-direct/callback",
   "/api/auth/facebook-reels/callback",
+  // POST /api/adminwok/backup only: the daily cron has no session cookie,
+  // so it authenticates with X-API-Key instead — the handler enforces
+  // owner-or-key auth itself before doing any work. The list/restore
+  // endpoints stay session-only (not listed here).
+  "/api/adminwok/backup",
   // Deleted route: let it fall through to the JSON 404 handler so it
   // answers 404 for everyone instead of leaking (via 401) that auth
   // would have applied here.
@@ -8846,6 +8851,316 @@ app.post("/api/adminwok/users", async (req: any, res) => {
   } catch (e: any) {
     console.error("[adminwok/users] create error:", e?.message || e);
     return res.status(503).json({ error: "Could not create the account" });
+  }
+});
+
+// --- Daily database backup (v1.6.0, free replacement for Supabase PITR) ---
+// Supabase Free has NO automatic backups and NO point-in-time recovery
+// (Pro $25/mo = daily backups 7 days; PITR add-on ~$100/mo). If a row is
+// wrongly deleted today it cannot be restored — so the server dumps every
+// table itself into one dated JSON file in a NEW private Storage bucket
+// `backups`, and a daily cron on the VM triggers it (the Fly trial machine
+// stops every ~5 min, so no in-server setInterval).
+//
+// OWNER-ONLY, two ways in (same trust as the rest of adminwok):
+//  - session owner (the two-way isOwner check from /api/adminwok/overview), or
+//  - the shared X-API-Key (the daily cron has no session cookie; the key is
+//    the owner's bot credential and already grants full read/write via v1).
+// The dump contains password hashes + encrypted OAuth tokens: it is NEVER
+// logged and NEVER returned through any API route — endpoints return only
+// filenames + row counts. The bucket stays private (service-role only);
+// there is deliberately no public download route for dumps.
+//
+// Restore (POST /api/adminwok/restore, session-owner only) never deletes
+// anything: without confirm it returns a dry-run preview (rows that would
+// be re-inserted per table); with confirm: true it re-inserts only rows
+// whose primary key is missing. A blind wipe+replace is not offered.
+const BACKUP_BUCKET = "backups";
+const BACKUP_RETENTION_DAYS = 30;
+const BACKUP_PAGE_SIZE = 1000;
+// Every table the server reads/writes (see the CREATE TABLE files) plus the
+// legacy analytics_snapshots table. `key` is the primary-key column used by
+// restore to detect missing rows. A table that does not exist yet (its SQL
+// was never run) is skipped with a warning, never a failed backup.
+const BACKUP_TABLES: { table: string; key: string }[] = [
+  { table: "app_users", key: "id" },
+  { table: "app_settings", key: "key" },
+  { table: "connected_accounts", key: "id" },
+  { table: "scheduled_uploads", key: "id" },
+  { table: "contents", key: "id" },
+  { table: "account_groups", key: "id" },
+  { table: "audit_log", key: "id" },
+  { table: "oauth_states", key: "state" },
+  { table: "fb_page_selections", key: "selection_token" },
+  { table: "ig_account_selections", key: "selection_token" },
+  { table: "quota_usage", key: "usage_date" },
+  { table: "platform_analytics_snapshots", key: "id" },
+  { table: "content_platform_analytics", key: "id" },
+  { table: "content_analytics", key: "id" },
+  { table: "trend_ideas", key: "id" },
+  { table: "upload_logs", key: "id" },
+  { table: "analytics_snapshots", key: "id" },
+];
+const BACKUP_FILENAME_RE = /^clipforge-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.json$/;
+let backupInProgress = false;
+let backupBucketReady = false;
+
+function backupFileName(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `clipforge-backup-${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}-${p(d.getUTCMinutes())}-${p(d.getUTCSeconds())}Z.json`;
+}
+
+async function ensureBackupBucket(): Promise<void> {
+  if (backupBucketReady || !supabase) return;
+  const { data: existing, error: getErr } = await supabase.storage.getBucket(BACKUP_BUCKET);
+  if (getErr && !/not found/i.test(getErr.message || "")) {
+    throw new Error(`getBucket(backups) failed: ${getErr.message}`);
+  }
+  if (existing) {
+    if ((existing as any).public !== false) {
+      const { error: updErr } = await supabase.storage.updateBucket(BACKUP_BUCKET, { public: false });
+      if (updErr) throw new Error(`Could not make backups bucket private: ${updErr.message}`);
+      const { data: rechecked } = await supabase.storage.getBucket(BACKUP_BUCKET);
+      if ((rechecked as any)?.public !== false) {
+        throw new Error("backups bucket STILL PUBLIC after updateBucket — flip it via SQL: update storage.buckets set public = false where id = 'backups';");
+      }
+    }
+    backupBucketReady = true;
+    return;
+  }
+  const { error } = await supabase.storage.createBucket(BACKUP_BUCKET, {
+    public: false, // private — dumps hold password hashes + encrypted tokens
+    fileSizeLimit: 50 * 1024 * 1024,
+  });
+  if (error && !/already exists|duplicate/i.test(error.message || "")) throw error;
+  backupBucketReady = true;
+}
+
+async function dumpAllTables(): Promise<{ tables: Record<string, any[]>; counts: Record<string, number>; skipped: string[] }> {
+  const tables: Record<string, any[]> = {};
+  const counts: Record<string, number> = {};
+  const skipped: string[] = [];
+  for (const { table } of BACKUP_TABLES) {
+    const rows: any[] = [];
+    let from = 0;
+    try {
+      for (;;) {
+        const { data, error } = await supabase!
+          .from(table)
+          .select("*")
+          .range(from, from + BACKUP_PAGE_SIZE - 1);
+        if (error) throw error;
+        const page = data || [];
+        rows.push(...page);
+        if (page.length < BACKUP_PAGE_SIZE) break;
+        from += BACKUP_PAGE_SIZE;
+      }
+      tables[table] = rows;
+      counts[table] = rows.length;
+    } catch (e: any) {
+      // Table missing (its SQL was never run) or unreadable: skip it and
+      // keep the backup useful instead of failing the whole dump.
+      console.warn(`[backup] skipping table ${table}:`, e?.message || e);
+      skipped.push(table);
+    }
+  }
+  return { tables, counts, skipped };
+}
+
+async function pruneOldBackups(now: Date): Promise<{ pruned: string[] }> {
+  const pruned: string[] = [];
+  try {
+    const { data, error } = await supabase!.storage.from(BACKUP_BUCKET).list("", { limit: 1000 });
+    if (error || !data) return { pruned };
+    const cutoff = now.getTime() - BACKUP_RETENTION_DAYS * 24 * 3600 * 1000;
+    const stale: string[] = [];
+    for (const f of data) {
+      const m = /^clipforge-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})Z\.json$/.exec(f.name || "");
+      if (!m) continue; // never delete a file we did not create
+      const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+      if (t < cutoff) stale.push(f.name);
+    }
+    if (stale.length > 0) {
+      const { error: delErr } = await supabase!.storage.from(BACKUP_BUCKET).remove(stale);
+      if (!delErr) pruned.push(...stale);
+      else console.warn("[backup] prune failed:", delErr.message);
+    }
+  } catch (e: any) {
+    console.warn("[backup] prune failed:", e?.message || e);
+  }
+  return { pruned };
+}
+
+// Owner check for the backup routes: session owner (same two-way check as
+// /api/adminwok/overview) or the shared X-API-Key (the daily cron has no
+// session). Returns the owner id for audit logging, or null when the caller
+// is not the owner.
+async function backupOwnerId(req: any): Promise<string | null> {
+  const sessionUser = req.user as { id?: string; email?: string } | undefined;
+  const ownerId = await getOwnerId();
+  const sessionOwner =
+    (typeof sessionUser?.id === "string" && ownerId !== null && sessionUser.id === ownerId) ||
+    (typeof sessionUser?.email === "string" && sessionUser.email.toLowerCase() === OWNER_EMAIL);
+  if (sessionOwner) return sessionUser?.id ?? ownerId;
+  const configured = process.env.CLIPFORGE_API_KEY;
+  const provided = req.headers?.["x-api-key"];
+  if (configured && typeof provided === "string" && timingSafeEqualStr(provided, configured)) {
+    return ownerId;
+  }
+  return null;
+}
+
+// POST /api/adminwok/backup — run a backup now. Owner-only (session or
+// X-API-Key). One backup at a time; the daily cron + the Admin UI button
+// both call this. Returns the filename + per-table row counts (never the
+// dump itself). PUBLIC_API_PATHS exempts this path from requireAuth because
+// the cron has no session — auth is enforced here, before any work.
+app.post("/api/adminwok/backup", strictLimiter, async (req: any, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  const ownerId = await backupOwnerId(req);
+  if (!ownerId) return res.status(401).json({ error: "Unauthorized" });
+  if (backupInProgress) return res.status(409).json({ error: "A backup is already running" });
+  backupInProgress = true;
+  try {
+    await ensureBackupBucket();
+    const now = new Date();
+    const { tables, counts, skipped } = await dumpAllTables();
+    const totalRows = Object.values(counts).reduce((a: number, b: number) => a + b, 0);
+    const file = backupFileName(now);
+    const payload = JSON.stringify({
+      app: "clipforge",
+      version: 1,
+      created_at: now.toISOString(),
+      counts,
+      skipped,
+      tables,
+    });
+    const { error: upErr } = await supabase.storage.from(BACKUP_BUCKET).upload(
+      file,
+      Buffer.from(payload, "utf-8"),
+      { contentType: "application/json", upsert: false }
+    );
+    if (upErr) throw upErr;
+    const { pruned } = await pruneOldBackups(now);
+    await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "admin.backup", "backup", file, { rows: totalRows, tables: Object.keys(counts).length, pruned: pruned.length });
+    return res.json({ ok: true, file, created_at: now.toISOString(), rows: totalRows, counts, skipped, pruned });
+  } catch (e: any) {
+    console.error("[adminwok/backup] failed:", e?.message || e);
+    return res.status(503).json({ error: "Backup failed" });
+  } finally {
+    backupInProgress = false;
+  }
+});
+
+// GET /api/adminwok/backups — list available dumps (filename, size, date).
+// Session-owner only (requireAuth applies; the cron never needs this).
+// Row counts live INSIDE the dump file, so they are not listed here.
+app.get("/api/adminwok/backups", async (req: any, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  const sessionUser = req.user as { id?: string; email?: string } | undefined;
+  const ownerId = await getOwnerId();
+  const isOwner =
+    (typeof sessionUser?.id === "string" && ownerId !== null && sessionUser.id === ownerId) ||
+    (typeof sessionUser?.email === "string" && sessionUser.email.toLowerCase() === OWNER_EMAIL);
+  if (!isOwner) return res.status(403).json({ error: "Forbidden" });
+  try {
+    await ensureBackupBucket();
+    const { data, error } = await supabase.storage.from(BACKUP_BUCKET).list("", { limit: 1000, sortBy: { column: "name", order: "desc" } });
+    if (error) throw error;
+    const files = (data || [])
+      .filter((f: any) => BACKUP_FILENAME_RE.test(f.name || ""))
+      .map((f: any) => ({ name: f.name, size: f.metadata?.size ?? null, created_at: f.created_at ?? null, updated_at: f.updated_at ?? null }));
+    return res.json({ files });
+  } catch (e: any) {
+    console.error("[adminwok/backups] list failed:", e?.message || e);
+    return res.status(503).json({ error: "Could not list backups" });
+  }
+});
+
+// POST /api/adminwok/restore — restore missing rows from a dump.
+// Session-owner only. NEVER deletes or overwrites anything: it re-inserts
+// only rows whose primary key is absent. Without confirm: true it returns
+// a dry-run preview (per-table missing counts) and writes nothing; with
+// confirm: true it performs the inserts and reports per-table
+// inserted/failed counts. Body: { file: "<dump filename>", confirm: true }.
+app.post("/api/adminwok/restore", strictLimiter, async (req: any, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  const sessionUser = req.user as { id?: string; email?: string } | undefined;
+  const ownerId = await getOwnerId();
+  const isOwner =
+    (typeof sessionUser?.id === "string" && ownerId !== null && sessionUser.id === ownerId) ||
+    (typeof sessionUser?.email === "string" && sessionUser.email.toLowerCase() === OWNER_EMAIL);
+  if (!isOwner) return res.status(403).json({ error: "Forbidden" });
+  const body: any = req.body || {};
+  const file = typeof body.file === "string" ? body.file : "";
+  const confirm = body.confirm === true;
+  if (!BACKUP_FILENAME_RE.test(file)) {
+    return res.status(400).json({ error: "Invalid backup file" });
+  }
+  try {
+    await ensureBackupBucket();
+    const { data: blob, error: dlErr } = await supabase.storage.from(BACKUP_BUCKET).download(file);
+    if (dlErr || !blob) return res.status(404).json({ error: "Backup not found" });
+    let dump: any;
+    try {
+      dump = JSON.parse(await blob.text());
+    } catch {
+      return res.status(400).json({ error: "Backup file is not valid JSON" });
+    }
+    if (!dump || dump.app !== "clipforge" || typeof dump.tables !== "object") {
+      return res.status(400).json({ error: "Not a ClipForge backup file" });
+    }
+    // Per table: which dump rows are missing (by primary key)?
+    const preview: Record<string, number> = {};
+    const missing: Record<string, any[]> = {};
+    for (const { table, key } of BACKUP_TABLES) {
+      const rows: any[] = Array.isArray(dump.tables?.[table]) ? dump.tables[table] : [];
+      if (rows.length === 0) continue;
+      const keys = rows.map((r: any) => r?.[key]).filter((k: any) => k !== undefined && k !== null);
+      if (keys.length === 0) continue;
+      // Fetch existing keys in chunks (PostgREST .in() lists stay small).
+      const existing = new Set<string>();
+      for (let i = 0; i < keys.length; i += 500) {
+        const chunk = keys.slice(i, i + 500);
+        const { data, error } = await supabase.from(table).select(key).in(key, chunk as any);
+        if (error) throw new Error(`Could not read ${table}: ${error.message}`);
+        for (const r of data || []) existing.add(String((r as any)[key]));
+      }
+      const miss = rows.filter((r: any) => !existing.has(String(r?.[key])));
+      if (miss.length > 0) {
+        preview[table] = miss.length;
+        missing[table] = miss;
+      }
+    }
+    const totalMissing = Object.values(preview).reduce((a: number, b: number) => a + b, 0);
+    if (!confirm) {
+      return res.json({ dry_run: true, file, would_restore: preview, total: totalMissing });
+    }
+    // Confirmed: re-insert missing rows only, table by table, in small
+    // batches. A failed batch is reported, never retried blindly, and
+    // never blocks the other tables.
+    const inserted: Record<string, number> = {};
+    const failed: Record<string, string> = {};
+    for (const { table } of BACKUP_TABLES) {
+      const rows = missing[table];
+      if (!rows || rows.length === 0) continue;
+      let done = 0;
+      let lastErr = "";
+      for (let i = 0; i < rows.length; i += 100) {
+        const chunk = rows.slice(i, i + 100);
+        const { error } = await supabase.from(table).insert(chunk);
+        if (error) { lastErr = error.message; break; }
+        done += chunk.length;
+      }
+      if (done > 0) inserted[table] = done;
+      if (lastErr) failed[table] = lastErr;
+    }
+    const totalInserted = Object.values(inserted).reduce((a: number, b: number) => a + b, 0);
+    await logAudit({ userId: sessionUser?.id ?? null, ip: auditActor(req).ip }, "admin.restore", "backup", file, { inserted: totalInserted, failed_tables: Object.keys(failed) });
+    return res.json({ dry_run: false, file, inserted, failed, total_inserted: totalInserted });
+  } catch (e: any) {
+    console.error("[adminwok/restore] failed:", e?.message || e);
+    return res.status(503).json({ error: "Restore failed" });
   }
 });
 
