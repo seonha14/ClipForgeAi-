@@ -4689,8 +4689,8 @@ async function fetchYtDailyViews(accountId: string, startDate: string, endDate: 
   return out;
 }
 
-async function fetchYtTopVideos(accountId: string, rankBy: string, limit: number): Promise<any[]> {
-  const cacheKey = `ch_yt_top_${accountId}_${rankBy}_${limit}`;
+async function fetchYtTopVideos(accountId: string, rankBy: string, limit: number, periodStartIso?: string): Promise<any[]> {
+  const cacheKey = `ch_yt_top_${accountId}_${rankBy}_${limit}_${(periodStartIso || "").slice(0, 10)}`;
   const cached = youtubeMetadataCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
   const youtube = await getAuthenticatedYoutube(accountId);
@@ -4727,13 +4727,21 @@ async function fetchYtTopVideos(accountId: string, rankBy: string, limit: number
     likes: Number(v.statistics?.likeCount) || 0,
     publishedAt: v.snippet?.publishedAt || null,
   }));
+  // Filter to the period BEFORE ranking: ranking the whole channel
+  // first and slicing to `limit` hides in-period videos whenever the
+  // channel's all-time top videos predate the period (papedaaaclip,
+  // 2026-12-05: top 10 by views are all pre-Nov 2026, so the list came
+  // back empty despite Dec 1–4 publishes — the best in-period video
+  // ranks only #18 by views). Rows with no date are kept (unknown,
+  // not old), same as the handler filter below.
+  if (periodStartIso) videos = videos.filter((v: any) => !v.publishedAt || v.publishedAt >= periodStartIso);
   videos = sortTopVideos(videos, rankBy).slice(0, limit);
   youtubeMetadataCache.set(cacheKey, { data: videos, timestamp: Date.now() });
   return videos;
 }
 
-async function fetchTikTokTopVideos(account: any, rankBy: string, limit: number): Promise<any[]> {
-  const cacheKey = `ch_tt_top_${account.id}_${rankBy}_${limit}`;
+async function fetchTikTokTopVideos(account: any, rankBy: string, limit: number, periodStartIso?: string): Promise<any[]> {
+  const cacheKey = `ch_tt_top_${account.id}_${rankBy}_${limit}_${(periodStartIso || "").slice(0, 10)}`;
   const cached = youtubeMetadataCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
   const accessToken = await getValidTikTokAccessToken(account as TikTokAccountRow);
@@ -4776,13 +4784,17 @@ async function fetchTikTokTopVideos(account: any, rankBy: string, limit: number)
     cursor = data?.data?.cursor;
     if (cursor === undefined || cursor === null) hasMore = false;
   }
+  // Filter to the period BEFORE ranking — same defect as YouTube (see
+  // fetchYtTopVideos): ranking the whole channel first hides in-period
+  // videos whenever the all-time top videos predate the period.
+  if (periodStartIso) videos = videos.filter((v: any) => !v.publishedAt || v.publishedAt >= periodStartIso);
   videos = sortTopVideos(videos, rankBy).slice(0, limit);
   youtubeMetadataCache.set(cacheKey, { data: videos, timestamp: Date.now() });
   return videos;
 }
 
-async function fetchIgTopVideos(account: any, rankBy: string, limit: number, viewsById: Map<string, number>): Promise<any[]> {
-  const cacheKey = `ch_ig_top_${account.id}_${rankBy}_${limit}`;
+async function fetchIgTopVideos(account: any, rankBy: string, limit: number, viewsById: Map<string, number>, periodStartIso?: string): Promise<any[]> {
+  const cacheKey = `ch_ig_top_${account.id}_${rankBy}_${limit}_${(periodStartIso || "").slice(0, 10)}`;
   const cached = youtubeMetadataCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
   const { accessToken } = decryptAccountTokens(account);
@@ -4822,13 +4834,20 @@ async function fetchIgTopVideos(account: any, rankBy: string, limit: number, vie
       : "instagram_manage_insights";
     throw e;
   }
+  // Filter to the period BEFORE ranking — same defect as YouTube (see
+  // fetchYtTopVideos): ranking the whole channel first hides in-period
+  // videos whenever the all-time top videos predate the period
+  // (@clippedaaa, 2026-12-05: empty despite Dec 1–4 Reels). The scope
+  // check above deliberately stays on the unfiltered list: it detects
+  // an account-wide missing permission, not a per-period gap.
+  if (periodStartIso) videos = videos.filter((v: any) => !v.publishedAt || v.publishedAt >= periodStartIso);
   videos = sortTopVideos(videos, rankBy).slice(0, limit);
   youtubeMetadataCache.set(cacheKey, { data: videos, timestamp: Date.now() });
   return videos;
 }
 
-async function fetchFbTopVideos(account: any, rankBy: string, limit: number): Promise<any[]> {
-  const cacheKey = `ch_fb_top_${account.id}_${rankBy}_${limit}`;
+async function fetchFbTopVideos(account: any, rankBy: string, limit: number, periodStartIso?: string): Promise<any[]> {
+  const cacheKey = `ch_fb_top_${account.id}_${rankBy}_${limit}_${(periodStartIso || "").slice(0, 10)}`;
   const cached = youtubeMetadataCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data;
   const pageAccessToken = decryptAccountTokens(account).accessToken;
@@ -4865,6 +4884,13 @@ async function fetchFbTopVideos(account: any, rankBy: string, limit: number): Pr
     publishedAt: v.created_time || null,
     _id: String(v.id),
   }));
+  // Filter to the period BEFORE ranking/probing — same defect as
+  // YouTube (see fetchYtTopVideos). The views probe below covers the
+  // 10 newest videos, which must be the 10 newest IN the period, not
+  // the channel's 10 newest overall (Facebook happened to work because
+  // its newest videos were in-period; the filter makes that luck
+  // structural).
+  if (periodStartIso) videos = videos.filter((v: any) => !v.publishedAt || v.publishedAt >= periodStartIso);
   if (rankBy === "views") {
     // Per-video insights need read_insights. Probe the latest 10.
     const candidates = videos.slice(0, 10);
@@ -5188,13 +5214,13 @@ app.get("/api/analytics/channels", async (req, res) => {
     } else {
       const jobs = accounts.map(async (a: any) => {
         try {
-          if (platform === "youtube") return (await fetchYtTopVideos(a.id, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
-          if (platform === "tiktok") return (await fetchTikTokTopVideos(a, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
+          if (platform === "youtube") return (await fetchYtTopVideos(a.id, effectiveRankBy, limit, startIso)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
+          if (platform === "tiktok") return (await fetchTikTokTopVideos(a, effectiveRankBy, limit, startIso)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
           if (platform === "instagram") {
             const viewsById = await channelContentViewsById(a.id, ownerId);
-            return (await fetchIgTopVideos(a, effectiveRankBy, limit, viewsById)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
+            return (await fetchIgTopVideos(a, effectiveRankBy, limit, viewsById, startIso)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
           }
-          return (await fetchFbTopVideos(a, effectiveRankBy, limit)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
+          return (await fetchFbTopVideos(a, effectiveRankBy, limit, startIso)).map((v: any) => ({ ...v, accountId: a.id, accountName: nameById.get(a.id) || a.account_name || a.platform }));
         } catch (e: any) {
           return { __error: e };
         }
@@ -5212,6 +5238,8 @@ app.get("/api/analytics/channels", async (req, res) => {
       }
       // "Videos published in this period" — drop rows older than the
       // period (rows with no date are kept: the date is unknown, not old).
+      // The fetchers already pre-filter to the period before ranking
+      // (v1.8.8); this stays as a belt-and-braces for merged lists.
       topVideos = topVideos.filter((v: any) => !v.publishedAt || v.publishedAt >= startIso);
       topVideos = sortTopVideos(topVideos, effectiveRankBy).slice(0, limit);
       topVideos.forEach((v: any, i: number) => { v.rank = i + 1; });
