@@ -374,7 +374,7 @@ async function revokeSession(token: string): Promise<void> {
 // domain is verified in Resend (uploadin.app is available; DNS: SPF/DKIM/
 // DMARC records from the Resend dashboard).
 const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
-const RESEND_FROM = "ClipForge <onboarding@resend.dev>";
+const RESEND_FROM = "UploadIn <onboarding@resend.dev>";
 const VERIFY_TOKEN_TTL_MS = 24 * 3600 * 1000; // 24h
 
 function hashVerificationToken(token: string): string {
@@ -383,8 +383,9 @@ function hashVerificationToken(token: string): string {
 
 // Sends one transactional email via Resend. Returns true on Resend 2xx.
 // On failure returns false; logs only the HTTP status, never the
-// recipient content, tokens, links, or the response body.
-async function sendResendEmail(to: string, subject: string, html: string): Promise<boolean> {
+// recipient content, tokens, links, or the response body. `text` is the
+// plain-text fallback, sent alongside the HTML part.
+async function sendResendEmail(to: string, subject: string, html: string, text?: string): Promise<boolean> {
   if (!RESEND_API_KEY) return false;
   try {
     const res: any = await fetch("https://api.resend.com/emails", {
@@ -393,7 +394,7 @@ async function sendResendEmail(to: string, subject: string, html: string): Promi
         Authorization: `Bearer ${RESEND_API_KEY}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ from: RESEND_FROM, to: [to], subject, html }),
+      body: JSON.stringify({ from: RESEND_FROM, to: [to], subject, html, ...(text ? { text } : {}) }),
     });
     if (!res.ok) {
       console.error("[auth/email] Resend send failed: HTTP", res.status);
@@ -406,6 +407,30 @@ async function sendResendEmail(to: string, subject: string, html: string): Promi
   }
 }
 
+// Branded transactional email template (v1.8.0): professional HTML with
+// the UploadIn logo header + wordmark, table layout + inline styles only
+// (no external CSS/JS — email clients strip those). The logo is served
+// by the app itself at {origin}/uploadin-logo.png (public/
+// uploadin-logo.png, 256x256, ~5KB); the text wordmark next to it still
+// brands the email when a client blocks images. Pure function — no
+// module state — so it can be rendered in isolation for verification.
+// Returns { html, text }: the plain-text fallback matches the HTML.
+function uploadinEmailTemplate(opts: {
+  origin: string;
+  heading: string;
+  intro: string;
+  actionLabel: string;
+  actionUrl: string;
+  expiryNote: string;
+  ignoreNote: string;
+}): { html: string; text: string } {
+  const { origin, heading, intro, actionLabel, actionUrl, expiryNote, ignoreNote } = opts;
+  const logoUrl = `${origin}/uploadin-logo.png`;
+  const html = `<div style="background-color:#f4f4f5;margin:0;padding:24px 0;font-family:Arial,Helvetica,sans-serif;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e4e4e7;border-radius:12px;"><tr><td align="center" style="padding:28px 32px 0;"><img src="${logoUrl}" width="56" height="56" alt="UploadIn" style="display:block;border-radius:12px;"><div style="font-size:24px;font-weight:800;color:#7c3aed;letter-spacing:-0.02em;margin-top:10px;">UploadIn</div><div style="font-size:12px;color:#71717a;letter-spacing:0.08em;text-transform:uppercase;margin-top:2px;">Upload once. Post everywhere.</div></td></tr><tr><td style="padding:24px 32px 8px;"><h1 style="font-size:20px;line-height:1.4;color:#18181b;margin:0 0 16px;">${heading}</h1><p style="font-size:15px;line-height:1.6;color:#3f3f46;margin:0 0 16px;">${intro}</p><p style="text-align:center;margin:24px 0;"><a href="${actionUrl}" style="display:inline-block;background-color:#7c3aed;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:12px 28px;border-radius:8px;">${actionLabel}</a></p><p style="font-size:13px;line-height:1.6;color:#71717a;margin:0 0 8px;">If the button doesn&rsquo;t work, copy and paste this link into your browser:<br><a href="${actionUrl}" style="color:#7c3aed;word-break:break-all;">${actionUrl}</a></p><p style="font-size:13px;line-height:1.6;color:#71717a;margin:0;">${expiryNote}</p></td></tr><tr><td align="center" style="padding:24px 32px 28px;font-size:12px;line-height:1.6;color:#a1a1aa;border-top:1px solid #f4f4f5;">${ignoreNote}<br>UploadIn</td></tr></table></div>`;
+  const text = `${heading}\n\n${intro}\n\n${actionLabel}: ${actionUrl}\n\n${expiryNote}\n\n${ignoreNote}`;
+  return { html, text };
+}
+
 // Sends the verification email. Returns true on Resend 2xx. On failure
 // returns false (the caller rolls back the unverified account); logs only
 // the HTTP status, never the token, the link, or the response body.
@@ -414,11 +439,16 @@ async function sendVerificationEmail(req: any, email: string, token: string): Pr
   const host = req.get("host");
   const origin = process.env.APP_URL || `${protocol}://${host}`;
   const link = `${origin}/api/auth/verify-email?token=${token}`;
-  return sendResendEmail(
-    email,
-    "Verify your ClipForge email",
-    `<p>Click the link below to verify your ClipForge email address. The link expires in 24 hours.</p><p><a href="${link}">Verify my email</a></p><p>If you did not create this account, ignore this email.</p>`
-  );
+  const mail = uploadinEmailTemplate({
+    origin,
+    heading: "Verify your email address",
+    intro: "Welcome to UploadIn! Click the button below to verify your email address and activate your account.",
+    actionLabel: "Verify my email",
+    actionUrl: link,
+    expiryNote: "This link expires in 24 hours and can only be used once.",
+    ignoreNote: "If you did not create this account, ignore this email.",
+  });
+  return sendResendEmail(email, "Verify your UploadIn email", mail.html, mail.text);
 }
 
 // --- Password policy (Secure SDLC, revision batch #10, v1.5.0) ----------
@@ -1395,11 +1425,16 @@ app.post("/api/auth/forgot-password", async (req, res) => {
       const host = req.get("host");
       const origin = process.env.APP_URL || `${protocol}://${host}`;
       const link = `${origin}/reset-password?token=${token}`;
-      const sent = await sendResendEmail(
-        user.email,
-        "Reset your ClipForge password",
-        `<p>Click the link below to reset your ClipForge password. The link expires in 1 hour and can only be used once.</p><p><a href="${link}">Reset my password</a></p><p>If you did not request this, ignore this email — your password stays unchanged.</p>`
-      );
+      const mail = uploadinEmailTemplate({
+        origin,
+        heading: "Reset your password",
+        intro: "Click the button below to reset your UploadIn password.",
+        actionLabel: "Reset my password",
+        actionUrl: link,
+        expiryNote: "This link expires in 1 hour and can only be used once.",
+        ignoreNote: "If you did not request this, ignore this email — your password stays unchanged.",
+      });
+      const sent = await sendResendEmail(user.email, "Reset your UploadIn password", mail.html, mail.text);
       if (!sent) {
         console.error("[auth/forgot-password] reset email failed to send");
       }
@@ -1724,11 +1759,16 @@ app.post("/api/auth/change-password", async (req: any, res) => {
     const host = req.get("host");
     const origin = process.env.APP_URL || `${protocol}://${host}`;
     const link = `${origin}/confirm-password-change?token=${token}`;
-    const sent = await sendResendEmail(
-      row.email,
-      "Confirm your ClipForge password change",
-      `<p>Click the link below to confirm your ClipForge password change. The link expires in 1 hour and can only be used once.</p><p><a href="${link}">Confirm password change</a></p><p>If you did not request this, ignore this email — your password stays unchanged.</p>`
-    );
+    const mail = uploadinEmailTemplate({
+      origin,
+      heading: "Confirm your password change",
+      intro: "Click the button below to confirm your UploadIn password change.",
+      actionLabel: "Confirm password change",
+      actionUrl: link,
+      expiryNote: "This link expires in 1 hour and can only be used once.",
+      ignoreNote: "If you did not request this, ignore this email — your password stays unchanged.",
+    });
+    const sent = await sendResendEmail(row.email, "Confirm your UploadIn password change", mail.html, mail.text);
     if (!sent) {
       console.error("[auth/change-password] confirmation email failed to send");
       // Roll back the pending change so a stale token never lingers.
