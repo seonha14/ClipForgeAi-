@@ -53,6 +53,7 @@ import {
   type ChannelRankBy,
   type ChannelCard,
   type ChannelAccountEntry,
+  type ChannelTopVideo,
 } from '../lib/useChannelAnalytics';
 import {
   LineChart,
@@ -108,6 +109,22 @@ const PLATFORM_META: Record<
 function platformLabel(platform: Platform): string {
   if (platform === 'facebook_reels') return 'Facebook';
   return platform.charAt(0).toUpperCase() + platform.slice(1);
+}
+
+// Shared by the desktop Top videos table and the mobile stacked cards, so
+// the metric value can never drift between the two layouts.
+function topVideoMetric(v: ChannelTopVideo, rankBy: string): string {
+  if (rankBy === 'likes') return v.likes === null ? '—' : formatNumber(v.likes);
+  if (rankBy === 'newest')
+    return v.publishedAt
+      ? new Date(v.publishedAt).toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          timeZone: 'UTC',
+        })
+      : '—';
+  return v.views === null ? '—' : formatNumber(v.views);
 }
 
 const CARD_ICONS: Record<string, React.ElementType> = {
@@ -385,7 +402,9 @@ export default function Analytics() {
                 Current profile snapshot totals for each account.
               </p>
             </div>
-            <GlassCard className="p-6 overflow-x-auto" hoverable={false}>
+            <GlassCard className="p-6 md:overflow-x-auto" hoverable={false}>
+              {/* Desktop table — unchanged. Mobile gets stacked cards below. */}
+              <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left min-w-[560px]">
                 <thead>
                   <tr className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest border-b-2 border-neo-border">
@@ -449,6 +468,67 @@ export default function Analytics() {
                   )}
                 </tbody>
               </table>
+              </div>
+              {/* Mobile stacked cards — below md only: avatar + name on top,
+                  followers/videos/status in a bottom row. Same data, zero
+                  horizontal scrolling. */}
+              <div className="md:hidden space-y-4">
+                {accounts.map((a) => (
+                  <article
+                    key={a.id}
+                    className="border-2 border-neo-border/20 rounded-lg p-4"
+                  >
+                    <div className="flex items-center gap-3">
+                      <AccountAvatar entry={a} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold text-neo-text truncate">
+                          {a.name}
+                        </span>
+                        {a.state !== 'ok' && a.stateReason && (
+                          <span className="block text-xs font-bold text-neo-text/50 mt-0.5 leading-snug">
+                            {a.stateReason}
+                          </span>
+                        )}
+                      </span>
+                      {statusBadge(a.state)}
+                    </div>
+                    <div className="flex items-center gap-6 border-t-2 border-neo-border/10 mt-3 pt-3">
+                      <span>
+                        <span className="block text-sm font-black text-neo-text">
+                          {a.stats.followers === null ? '—' : formatNumber(a.stats.followers)}
+                        </span>
+                        <span className="block text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
+                          {platform === 'youtube' ? 'Subscribers' : 'Followers'}
+                        </span>
+                      </span>
+                      <span>
+                        <span className="block text-sm font-black text-neo-text">
+                          {a.stats.videos === null ? '—' : formatNumber(a.stats.videos)}
+                        </span>
+                        <span className="block text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
+                          Videos
+                        </span>
+                      </span>
+                      {(a.state === 'needs_reconnect' || a.state === 'expired') && (
+                        <Link
+                          to="/app/accounts"
+                          className="ml-auto text-xs font-black text-brand-purple hover:underline shrink-0"
+                        >
+                          Reconnect →
+                        </Link>
+                      )}
+                    </div>
+                  </article>
+                ))}
+                {accounts.length === 0 && !loading && (
+                  <p className="py-6 text-center text-sm font-bold text-neo-text/50">
+                    No {platformLabel(platform)} account connected yet.{' '}
+                    <Link to="/app/accounts" className="text-brand-purple hover:underline">
+                      Connect one →
+                    </Link>
+                  </p>
+                )}
+              </div>
             </GlassCard>
           </div>
 
@@ -496,7 +576,7 @@ export default function Analytics() {
                 </select>
               </label>
             </div>
-            <GlassCard className="p-6 overflow-x-auto" hoverable={false}>
+            <GlassCard className="p-6 md:overflow-x-auto" hoverable={false}>
               {data?.topVideosState === 'needs_reconnect' ? (
                 <div className="py-8 text-center space-y-3">
                   <p className="text-sm font-black text-neo-text">Top videos need a reconnect</p>
@@ -512,6 +592,9 @@ export default function Analytics() {
                   </Link>
                 </div>
               ) : (
+                <>
+                {/* Desktop table — unchanged. Mobile gets stacked cards below. */}
+                <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left min-w-[640px]">
                   <thead>
                     <tr className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest border-b-2 border-neo-border">
@@ -569,22 +652,7 @@ export default function Analytics() {
                           </span>
                         </td>
                         <td className="py-4 text-right">
-                          {effectiveRankBy === 'likes'
-                            ? v.likes === null
-                              ? '—'
-                              : formatNumber(v.likes)
-                            : effectiveRankBy === 'newest'
-                              ? v.publishedAt
-                                ? new Date(v.publishedAt).toLocaleDateString('en-US', {
-                                    month: 'short',
-                                    day: 'numeric',
-                                    year: 'numeric',
-                                    timeZone: 'UTC',
-                                  })
-                                : '—'
-                              : v.views === null
-                                ? '—'
-                                : formatNumber(v.views)}
+                          {topVideoMetric(v, effectiveRankBy)}
                         </td>
                       </tr>
                     ))}
@@ -608,6 +676,92 @@ export default function Analytics() {
                     )}
                   </tbody>
                 </table>
+                </div>
+                {/* Mobile stacked cards — below md only: rank + title on top
+                    (wraps, max 3 lines, never clipped at the edges), then a
+                    bottom row with the metric + open link. Same data, zero
+                    horizontal scrolling. */}
+                <div className="md:hidden space-y-4">
+                  {(data?.topVideos ?? []).map((v) => (
+                    <article
+                      key={`${v.accountId}-${v.rank}`}
+                      className="border-2 border-neo-border/20 rounded-lg p-4"
+                    >
+                      <div className="flex items-start gap-3">
+                        <span className="shrink-0 w-7 h-7 rounded-md bg-brand-yellow border-2 border-neo-border flex items-center justify-center text-xs font-black text-neo-text">
+                          {v.rank}
+                        </span>
+                        <span className="min-w-0 flex-1 block text-sm font-bold text-neo-text leading-snug break-words line-clamp-3">
+                          {v.title || '(no title)'}
+                        </span>
+                      </div>
+                      <div className="flex items-start gap-3 mt-3">
+                        {v.thumbnailUrl ? (
+                          <SafeImg
+                            src={v.thumbnailUrl}
+                            alt=""
+                            className="w-14 h-14 rounded-lg border-2 border-neo-border object-cover shrink-0"
+                            fallback={
+                              <span className="w-14 h-14 rounded-lg bg-brand-yellow border-2 border-neo-border flex items-center justify-center shrink-0">
+                                <Video size={20} />
+                              </span>
+                            }
+                          />
+                        ) : (
+                          <span className="w-14 h-14 rounded-lg bg-brand-yellow border-2 border-neo-border flex items-center justify-center shrink-0">
+                            <Video size={20} />
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-bold text-neo-text truncate">
+                            {v.accountName}
+                          </span>
+                          <span className="block text-xs font-bold text-neo-text/50 mt-1">
+                            Video
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 border-t-2 border-neo-border/10 mt-3 pt-3">
+                        <span>
+                          <span className="block text-sm font-black text-neo-text">
+                            {topVideoMetric(v, effectiveRankBy)}
+                          </span>
+                          <span className="block text-[10px] font-black text-neo-text/50 uppercase tracking-widest">
+                            {metricColumn}
+                          </span>
+                        </span>
+                        {v.permalinkUrl && (
+                          <a
+                            href={v.permalinkUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-black text-brand-purple hover:underline shrink-0"
+                          >
+                            Open on {v.platformLabel}
+                            <ExternalLink size={12} />
+                          </a>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                  {(data?.topVideos ?? []).length === 0 && (
+                    <p className="py-8 text-center text-sm font-bold text-neo-text/50">
+                      {data?.topVideosReason || 'No videos in this period yet.'}
+                      {accounts.length > 0 && data?.topVideosState === 'empty' && (
+                        <>
+                          {' '}
+                          <button
+                            onClick={refresh}
+                            className="text-brand-purple hover:underline font-black"
+                          >
+                            Tap Refresh to fetch.
+                          </button>
+                        </>
+                      )}
+                    </p>
+                  )}
+                </div>
+                </>
               )}
             </GlassCard>
           </div>
