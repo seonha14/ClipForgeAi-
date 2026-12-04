@@ -1307,6 +1307,23 @@ function checkAuthRateLimit(key: string, max: number, windowMs: number): boolean
   return true;
 }
 
+// Hacker fix #7 (2026-12-04): pad the forgot-password response to a
+// constant minimum time so response timing cannot leak whether the email
+// is registered (registered = DB update + Resend send, unregistered =
+// instant). Both paths take at least FORGOT_MIN_MS from handler start.
+// The 429 rate-limit answer is NOT padded — it signals rate limiting,
+// not account existence. Residual: a very slow Resend send (>2s) can
+// still push the registered path past the floor; the signal is then
+// dominated by Resend latency variance, not by existence.
+const FORGOT_MIN_MS = 2000;
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+async function padForgotPassword(startedAt: number): Promise<void> {
+  const elapsed = Date.now() - startedAt;
+  if (elapsed < FORGOT_MIN_MS) await sleep(FORGOT_MIN_MS - elapsed);
+}
+
 // POST /api/auth/forgot-password — request a password-reset link by email.
 // PUBLIC. Rate-limited per IP (5/hour). When the account exists, stores a
 // single-use token hash (1h) and emails the link via Resend (same sender
@@ -1324,6 +1341,7 @@ function checkAuthRateLimit(key: string, max: number, windowMs: number): boolean
 // be stored: nothing is sent, the generic answer is still returned, and
 // the failure is logged server-side.
 app.post("/api/auth/forgot-password", async (req, res) => {
+  const forgotStarted = Date.now();
   const body: any = req.body || {};
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   if (!checkAuthRateLimit(`forgot:${req.ip || "unknown"}`, 5, 3600 * 1000)) {
@@ -1331,7 +1349,9 @@ app.post("/api/auth/forgot-password", async (req, res) => {
   }
   if (!email || !supabase) {
     // Same generic answer even for a missing/invalid email or storage
-    // outage — never reveal which.
+    // outage — never reveal which. Padded (fix #7) so the fast path
+    // does not leak "unregistered" by answering instantly.
+    await padForgotPassword(forgotStarted);
     return res.json({ ok: true });
   }
   try {
@@ -1366,9 +1386,13 @@ app.post("/api/auth/forgot-password", async (req, res) => {
     // Batch 3 (#7): the answer is the plain generic { ok: true } for
     // registered and unregistered addresses alike — the `registered`
     // flag (batch 2, #11) was an enumeration oracle and is gone.
+    // Hacker fix #7 (2026-12-04): pad to the constant minimum so the
+    // response time does not leak which path ran.
+    await padForgotPassword(forgotStarted);
     return res.json({ ok: true });
   } catch (e: any) {
     console.error("[auth/forgot-password] error:", e?.message || e);
+    await padForgotPassword(forgotStarted);
     return res.json({ ok: true });
   }
 });
@@ -1423,6 +1447,9 @@ app.post("/api/auth/reset-password", async (req, res) => {
     // Hacker fix #1: a reset must kill every existing session — a stolen
     // cookie from before the reset dies here, not in 7 days.
     await revokeAllSessions(user.id);
+    // Hacker fix #3: a reset also clears the login lockout for ALL IPs
+    // (the owner may have been locked out by the attacker).
+    await clearLoginLockout(user.id);
     await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_reset", "app_user", user.id, { email: user.email });
     return res.json({ ok: true });
   } catch (e: any) {
@@ -1435,6 +1462,70 @@ app.post("/api/auth/reset-password", async (req, res) => {
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 5;
 const loginFailures = new Map<string, { count: number; firstAt: number }>();
+
+// --- Login lockout per account+IP (hacker fix #3, 2026-12-04) -------------
+// The old DB lockout counted failures per ACCOUNT: 5 wrong passwords
+// from ANYWHERE locked the account for 15 min, so anyone who knew the
+// owner email could lock the owner out. The new table `login_lockouts`
+// (supabase-login-lockouts.sql) keys counters by (user_id, ip): failures
+// from one IP only lock that pair. Thresholds unchanged (5 / 15 min).
+// Pre-migration the table is missing and the code falls back to the old
+// per-account columns on app_users (previous protection level).
+const LOCKOUT_MAX_FAILURES = 5;
+const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
+
+async function readLoginLockout(userId: string, ip: string): Promise<{ attempts: number; lockedUntil: number }> {
+  if (!supabase) return { attempts: 0, lockedUntil: 0 };
+  try {
+    const { data, error } = await supabase
+      .from("login_lockouts")
+      .select("failed_attempts, locked_until")
+      .eq("user_id", userId)
+      .eq("ip", ip)
+      .maybeSingle();
+    if (error) {
+      if (!isMissingTableError(error)) throw error;
+      // Pre-migration fallback: old per-account columns.
+      const { data: row } = await supabase.from("app_users").select("failed_login_attempts, locked_until").eq("id", userId).single();
+      if (!row) return { attempts: 0, lockedUntil: 0 };
+      return { attempts: Number((row as any).failed_login_attempts) || 0, lockedUntil: (row as any).locked_until ? new Date((row as any).locked_until).getTime() : 0 };
+    }
+    if (!data) return { attempts: 0, lockedUntil: 0 };
+    return { attempts: Number((data as any).failed_attempts) || 0, lockedUntil: (data as any).locked_until ? new Date((data as any).locked_until).getTime() : 0 };
+  } catch { return { attempts: 0, lockedUntil: 0 }; }
+}
+
+async function bumpLoginLockout(userId: string, ip: string, attempts: number): Promise<void> {
+  if (!supabase) return;
+  try {
+    const row: any = { user_id: userId, ip, failed_attempts: attempts, updated_at: new Date().toISOString() };
+    if (attempts >= LOCKOUT_MAX_FAILURES) row.locked_until = new Date(Date.now() + LOCKOUT_WINDOW_MS).toISOString();
+    const { error } = await supabase.from("login_lockouts").upsert(row, { onConflict: "user_id,ip" });
+    if (error) {
+      if (!isMissingTableError(error)) throw error;
+      // Pre-migration fallback: old per-account columns.
+      const legacy: any = { failed_login_attempts: attempts };
+      if (attempts >= LOCKOUT_MAX_FAILURES) legacy.locked_until = new Date(Date.now() + LOCKOUT_WINDOW_MS).toISOString();
+      await supabase.from("app_users").update(legacy).eq("id", userId);
+    }
+  } catch { /* best-effort: the in-memory limiter still applies */ }
+}
+
+// Clear lockout counters: one (account, IP) pair, or ALL pairs for the
+// user when no IP is given (password reset / confirmed change). Also
+// clears the legacy per-account columns, best-effort.
+async function clearLoginLockout(userId: string, ip?: string): Promise<void> {
+  if (!supabase) return;
+  try {
+    let q = supabase.from("login_lockouts").delete().eq("user_id", userId);
+    if (ip) q = q.eq("ip", ip);
+    const { error } = await q;
+    if (error && !isMissingTableError(error)) throw error;
+  } catch { /* best-effort */ }
+  try {
+    await supabase.from("app_users").update({ failed_login_attempts: 0, locked_until: null }).eq("id", userId);
+  } catch { /* pre-migration: nothing to reset */ }
+}
 
 // POST /api/auth/login — email + password, bcrypt compare.
 app.post("/api/auth/login", async (req, res) => {
@@ -1482,25 +1573,13 @@ app.post("/api/auth/login", async (req, res) => {
       await logAudit(auditActor(req), "auth.login", null, null, { email, reason: "unknown_user" }, false);
       return res.status(401).json({ error: "Invalid email or password" });
     }
-    // DB-backed brute-force lockout (v1.5.0, #10): 5 failed logins lock
-    // the account for 15 minutes. The lockout columns live in
-    // supabase-password-reset.sql; until it is run this lookup errors
-    // and login proceeds with only the in-memory per-IP limiter above.
+    // DB-backed brute-force lockout (v1.5.0, #10; hacker fix #3,
+    // 2026-12-04: keyed by account+IP, not account alone — see
+    // readLoginLockout/bumpLoginLockout/clearLoginLockout above).
     // The 429 message is identical to the rate-limit one — no leak that
     // the account exists or is locked.
-    let lockAttempts = 0;
-    let lockedUntil = 0;
-    try {
-      const { data: lockRow, error: lockErr } = await supabase
-        .from("app_users")
-        .select("failed_login_attempts, locked_until")
-        .eq("id", user.id)
-        .single();
-      if (!lockErr && lockRow) {
-        lockAttempts = Number(lockRow.failed_login_attempts) || 0;
-        lockedUntil = lockRow.locked_until ? new Date(lockRow.locked_until).getTime() : 0;
-      }
-    } catch { /* pre-migration: treat as unlocked */ }
+    const clientIp = req.ip || "unknown";
+    const { attempts: lockAttempts, lockedUntil } = await readLoginLockout(user.id, clientIp);
     if (lockedUntil > Date.now()) {
       await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.login", "app_user", user.id, { email, reason: "account_locked" }, false);
       return res.status(429).json({ error: "Too many failed attempts. Try again later." });
@@ -1508,14 +1587,10 @@ app.post("/api/auth/login", async (req, res) => {
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) {
       recordFailure();
-      // Best-effort DB counter (ignored pre-migration, when the columns
-      // don't exist yet — the in-memory limiter still applies).
-      try {
-        const attempts = lockAttempts + 1;
-        const updates: any = { failed_login_attempts: attempts };
-        if (attempts >= 5) updates.locked_until = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-        await supabase.from("app_users").update(updates).eq("id", user.id);
-      } catch { /* pre-migration: nothing to update */ }
+      // Best-effort DB counter for this (account, IP) pair (falls back
+      // to the legacy per-account columns pre-migration — the in-memory
+      // limiter still applies either way).
+      await bumpLoginLockout(user.id, clientIp, lockAttempts + 1);
       await logAudit(auditActor(req), "auth.login", "app_user", user.id, { email, reason: "wrong_password" }, false);
       return res.status(401).json({ error: "Invalid email or password" });
     }
@@ -1528,10 +1603,9 @@ app.post("/api/auth/login", async (req, res) => {
       return res.status(403).json({ error: "Please verify your email first — click the verification link we sent to your inbox." });
     }
     loginFailures.delete(rateKey);
-    // Clear the DB lockout counters (best-effort pre-migration).
-    try {
-      await supabase.from("app_users").update({ failed_login_attempts: 0, locked_until: null }).eq("id", user.id);
-    } catch { /* pre-migration: nothing to reset */ }
+    // Clear the DB lockout counters for this (account, IP) pair — and
+    // the legacy per-account columns, best-effort pre-migration.
+    await clearLoginLockout(user.id, clientIp);
     const token = signSession({ id: user.id, email: user.email });
     setAuthCookie(res, token);
     // Hacker fix #1: store the session server-side so it can be revoked.
@@ -1690,6 +1764,8 @@ app.post("/api/auth/change-password/confirm", async (req, res) => {
     // here, not in 7 days. The owner logs in again once; that is the
     // point of the fix.
     await revokeAllSessions(user.id);
+    // Hacker fix #3: also clear the login lockout for ALL IPs.
+    await clearLoginLockout(user.id);
     await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_changed", "app_user", user.id, { email: user.email });
     return res.json({ ok: true });
   } catch (e: any) {
