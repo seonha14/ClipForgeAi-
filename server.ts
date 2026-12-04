@@ -6998,11 +6998,12 @@ app.get("/api/auth/instagram", (req, res) => {
     // Instagram OAuth uses the Facebook/Meta authorization dialog
     // Required scopes for Instagram Reels: instagram_basic, instagram_content_publish, pages_show_list
     // Analytics (2026-12-04): instagram_manage_insights was added for total
-    // views but REMOVED again in hotfix v1.4.1 — the permission is not
-    // configured on the Meta app, so Meta hard-errors the whole login dialog
-    // ("Invalid Scopes"). Views stay behind the reconnect state until the
-    // permission is added in the Meta portal.
-    const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement";
+    // views, REMOVED in hotfix v1.4.1 (permission not configured on the Meta
+    // app → Meta hard-errored the whole login dialog), then RE-ADDED in
+    // v1.4.2 after the user added the permission in the Meta portal
+    // (Use Cases → Manage content on Instagram → Permissions and features,
+    // 2026-12-04 ~09:12 WIB).
+    const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,instagram_manage_insights";
     // P1 (H3): crypto-random single-use state (was Math.random, never verified).
     const state = issueOAuthState(res, "instagram");
 
@@ -7825,12 +7826,13 @@ app.get("/api/auth/facebook-reels", (req, res) => {
     // Note: publish_video was removed because it is invalid for this app configuration and blocks
     // the OAuth login entirely. If Meta rejects actual publishing due to missing permissions,
     // the Graph API error will surface during publishToFacebookReels() instead.
-    // Analytics (2026-12-04): read_insights was added for total views but
-    // REMOVED again in hotfix v1.4.1 — the permission is not configured on
-    // the Meta app, so Meta hard-errors the whole login dialog
-    // ("Invalid Scopes"). Views stay behind the reconnect state until the
-    // permission is added in the Meta portal.
-    const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts";
+    // Analytics (2026-12-04): read_insights was added for total views,
+    // REMOVED in hotfix v1.4.1 (permission not configured on the Meta app
+    // → Meta hard-errored the whole login dialog), then RE-ADDED in v1.4.2
+    // after the user added the permission in the Meta portal
+    // (Use Cases → Manage everything on your Page → Permissions and features,
+    // 2026-12-04 ~09:14 WIB).
+    const scopes = "pages_show_list,pages_read_engagement,pages_manage_posts,read_insights";
     // P1 (H3): crypto-random single-use state (was Math.random, never verified).
     const state = issueOAuthState(res, "facebook-reels");
 
