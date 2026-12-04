@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { KeyRound, Loader2, CheckCircle2, AlertTriangle, ArrowLeft } from 'lucide-react';
 import PasswordField from '../components/PasswordField';
+import AuthFooter from '../components/AuthFooter';
 
 /**
  * ResetPassword (v1.5.0, #9)
@@ -168,6 +169,7 @@ export default function ResetPassword() {
             </form>
           )}
         </div>
+        <AuthFooter />
       </div>
     </div>
   );

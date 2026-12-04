@@ -20,6 +20,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import PasswordField from '../components/PasswordField';
+import AuthFooter from '../components/AuthFooter';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -56,7 +57,7 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-neo-bg p-6">
+    <div className="min-h-screen flex flex-col items-center justify-center bg-neo-bg p-6">
       <form
         onSubmit={onSubmit}
         className="w-full max-w-sm bg-neo-surface border-3 border-neo-border rounded-lg p-8 space-y-5"
@@ -132,6 +133,7 @@ export default function Login() {
           <Link to="/" className="underline">← Back to home</Link>
         </p>
       </form>
+      <AuthFooter />
     </div>
   );
 }

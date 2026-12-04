@@ -204,6 +204,8 @@ export default function Privacy() {
         <div className="mt-8 flex items-center justify-center gap-6 text-sm text-neo-text/50">
           <Link to="/terms" className="hover:text-neo-text transition-colors font-bold">Terms of Service</Link>
           <span className="text-neo-text/20">|</span>
+          <Link to="/docs" className="hover:text-neo-text transition-colors font-bold">Docs</Link>
+          <span className="text-neo-text/20">|</span>
           <Link to="/app" className="hover:text-neo-text transition-colors font-bold">Back to App</Link>
         </div>
       </main>

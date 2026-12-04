@@ -8,6 +8,7 @@
  *   /          → Landing (public marketing — lazy)
  *   /terms     → Terms (public legal — eager, tiny)
  *   /privacy   → Privacy (public legal — eager, tiny)
+ *   /docs      → Docs (public getting-started — eager, tiny)
  *   /login     → Login (public auth — eager, tiny)
  *   /register  → Register (public auth — eager, tiny; bootstrap-only
  *                since v1.5.0 #10 — no link from Login anymore)
@@ -26,6 +27,7 @@ import { lazy, Suspense } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import Terms from './pages/Terms';
 import Privacy from './pages/Privacy';
+import Docs from './pages/Docs';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
@@ -48,6 +50,7 @@ export default function App() {
       />
       <Route path="/terms" element={<Terms />} />
       <Route path="/privacy" element={<Privacy />} />
+      <Route path="/docs" element={<Docs />} />
       {/* P0 (C2): public auth pages. /app/* is guarded by AppShell. */}
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />

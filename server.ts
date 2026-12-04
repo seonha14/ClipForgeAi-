@@ -1183,17 +1183,19 @@ function checkAuthRateLimit(key: string, max: number, windowMs: number): boolean
 // POST /api/auth/forgot-password — request a password-reset link by email.
 // PUBLIC. Rate-limited per IP (5/hour). When the account exists, stores a
 // single-use token hash (1h) and emails the link via Resend (same sender
-// as verification), and answers { ok: true, registered: true }. When the
-// email is NOT registered it answers { ok: true, registered: false } and
-// sends nothing — revision batch 2 (#11, owner decision 2026-12-04): the
-// owner wants the UI to tell the user the email is not registered. That
-// makes user enumeration possible; the owner accepted the trade-off for
-// this closed app (owner + testers). When the email is invalid or the
-// storage is unavailable the answer stays the plain generic { ok: true }
-// (nothing can be verified). If the reset columns don't exist yet
-// (supabase-password-reset.sql not run) the token cannot be stored:
-// nothing is sent, the generic answer is still returned, and the failure
-// is logged server-side.
+// as verification). The answer is ALWAYS the plain generic { ok: true },
+// whether the email is registered or not — never reveal which. Batch 2
+// (#11, 2026-12-04) briefly answered { ok: true, registered: true/false }
+// so the UI could show a "not registered" alert; the owner reversed that
+// decision the same day (batch 3, #7): the flag is an account-enumeration
+// oracle (an attacker tests random emails; no red alert = account exists),
+// so the flag was removed from the response entirely — an attacker can
+// read the JSON directly even if the UI hides it. When the email is
+// invalid or the storage is unavailable the answer stays the plain
+// generic { ok: true } (nothing can be verified). If the reset columns
+// don't exist yet (supabase-password-reset.sql not run) the token cannot
+// be stored: nothing is sent, the generic answer is still returned, and
+// the failure is logged server-side.
 app.post("/api/auth/forgot-password", async (req, res) => {
   const body: any = req.body || {};
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
@@ -1234,13 +1236,10 @@ app.post("/api/auth/forgot-password", async (req, res) => {
       }
       await logAudit({ userId: user.id, ip: auditActor(req).ip }, "auth.password_reset_requested", "app_user", user.id, { email: user.email });
     }
-    if (!user) {
-      // Batch 2 (#11): the address is not registered — say so, so the
-      // frontend can show a "not registered" alert instead of the
-      // generic "link on its way" message.
-      return res.json({ ok: true, registered: false });
-    }
-    return res.json({ ok: true, registered: true });
+    // Batch 3 (#7): the answer is the plain generic { ok: true } for
+    // registered and unregistered addresses alike — the `registered`
+    // flag (batch 2, #11) was an enumeration oracle and is gone.
+    return res.json({ ok: true });
   } catch (e: any) {
     console.error("[auth/forgot-password] error:", e?.message || e);
     return res.json({ ok: true });

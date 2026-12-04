@@ -135,6 +135,8 @@ export default function Terms() {
         <div className="mt-8 flex items-center justify-center gap-6 text-sm text-neo-text/50">
           <Link to="/privacy" className="hover:text-neo-text transition-colors font-bold">Privacy Policy</Link>
           <span className="text-neo-text/20">|</span>
+          <Link to="/docs" className="hover:text-neo-text transition-colors font-bold">Docs</Link>
+          <span className="text-neo-text/20">|</span>
           <Link to="/app" className="hover:text-neo-text transition-colors font-bold">Back to App</Link>
         </div>
       </main>

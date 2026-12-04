@@ -5,26 +5,26 @@
 
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { KeyRound, Loader2, MailCheck, AlertTriangle, ArrowLeft } from 'lucide-react';
+import { KeyRound, Loader2, MailCheck, ArrowLeft } from 'lucide-react';
+import AuthFooter from '../components/AuthFooter';
 
 /**
- * ForgotPassword (v1.5.0, #9; revised v1.6.1, #11)
+ * ForgotPassword (v1.5.0, #9; revised v1.6.1, #11; reverted v1.7.0, #7)
  *
  * Public page at /forgot-password. The user enters their email; the
  * server sends a reset link via Resend when the address is registered.
- * When it is NOT registered the server now answers
- * { ok: true, registered: false } and this page shows a red
- * "not registered" alert instead of the green generic message —
- * revision batch 2 (#11, owner decision 2026-12-04): the owner wants
- * the user told. That makes user enumeration possible; the owner
- * accepted the trade-off for this closed app. The reset link is
- * single-use and expires after 1 hour.
+ * The answer is ALWAYS the same green generic banner ("If an account
+ * exists for that email, a reset link is on its way...") — registered
+ * or not. Batch 2 (#11) briefly showed a red "not registered" alert
+ * for unregistered addresses; the owner reversed that the same day
+ * (batch 3, #7) because the alert is an account-enumeration oracle
+ * (an attacker tests random emails; no red alert = account exists).
+ * The reset link is single-use and expires after 1 hour.
  */
 export default function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
-  const [notRegistered, setNotRegistered] = useState(false);
   const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -32,7 +32,6 @@ export default function ForgotPassword() {
     if (submitting) return;
     setSubmitting(true);
     setError('');
-    setNotRegistered(false);
     try {
       const res = await fetch('/api/auth/forgot-password', {
         method: 'POST',
@@ -49,16 +48,11 @@ export default function ForgotPassword() {
         }
         throw new Error(message || `HTTP ${res.status}`);
       }
-      // Batch 2 (#11): the server distinguishes registered from
-      // unregistered addresses. A missing `registered` field (e.g. an
-      // old server, or an unverifiable request) falls back to the
-      // generic green message.
-      const data = await res.json().catch(() => ({}));
-      if (data?.registered === false) {
-        setNotRegistered(true);
-      } else {
-        setSent(true);
-      }
+      // Batch 3 (#7): the server always answers the plain generic
+      // { ok: true } — registered or not — so the green generic banner
+      // is shown for every email. The response body is not inspected
+      // at all (there is no `registered` field to read anymore).
+      setSent(true);
     } catch (e: any) {
       setError(e?.message || 'Could not send the reset link. Please try again.');
     } finally {
@@ -87,22 +81,6 @@ export default function ForgotPassword() {
                 <p className="text-sm font-bold text-emerald-800 leading-relaxed">
                   If an account exists for that email, a reset link is on its way.
                   The link expires in 1 hour and can only be used once.
-                </p>
-              </div>
-              <Link
-                to="/login"
-                className="inline-flex items-center gap-2 text-sm font-black text-neo-text hover:underline"
-              >
-                <ArrowLeft size={16} /> Back to login
-              </Link>
-            </div>
-          ) : notRegistered ? (
-            <div className="space-y-4">
-              <div className="flex items-start gap-3 bg-rose-100 border-2 border-rose-400 rounded-lg p-4">
-                <AlertTriangle size={18} className="text-rose-600 shrink-0 mt-0.5" />
-                <p className="text-sm font-bold text-rose-700 leading-relaxed">
-                  No account is registered with that email. Check the spelling,
-                  or ask the admin to create an account for you.
                 </p>
               </div>
               <Link
@@ -156,6 +134,7 @@ export default function ForgotPassword() {
             </form>
           )}
         </div>
+        <AuthFooter />
       </div>
     </div>
   );

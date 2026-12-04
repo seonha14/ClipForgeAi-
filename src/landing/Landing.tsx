@@ -349,8 +349,9 @@ function Footer() {
           &copy; {new Date().getFullYear()} Upload in &bull; Built for creators
         </p>
         <div className="flex items-center gap-6 text-sm font-bold text-neo-text/75">
-          <Link to="/privacy" className="hover:text-neo-text transition-colors">Privacy</Link>
           <Link to="/terms" className="hover:text-neo-text transition-colors">Terms</Link>
+          <Link to="/privacy" className="hover:text-neo-text transition-colors">Privacy</Link>
+          <Link to="/docs" className="hover:text-neo-text transition-colors">Docs</Link>
         </div>
       </div>
     </footer>
