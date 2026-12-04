@@ -38,6 +38,10 @@ interface AppState {
   // toggled by analytics refresh, initial data load, etc.). See PR for
   // queue UX improvements.
   isQueueLoading: boolean;
+  // Last queue fetch failure (v1.8.2 skeleton UI): the Queue page keeps
+  // showing skeletons + a retry while this is set, instead of the
+  // misleading "No Items in Queue" empty state.
+  queueError: string | null;
   isInitialized: boolean;
   isDemoMode: boolean;
   isBackendOnline: boolean | null;
@@ -157,6 +161,7 @@ export const useStore = create<AppState>((set, get) => ({
   scheduledQueue: [],
   isLoading: false,
   isQueueLoading: false,
+  queueError: null,
   isInitialized: false,
   isDemoMode: false,
   isBackendOnline: null,
@@ -485,7 +490,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   fetchQueue: async () => {
     if (get().isDemoMode || !get().isBackendOnline) return;
-    set({ isQueueLoading: true });
+    set({ isQueueLoading: true, queueError: null });
     try {
       const res = await fetch('/api/scheduled-uploads');
       if (!res.ok) {
@@ -501,6 +506,7 @@ export const useStore = create<AppState>((set, get) => ({
       set({ scheduledQueue: Array.isArray(data) ? data.map(mapScheduledUploadRow) : [] });
     } catch (e) {
       console.error("Queue fetch error:", e);
+      set({ queueError: e instanceof Error ? e.message : 'Failed to load queue' });
     } finally {
       set({ isQueueLoading: false });
     }

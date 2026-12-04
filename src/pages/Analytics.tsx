@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import SafeImg from '../components/SafeImg';
+import { TableSkeleton, ChartSkeleton, OfflineRetry } from '../components/Skeleton';
 import { cn, formatNumber } from '../lib/utils';
 import type { Platform } from '../types';
 import {
@@ -184,7 +185,7 @@ export default function Analytics() {
   const [rankBy, setRankBy] = useState<ChannelRankBy>('views');
   const [limit, setLimit] = useState<number>(10);
 
-  const { data, loading, error, refreshing, refreshErrors, refresh } = useChannelAnalytics(
+  const { data, loading, error, refreshing, refreshErrors, refresh, reload } = useChannelAnalytics(
     platform,
     period,
     account,
@@ -264,9 +265,27 @@ export default function Analytics() {
         <p className="text-neo-text/80 text-base font-medium max-w-2xl">{meta.description}</p>
       </div>
 
-      {loading && !data ? (
-        <div className="py-10 text-center">
-          <p className="text-neo-text/50 text-sm font-bold">Loading channel analytics…</p>
+      {!data && (loading || error) ? (
+        <div className="space-y-6" aria-busy="true" aria-live="polite">
+          {/* Snapshot skeleton: title + meta lines + refresh button +
+              stat cards, mirroring the real snapshot card below. */}
+          <div
+            className="bg-neo-surface border-3 border-neo-border rounded-lg p-6 space-y-4"
+            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+          >
+            <div className="h-6 w-64 rounded skeleton-shimmer" />
+            <div className="h-4 w-40 rounded skeleton-shimmer opacity-60" />
+            <div className="h-10 w-32 rounded-lg skeleton-shimmer" />
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-20 rounded-lg skeleton-shimmer" />
+              ))}
+            </div>
+          </div>
+          <TableSkeleton rows={5} />
+          {/* Fetch failed (internet dropped mid-load): the skeleton stays
+              on screen instead of a blank page, with a retry. */}
+          {error && <OfflineRetry onRetry={() => reload()} />}
         </div>
       ) : (
         <>
@@ -606,9 +625,7 @@ export default function Analytics() {
                 </p>
                 <div className="h-[300px] w-full mt-6">
                   {loading && !data ? (
-                    <div className="h-full flex items-center justify-center">
-                      <p className="text-neo-text/50 text-sm font-bold">Loading daily views…</p>
-                    </div>
+                    <ChartSkeleton className="h-full" />
                   ) : data?.dailyViewsState === 'ok' && data.dailyViews ? (
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart data={data.dailyViews}>

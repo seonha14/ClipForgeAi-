@@ -14,14 +14,15 @@ import { Settings as SettingsIcon, ArrowUp } from 'lucide-react';
 import { version as APP_VERSION } from '../../../package.json';
 import { useStore } from '../../store/useStore';
 
-// Eagerly loaded (lightweight, critical-path pages)
-import Dashboard from '../../pages/Dashboard';
-import UploadCenter from '../../pages/UploadCenter';
-import UploadQueue from '../../pages/UploadQueue';
-import ConnectedAccounts from '../../pages/ConnectedAccounts';
-import Settings from '../../pages/Settings';
-
-// Lazy-loaded (heavy pages that are not needed on initial render)
+// All pages are lazy-loaded behind the skeleton fallback below, so the
+// AppShell chunk stays small and first paint arrives sooner on slow
+// connections (v1.8.2). Same pattern already used for
+// ContentCalendar/Library/Analytics/Profile/Admin.
+const Dashboard = lazy(() => import('../../pages/Dashboard'));
+const UploadCenter = lazy(() => import('../../pages/UploadCenter'));
+const UploadQueue = lazy(() => import('../../pages/UploadQueue'));
+const ConnectedAccounts = lazy(() => import('../../pages/ConnectedAccounts'));
+const Settings = lazy(() => import('../../pages/Settings'));
 const ContentCalendar = lazy(() => import('../../pages/ContentCalendar'));
 const ContentLibrary = lazy(() => import('../../pages/ContentLibrary'));
 const Analytics = lazy(() => import('../../pages/Analytics'));
@@ -161,14 +162,14 @@ export default function DashboardLayout() {
             className="max-w-7xl mx-auto content-rhythm"
           >
             <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/upload" element={<UploadCenter />} />
+              <Route path="/" element={<Suspense fallback={<PageLoader />}><Dashboard /></Suspense>} />
+              <Route path="/upload" element={<Suspense fallback={<PageLoader />}><UploadCenter /></Suspense>} />
               <Route path="/calendar" element={<Suspense fallback={<PageLoader />}><ContentCalendar /></Suspense>} />
-              <Route path="/accounts" element={<ConnectedAccounts />} />
+              <Route path="/accounts" element={<Suspense fallback={<PageLoader />}><ConnectedAccounts /></Suspense>} />
               <Route path="/library" element={<Suspense fallback={<PageLoader />}><ContentLibrary /></Suspense>} />
               <Route path="/analytics" element={<Suspense fallback={<PageLoader />}><Analytics /></Suspense>} />
-              <Route path="/queue" element={<UploadQueue />} />
-              <Route path="/settings" element={<Settings />} />
+              <Route path="/queue" element={<Suspense fallback={<PageLoader />}><UploadQueue /></Suspense>} />
+              <Route path="/settings" element={<Suspense fallback={<PageLoader />}><Settings /></Suspense>} />
               <Route path="/profile" element={<Suspense fallback={<PageLoader />}><Profile /></Suspense>} />
               <Route path="/adminwok" element={<Suspense fallback={<PageLoader />}><Admin /></Suspense>} />
               <Route path="*" element={<Navigate to="/app" replace />} />

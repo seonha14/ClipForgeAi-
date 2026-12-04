@@ -20,6 +20,7 @@ import { SectionHeader, GlassCard, Badge } from '../components/ui/Cards';
 import { ConfirmModal } from '../components/ui/Modal';
 import CalendarItemDetailModal from '../components/CalendarItemDetail';
 import { useStore } from '../store/useStore';
+import { RowSkeleton, OfflineRetry } from '../components/Skeleton';
 import { cn } from '../lib/utils';
 import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/dateUtils';
 import type { Content, ScheduledUpload, ContentStatus } from '../types';
@@ -108,13 +109,29 @@ export default function Dashboard() {
     cancelUpload,
     publishNow,
     isBackendOnline,
+    isLoading,
+    fetchInitialData,
   } = useStore();
   const [nextPostTimer, setNextPostTimer] = useState<string>('');
 
   // Publishing analytics — shared with the Analytics page (same
   // endpoint, default view: Last 30 days, all platforms).
-  const { data: pubData, loading: pubLoading, error: pubError } =
-    usePublishingAnalytics('30d', 'all');
+  const {
+    data: pubData,
+    loading: pubLoading,
+    error: pubError,
+    refresh: pubRefresh,
+  } = usePublishingAnalytics('30d', 'all');
+
+  // Initial data load failed (internet dropped mid-load): keep skeletons
+  // on screen for the queue + activity lists instead of the "no items"
+  // empty states, with a retry. A genuinely empty workspace (backend OK)
+  // still shows the empty states.
+  const bootFailed =
+    !isLoading &&
+    isBackendOnline === false &&
+    contents.length === 0 &&
+    scheduledQueue.length === 0;
 
   // Active Queue interaction state. Two distinct slots so the detail modal
   // and the delete confirmation modal can never be open at the same time
@@ -231,11 +248,13 @@ export default function Dashboard() {
         </div>
       )}
 
-      <WorkspaceStatusCards workspace={pubData?.workspace ?? null} />
+      <WorkspaceStatusCards workspace={pubData?.workspace ?? null} loading={pubLoading && !pubData} />
 
       <PublishingAnalyticsSection
         data={pubData}
         loading={pubLoading}
+        error={pubError}
+        onRetry={pubRefresh}
         rangeLabel={publishingRangeLabel('30d')}
         platformChip="All platforms"
       />
@@ -254,7 +273,20 @@ export default function Dashboard() {
               </button>
             </div>
             <div className="space-y-4">
-              {scheduledQueue.filter(c => ['queued', 'uploading', 'failed'].includes(c.status)).length === 0 ? (
+              {isLoading || bootFailed ? (
+                <div aria-busy="true" aria-live="polite" className="space-y-4">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="rounded-lg bg-neo-surface border-3 border-neo-border"
+                      style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+                    >
+                      <RowSkeleton />
+                    </div>
+                  ))}
+                  {bootFailed && <OfflineRetry onRetry={() => fetchInitialData()} />}
+                </div>
+              ) : scheduledQueue.filter(c => ['queued', 'uploading', 'failed'].includes(c.status)).length === 0 ? (
                 <div
                   className="p-10 border-3 border-dashed border-neo-border rounded-lg text-center"
                 >
@@ -349,7 +381,19 @@ export default function Dashboard() {
               <span className="text-[10px] text-neo-text/40 lowercase font-normal">Last 24h</span>
             </h3>
             <div className="space-y-4">
-              {uploadLogs.length === 0 ? (
+              {isLoading || bootFailed ? (
+                <div aria-busy="true" aria-live="polite" className="space-y-4">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <div key={i} className="flex gap-3">
+                      <div className="w-1.5 h-8 rounded-full skeleton-shimmer mt-1" />
+                      <div className="flex-1 space-y-2">
+                        <div className="h-3 w-3/4 rounded skeleton-shimmer" />
+                        <div className="h-3 w-1/2 rounded skeleton-shimmer opacity-60" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : uploadLogs.length === 0 ? (
                 <p className="text-center py-6 text-neo-text/40 text-xs italic font-bold">No activity yet</p>
               ) : (
                 uploadLogs.slice(0, 5).map((log) => (

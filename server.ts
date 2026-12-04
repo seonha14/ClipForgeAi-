@@ -14,6 +14,7 @@ import { google } from "googleapis";
 import { createClient } from "@supabase/supabase-js";
 import cors from "cors";
 import helmet from "helmet";
+import compression from "compression";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
@@ -94,6 +95,16 @@ if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
 }
 
 app.disable("x-powered-by");
+
+// v1.8.2: gzip compression for every response (static assets + API
+// JSON). On slow connections the JS bundle was the main reason Chrome's
+// loading placeholder hung before the boot splash could paint — gzip
+// cuts text responses by ~70%. Placed before helmet/static/routes so it
+// wraps everything; the `compression` filter skips already-compressed
+// types (images/video) and tiny responses automatically. Brotli is NOT
+// included: the `compression` package is gzip/deflate only, and a custom
+// brotli layer is not worth the risk — gzip already covers the win.
+app.use(compression());
 // 2026-12-04 (v1.4.3, issues #4/#6): helmet()'s DEFAULT CSP is
 // `img-src 'self' data:` and media falls back to `default-src 'self'`,
 // so the browser blocked EVERY external image/video the app renders:

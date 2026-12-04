@@ -3,15 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search,
   Filter,
-  Grid,
-  List as ListIcon,
-  MoreVertical,
-  Play,
   Edit3,
   Trash2,
   RefreshCw,
@@ -20,12 +16,13 @@ import {
   Recycle,
   Hash,
 } from 'lucide-react';
-import { SectionHeader, Badge } from '../components/ui/Cards';
+import { SectionHeader } from '../components/ui/Cards';
 import { useStore } from '../store/useStore';
-import { formatDate, cn, normalizeHashtags } from '../lib/utils';
+import { formatDate, normalizeHashtags } from '../lib/utils';
 import { ConfirmModal } from '../components/ui/Modal';
 import RowThumb from '../components/RowThumb';
 import CalendarItemDetailModal from '../components/CalendarItemDetail';
+import { RowSkeleton, OfflineRetry } from '../components/Skeleton';
 import type { Content, ScheduledUpload } from '../types';
 
 // Map a Content row's status to the Distribution Queue's filter tabs.
@@ -65,13 +62,35 @@ const platformDot = (p: string) => {
   }
 };
 
+// Compact page-number window: first, last, and the current page ±1, with
+// "…" where pages are skipped, so the controls always fit on a phone.
+// Same helper as the Distribution Queue.
+function getPageNumbers(total: number, current: number): (number | '…')[] {
+  if (total <= 5) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set<number>([1, total, current - 1, current, current + 1]);
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const out: (number | '…')[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('…');
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
 export default function ContentLibrary() {
-  const { contents, scheduledQueue, deleteContent, archiveContent, retryUpload } =
-    useStore();
+  const {
+    contents,
+    scheduledQueue,
+    deleteContent,
+    archiveContent,
+    retryUpload,
+    isLoading,
+    isBackendOnline,
+    fetchInitialData,
+  } = useStore();
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [filterPlatform, setFilterPlatform] = useState('all');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
   // Single source of truth for each interaction. Both the icon outside the
   // modal AND the corresponding button inside the modal write to the same
@@ -89,6 +108,27 @@ export default function ContentLibrary() {
       filterPlatform === 'all' || item.platforms.includes(filterPlatform as any);
     return matchesSearch && matchesPlatform;
   });
+
+  // Pagination: 8 rows per page, mirroring the Distribution Queue.
+  const PAGE_SIZE = 8;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  // Changing search/filter always starts back on page 1.
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, filterPlatform]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredContents.length / PAGE_SIZE));
+  // safePage clamps in render: after a delete the stored page may exceed
+  // the new total, and the list must never render empty while rows exist.
+  const safePage = Math.min(currentPage, totalPages);
+  const pageItems = filteredContents.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  // Initial data load failed (internet dropped mid-load): keep the
+  // skeleton on screen instead of the "no content" empty state, with a
+  // retry. A genuinely empty library (backend OK) still shows the empty
+  // state below.
+  const loadFailed = !isLoading && isBackendOnline === false && contents.length === 0;
 
   // Best-effort match between a Library Content row and a Distribution
   // Queue row. Same heuristic the Calendar uses (title + platform), so the
@@ -276,182 +316,39 @@ export default function ContentLibrary() {
             </select>
           </div>
 
-          <div
-            className="flex items-center gap-1.5 p-1.5 bg-neo-bg rounded-lg border-2 border-neo-border"
-            style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-          >
-            <button
-              onClick={() => setViewMode('grid')}
-              className={cn(
-                'p-2 rounded-lg transition-all',
-                viewMode === 'grid'
-                  ? 'bg-brand-yellow text-neo-text border-2 border-neo-border'
-                  : 'text-neo-text/50 hover:text-neo-text'
-              )}
-              style={viewMode === 'grid' ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
-            >
-              <Grid size={18} />
-            </button>
-            <button
-              onClick={() => setViewMode('list')}
-              className={cn(
-                'p-2 rounded-lg transition-all',
-                viewMode === 'list'
-                  ? 'bg-brand-yellow text-neo-text border-2 border-neo-border'
-                  : 'text-neo-text/50 hover:text-neo-text'
-              )}
-              style={viewMode === 'list' ? { boxShadow: '2px 2px 0px 0px #1a1a1a' } : {}}
-            >
-              <ListIcon size={18} />
-            </button>
-          </div>
         </div>
       </div>
 
-      {filteredContents.length > 0 ? (
-        viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {filteredContents.map(item => (
-              <div
-                key={item.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setSelectedItem(item)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setSelectedItem(item);
-                  }
-                }}
-                aria-label={`Open ${item.title} details`}
-                className="bg-neo-surface border-3 border-neo-border rounded-lg p-0 flex flex-col group h-full text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-cyan"
-                style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
-              >
-                <div className="relative aspect-[9/16] bg-neo-bg overflow-hidden rounded-t-[inherit]">
-                  {/* v1.4.3: RowThumb chains stored thumb -> video first
-                      frame -> Play placeholder, so old rows whose file was
-                      auto-deleted never render a blank box. */}
-                  <RowThumb
-                    thumbnailUrl={item.thumbnailUrl}
-                    videoUrl={item.videoUrl}
-                    title={item.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    playSize={28}
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-
-                  <div className="absolute top-4 left-4 flex gap-2">
-                    <Badge
-                      variant={
-                        item.status === 'posted'
-                          ? 'success'
-                          : item.status === 'failed'
-                            ? 'error'
-                            : 'info'
-                      }
-                    >
-                      {item.status}
-                    </Badge>
-                    {item.status === 'failed' && (
-                      <button
-                        onClick={e => {
-                          e.stopPropagation();
-                          retryUpload(item.id);
-                        }}
-                        className="p-1 px-1.5 bg-brand-yellow text-neo-text rounded border-2 border-neo-border font-bold text-[8px] hover:bg-brand-lime transition-colors"
-                      >
-                        RETRY
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="absolute bottom-4 left-4 right-4 translate-y-2 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-300">
-                    <div className="flex gap-2">
-                      <button
-                        onClick={e => {
-                          e.stopPropagation();
-                          setSelectedItem(item);
-                        }}
-                        className="flex-1 py-2.5 bg-neo-surface text-neo-text rounded-lg font-black flex items-center justify-center gap-2 border-2 border-neo-border hover:bg-brand-lime/20 text-xs"
-                        style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
-                      >
-                        <Play size={14} fill="currentColor" /> Preview
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div className="p-6 flex-1 flex flex-col">
-                  <h3 className="font-black text-neo-text mb-2 line-clamp-1">{item.title}</h3>
-                  <div className="flex items-center justify-between mt-auto">
-                    <div className="flex gap-1.5">
-                      {item.platforms.map(p => (
-                        <span
-                          key={p}
-                          className="p-1 px-1.5 flex items-center gap-1 text-[9px] uppercase font-bold tracking-tight bg-neo-bg border border-neo-border rounded"
-                        >
-                          {platformDot(p)}
-                          {p}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={e => {
-                          e.stopPropagation();
-                          // Same single repurpose flow used by the modal
-                          setRepurposeCandidate(item);
-                        }}
-                        className="p-1.5 hover:bg-brand-lime/20 rounded-lg text-neo-text/40 hover:text-brand-cyan transition-colors"
-                        title="Repurpose Content"
-                        aria-label={`Repurpose ${item.title}`}
-                      >
-                        <Edit3 size={14} />
-                      </button>
-                      {item.status === 'posted' ? (
-                        <button
-                          onClick={e => {
-                            e.stopPropagation();
-                            setItemToArchive(item);
-                          }}
-                          className="p-1.5 hover:bg-amber-200 rounded-lg text-neo-text/40 hover:text-amber-700 transition-colors"
-                          title="Archive locally"
-                        >
-                          <Archive size={14} />
-                        </button>
-                      ) : (
-                        <button
-                          onClick={e => {
-                            e.stopPropagation();
-                            setItemToRemove(item);
-                          }}
-                          className="p-1.5 hover:bg-rose-200 rounded-lg text-neo-text/40 hover:text-rose-600 transition-colors"
-                          title="Remove from Library"
-                          aria-label={`Remove ${item.title} from library`}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                      <button
-                        onClick={e => e.stopPropagation()}
-                        className="p-1.5 hover:bg-brand-lime/20 rounded-lg text-neo-text/40 hover:text-neo-text transition-colors"
-                      >
-                        <MoreVertical size={14} />
-                      </button>
-                    </div>
-                  </div>
-                  <p className="text-[10px] text-neo-text/50 uppercase tracking-widest mt-4 font-bold">
-                    Created {formatDate(item.createdAt)}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
+      {isLoading ? (
+        <div
+          className="bg-neo-surface border-3 border-neo-border rounded-lg overflow-hidden divide-y-2 divide-neo-border"
+          style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+          aria-busy="true"
+          aria-live="polite"
+        >
+          {Array.from({ length: PAGE_SIZE }).map((_, i) => (
+            <RowSkeleton key={i} />
+          ))}
+        </div>
+      ) : loadFailed ? (
+        <div className="space-y-3">
           <div
             className="bg-neo-surface border-3 border-neo-border rounded-lg overflow-hidden divide-y-2 divide-neo-border"
             style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
           >
-            {filteredContents.map(item => (
+            {Array.from({ length: 4 }).map((_, i) => (
+              <RowSkeleton key={i} />
+            ))}
+          </div>
+          <OfflineRetry onRetry={() => fetchInitialData()} />
+        </div>
+      ) : filteredContents.length > 0 ? (
+        <>
+          <div
+            className="bg-neo-surface border-3 border-neo-border rounded-lg overflow-hidden divide-y-2 divide-neo-border"
+            style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}
+          >
+            {pageItems.map(item => (
               <div
                 key={item.id}
                 role="button"
@@ -544,7 +441,51 @@ export default function ContentLibrary() {
               </div>
             ))}
           </div>
-        )
+          {totalPages > 1 && (
+            <div className="pt-3">
+              <p className="text-center text-xs font-bold text-neo-text/60 mb-2">
+                Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredContents.length)} of {filteredContents.length}
+              </p>
+              <div className="flex items-center justify-center gap-1.5">
+                <button
+                  onClick={() => setCurrentPage(safePage - 1)}
+                  disabled={safePage === 1}
+                  className="px-3 py-2 bg-neo-bg border-2 border-neo-border rounded-lg text-xs font-black disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                  aria-label="Previous page"
+                >
+                  ‹ Prev
+                </button>
+                {getPageNumbers(totalPages, safePage).map((p, i) =>
+                  p === '…' ? (
+                    <span key={`gap-${i}`} className="px-1 text-xs font-black text-neo-text/50">…</span>
+                  ) : (
+                    <button
+                      key={p}
+                      onClick={() => setCurrentPage(p)}
+                      aria-current={p === safePage ? 'page' : undefined}
+                      className={`w-8 h-8 rounded-lg border-2 border-neo-border text-xs font-black ${
+                        p === safePage ? 'bg-brand-yellow text-neo-text' : 'bg-neo-bg text-neo-text/70'
+                      }`}
+                      style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                    >
+                      {p}
+                    </button>
+                  )
+                )}
+                <button
+                  onClick={() => setCurrentPage(safePage + 1)}
+                  disabled={safePage === totalPages}
+                  className="px-3 py-2 bg-neo-bg border-2 border-neo-border rounded-lg text-xs font-black disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}
+                  aria-label="Next page"
+                >
+                  Next ›
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       ) : (
         <div
           className="h-[400px] flex flex-col items-center justify-center bg-neo-surface border-3 border-neo-border rounded-lg p-12 text-center"
@@ -561,6 +502,7 @@ export default function ContentLibrary() {
             onClick={() => {
               setSearch('');
               setFilterPlatform('all');
+              setCurrentPage(1);
             }}
             className="px-6 py-2.5 bg-neo-bg hover:bg-brand-lime/20 text-neo-text font-bold rounded-lg border-2 border-neo-border transition-all"
           >

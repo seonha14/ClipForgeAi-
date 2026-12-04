@@ -27,6 +27,7 @@ import { ConnectedAccount, Platform } from '../types';
 import toast from 'react-hot-toast';
 import FacebookPageSelectionModal from '../components/FacebookPageSelectionModal';
 import InstagramAccountSelectionModal from '../components/InstagramAccountSelectionModal';
+import { AccountCardSkeleton, OfflineRetry } from '../components/Skeleton';
 
 export default function ConnectedAccounts() {
   const {
@@ -38,6 +39,7 @@ export default function ConnectedAccounts() {
     fetchInitialData,
     checkBackendHealth,
     isBackendOnline,
+    isLoading,
   } = useStore();
   const [isLinking, setIsLinking] = useState(false);
   const [ytChannelInfo, setYtChannelInfo] = useState<Record<string, any>>({});
@@ -257,6 +259,12 @@ export default function ConnectedAccounts() {
   const isTokenRequired = (platform: Platform) =>
     platform === 'tiktok' || platform === 'instagram' || platform === 'facebook_reels';
 
+  // Initial data load failed (internet dropped mid-load): keep skeleton
+  // cards on screen instead of the misleading "Not linked" cards, with
+  // a retry. A genuinely unlinked platform (backend OK) still shows its
+  // Connect button below.
+  const loadFailed = !isLoading && isBackendOnline === false && accounts.length === 0;
+
   // Detail popup data for the selected account (YouTube stats come from
   // the channel info already fetched for the list — no new API calls;
   // other platforms have no stats endpoint, so they show IDs + dates only).
@@ -287,7 +295,10 @@ export default function ConnectedAccounts() {
       </button>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {Object.entries(platformInfo).map(([key, info]) => {
+        {isLoading || loadFailed ? (
+          [0, 1, 2, 3].map((i) => <AccountCardSkeleton key={i} />)
+        ) : (
+        Object.entries(platformInfo).map(([key, info]) => {
           const platform = key as Platform;
           const platformAccounts = accounts.filter(a => {
             if (a.platform !== platform) return false;
@@ -487,8 +498,10 @@ export default function ConnectedAccounts() {
               )}
             </div>
           );
-        })}
+        }))}
       </div>
+
+      {loadFailed && <OfflineRetry onRetry={() => fetchInitialData()} />}
 
       <div className="bg-purple-100 border-3 border-purple-400 rounded-lg p-3" style={{ boxShadow: '2px 2px 0px 0px #1a1a1a' }}>
          <div className="flex flex-col md:flex-row gap-3 items-center">

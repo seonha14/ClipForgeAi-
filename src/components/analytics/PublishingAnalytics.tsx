@@ -33,6 +33,13 @@ import {
   LayoutGrid,
 } from 'lucide-react';
 import { StatCard, GlassCard } from '../../components/ui/Cards';
+import {
+  StatCardGridSkeleton,
+  PublishingStatSkeleton,
+  ChartSkeleton,
+  TableSkeleton,
+  OfflineRetry,
+} from '../Skeleton';
 import { formatNumber, cn } from '../../lib/utils';
 import type { Platform } from '../../types';
 import {
@@ -67,11 +74,25 @@ export function platformLabel(platform: Platform): string {
 // count, never "N / 12".
 export function WorkspaceStatusCards({
   workspace,
+  loading = false,
 }: {
   workspace: PublishingWorkspace | null;
+  loading?: boolean;
 }) {
   const inactiveAccounts =
     (workspace?.connectedAccounts ?? 0) - (workspace?.connectedActive ?? 0);
+  // While the publishing endpoint is still loading, show skeleton cards
+  // in the exact same grid so the layout does not jump when data lands.
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <h3 className="text-xs font-black text-neo-text uppercase tracking-widest">
+          Workspace status
+        </h3>
+        <StatCardGridSkeleton count={4} />
+      </div>
+    );
+  }
   return (
     <div className="space-y-6">
       <h3 className="text-xs font-black text-neo-text uppercase tracking-widest">
@@ -175,6 +196,8 @@ export function WorkspaceStatusCards({
 export function PublishingAnalyticsSection({
   data,
   loading,
+  error,
+  onRetry,
   rangeLabel,
   platformChip,
   controls,
@@ -182,6 +205,8 @@ export function PublishingAnalyticsSection({
 }: {
   data: PublishingAnalytics | null;
   loading: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   rangeLabel: string;
   platformChip?: string;
   controls?: React.ReactNode;
@@ -203,7 +228,14 @@ export function PublishingAnalyticsSection({
 
       {tabs}
 
+      {/* Fetch failed (internet dropped mid-load): the skeleton stays on
+          screen below instead of a blank page, with a retry. */}
+      {error && !data && onRetry && <OfflineRetry onRetry={onRetry} />}
+
       {/* Outcome stat cards — every number from scheduled_uploads */}
+      {loading && !data ? (
+        <PublishingStatSkeleton />
+      ) : (
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-6">
         <StatCard
           label="Requests"
@@ -237,6 +269,7 @@ export function PublishingAnalyticsSection({
           icon={Percent}
         />
       </div>
+      )}
 
       {/* Published vs failed — daily attempts in UTC */}
       <GlassCard className="h-[400px] flex flex-col p-8">
@@ -255,9 +288,7 @@ export function PublishingAnalyticsSection({
         </div>
         <div className="flex-1 w-full">
           {loading && !data ? (
-            <div className="h-full flex items-center justify-center">
-              <p className="text-neo-text/50 text-sm font-bold">Loading publishing data…</p>
-            </div>
+            <ChartSkeleton className="h-full" />
           ) : !hasAttempts ? (
             <div className="h-full flex flex-col items-center justify-center border-3 border-dashed border-neo-border rounded-lg gap-3">
               <Activity size={32} className="text-neo-text/20" />
@@ -339,6 +370,9 @@ export function PublishingAnalyticsSection({
           </p>
         </div>
         <GlassCard className="p-6 overflow-x-auto">
+          {loading && !data ? (
+            <TableSkeleton rows={4} />
+          ) : (
           <table className="w-full text-left min-w-[520px]">
             <thead>
               <tr className="text-[10px] font-black text-neo-text/50 uppercase tracking-widest border-b-2 border-neo-border">
@@ -382,6 +416,7 @@ export function PublishingAnalyticsSection({
               )}
             </tbody>
           </table>
+          )}
         </GlassCard>
       </div>
     </div>

@@ -20,6 +20,7 @@ import { formatScheduledAt, isValidScheduledAt, parseScheduledAt } from '../lib/
 import { getPublicLiveUrl } from '../lib/publishUrl';
 import { ConfirmModal } from '../components/ui/Modal';
 import RowThumb from '../components/RowThumb';
+import { OfflineRetry } from '../components/Skeleton';
 import { motion, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
 
@@ -134,7 +135,7 @@ function getPageNumbers(total: number, current: number): (number | '…')[] {
 }
 
 export default function UploadQueue() {
-  const { scheduledQueue, fetchQueue, publishNow, cancelUpload, deleteSelectedUploads, isQueueLoading } = useStore();
+  const { scheduledQueue, fetchQueue, publishNow, cancelUpload, deleteSelectedUploads, isQueueLoading, queueError, isBackendOnline, checkBackendHealth } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Initial filter is taken from ?filter=... if present and valid, so the
@@ -335,6 +336,14 @@ export default function UploadQueue() {
     } else {
       toast.error(`Could not delete: ${failed.map(f => f.reason).join('; ') || 'unknown error'}`);
     }
+  };
+
+  // Queue fetch failed (internet dropped mid-load): re-check the
+  // backend first, then re-fetch — fetchQueue alone would no-op while
+  // isBackendOnline is still false.
+  const handleQueueRetry = async () => {
+    const online = await checkBackendHealth();
+    if (online) await fetchQueue();
   };
 
   return (
@@ -650,6 +659,19 @@ export default function UploadQueue() {
             <QueueCardSkeleton />
             <QueueCardSkeleton />
             <QueueCardSkeleton />
+          </div>
+        ) : queueError || isBackendOnline === false ? (
+          // Fetch failed (or the backend is unreachable): the skeleton
+          // stays on screen instead of the "No Items" empty state, with
+          // a retry. A genuinely empty queue (backend OK, no error)
+          // still shows the empty state below.
+          <div className="space-y-3">
+            <div className="space-y-3" aria-busy="true" aria-live="polite">
+              <QueueCardSkeleton />
+              <QueueCardSkeleton />
+              <QueueCardSkeleton />
+            </div>
+            <OfflineRetry onRetry={handleQueueRetry} />
           </div>
         ) : (
           <div className="bg-neo-surface border-3 border-neo-border rounded-lg p-16 md:p-20 flex flex-col items-center justify-center text-center relative overflow-hidden" style={{ boxShadow: '3px 3px 0px 0px #1a1a1a' }}>
