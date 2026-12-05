@@ -8,6 +8,11 @@
  *   /          → Landing (public marketing — lazy)
  *   /terms     → Terms (public legal — eager, tiny)
  *   /privacy   → Privacy (public legal — eager, tiny)
+ *   /terms-of-service → Terms (same content as /terms — the URL
+ *                submitted to TikTok, v1.8.9; TikTok reviewers must
+ *                land on real content, not a blank page)
+ *   /privacy-policy   → Privacy (same content as /privacy — the
+ *                URL submitted to TikTok, v1.8.9)
  *   /docs      → Docs (public getting-started — eager, tiny)
  *   /login     → Login (public auth — eager, tiny)
  *   /register  → redirects to /login (DEF-03: public signup hidden —
@@ -52,6 +57,12 @@ export default function App() {
       />
       <Route path="/terms" element={<Terms />} />
       <Route path="/privacy" element={<Privacy />} />
+      {/* v1.8.9: the URLs submitted to TikTok (/terms-of-service,
+          /privacy-policy) render the same content at their own paths —
+          a reviewer clicking them lands on real content, not a blank
+          page. Same components, no redirect hop, no duplicated copy. */}
+      <Route path="/terms-of-service" element={<Terms />} />
+      <Route path="/privacy-policy" element={<Privacy />} />
       <Route path="/docs" element={<Docs />} />
       {/* P0 (C2): public auth pages. /app/* is guarded by AppShell. */}
       <Route path="/login" element={<Login />} />
