@@ -1145,11 +1145,11 @@ const strictLimiter = rateLimit({
 });
 app.use("/api", apiLimiter);
 
-// (e, cont.) Per-platform publish concurrency (H5) ---------------------------
-// The global enqueuePublish() chain already serializes ALL publishes, so
-// this set is defense-in-depth: it makes the "1 active job per platform"
-// rule explicit and also protects any future caller that bypasses the chain.
-const activePublishPlatforms = new Set<string>();
+// (e, cont.) Publish concurrency (v1.8.10) -----------------------------------
+// The worker pool in tryStartPublish() enforces "1 active publish per
+// destination account" + max PUBLISH_WORKER_COUNT concurrent publishes.
+// (The old per-platform set is gone: different accounts on the same
+// platform may now publish concurrently.)
 
 // (e, cont.) Persistent YouTube quota tracker (L4) ---------------------------
 // The in-memory counter is still the fast path (trackQuota/isQuotaSafe stay
@@ -1880,37 +1880,56 @@ function isValidIsoDate(val: unknown): boolean {
   return Number.isFinite(d.getTime());
 }
 
-// --- Publish serialization + stuck-row recovery ---------------------------
-// ROOT CAUSE (2026-12-02, Fly logs): Fly.io trial machines stop 5 min after
+// --- Publish worker pool + stuck-row recovery ------------------------------
+// HISTORY (2026-12-02, Fly logs): Fly.io trial machines stopped 5 min after
 // start ("Trial machine stopping. To run for longer than 5m0s, add a credit
 // card"). POST /api/v1/publish mode=now used to fire one publishContent
 // worker per row concurrently — 6 workers for one 40+ MB video — and the
 // machine SIGINT killed them all mid-publish, leaving rows stuck in
 // 'uploading' forever (the scheduler only picks up 'queued' rows).
+// The fix then was a single global promise chain (enqueuePublish):
+// at most ONE publish at a time.
 //
-// Two guards fix it:
-//   1. enqueuePublish(): every publishContent run goes through one
-//      in-process promise chain, so at most ONE publish runs at a time
-//      (scheduler loop, Publish Now endpoint, API mode=now alike).
+// 2026-12-09 the trial is OVER — the user added a card, the machine is
+// always-on (no 5-minute kill). So the pool below replaces the chain:
+// up to PUBLISH_WORKER_COUNT publishes run concurrently, at most ONE per
+// destination account (different accounts publish in parallel; the same
+// account never runs two publishes at once). The scheduler no longer
+// awaits each publish — it dispatches what the pool can take and the
+// next 1-minute tick dispatches more as slots free up.
+//
+// Guards that stay:
+//   1. tryStartPublish() + staggered scheduled_at (user 2026-12-02
+//      15:24 + 15:26 WIB): when the stagger is ON, publish STARTS are
+//      still spaced STAGGER_MINUTES (10) apart. The pool only adds
+//      concurrency on top of that spacing — it never overrides it.
+//      mode=now never fires a publish directly: it creates rows with
+//      staggered scheduled_at and the scheduler fires them through the
+//      gate.
 //   2. recoverStuckUploads(): each scheduler tick re-queues orphaned
-//      'uploading' rows so they get another chance inside a fresh
-//      5-minute machine window instead of rotting forever.
-//   3. tryStartPublish() + staggered scheduled_at (user 2026-12-02
-//      15:24 + 15:26 WIB): publishes to different accounts of one video
-//      are spaced STAGGER_MINUTES (10) apart — each lands on its own
-//      machine generation and finishes before the 5-minute kill — and a
-//      publish only starts when the machine still has >= 2 min of life
-//      left (process.uptime() is a proxy for machine age; the server
-//      boots with the machine). mode=now never fires a publish directly
-//      anymore: it creates rows with staggered scheduled_at and the
-//      scheduler fires them through the gate.
+//      'uploading' rows (orphaned by a deploy/restart now, not the trial
+//      kill) so they get another chance instead of rotting forever.
+//   3. The atomic claim inside publishContent(): only a queued/failed
+//      row can start publishing. If another worker already claimed it,
+//      the update touches 0 rows and we bail — the same video is never
+//      published twice to the same account.
+//
+// REMOVED 2026-12-09 (v1.8.10): the machine-life check that refused to
+// start a publish unless the machine had >= 2 min of life left
+// (MACHINE_LIFE_SECONDS - process.uptime()). It existed ONLY because
+// the trial machine died at 5 min. On an always-on machine
+// process.uptime() grows without bound, so after 3 min of uptime the
+// check would defer EVERY publish forever while the stagger is ON.
+// The 10-minute stagger spacing above is the safety that stays; the
+// trial-kill check is gone with the trial.
 //
 // NOTE on staleness: scheduled_uploads has NO updated_at column, so
 // staleness is judged from scheduled_at. A row still 'uploading' 30+ min
-// after its scheduled time cannot be a live publish: the trial kills the
-// machine <=5 min after it starts, and the 1-min scheduler picks due rows
-// up within ~1 min. The only theoretical overlap is a row publish-now'd
-// long after its scheduled_at — that one is retried manually from the UI.
+// after its scheduled time cannot be a live publish: a deploy/restart
+// kills the process within minutes, and the 1-min scheduler picks due
+// rows up within ~1 min. The only theoretical overlap is a row
+// publish-now'd long after its scheduled_at — that one is retried
+// manually from the UI.
 
 // One-video test scope (user 2026-12-02): only the designated test video
 // may auto-post/recover. Stuck rows for any other video are LEFT ALONE
@@ -1930,22 +1949,30 @@ const RECOVERY_MAX_RETRIES = 3;
 //   (b) tryStartPublish() — an in-memory gate for rows that become due
 //       together for other reasons (two videos scheduled at once, a
 //       manual Publish Now). It resets on machine restart, so across a
-//       restart two starts can land ~5.5 min apart — still a fresh
-//       machine generation, which is what the gap is for.
+//       restart two starts can land closer than 10 min apart — the
+//       scheduled_at spacing in (a) is what keeps the gap honest.
 //
 // Stagger ON/OFF toggle (user 2026-12-03 10:22 WIB): the whole stagger
 // can be switched off from Settings -> General (GET/POST
 // /api/settings/stagger, stored in Supabase app_settings). ON is the
-// trial-safe default. OFF means no artificial delay anywhere —
-// mode=now rows all get scheduled_at = now, Publish Now never 409s,
-// and the gate below returns null (see publishGateReason). OFF is the
-// mode for capable infra (paid Fly plan / bigger machine, no 5-min
-// kill) and for manual posting; on the trial machine it risks a
-// publish dying mid-flight when the machine stops.
+// default. OFF means no artificial delay anywhere — mode=now rows all
+// get scheduled_at = now, Publish Now never 409s for stagger, and the
+// gate below returns null (see publishGateReason). The user flips it
+// off himself when he wants publishes to start immediately.
 const STAGGER_MINUTES = 10;
 const STAGGER_MS = STAGGER_MINUTES * 60 * 1000;
-const MACHINE_LIFE_SECONDS = 300; // Fly trial kills the machine at 5 min
-const PUBLISH_MIN_REMAINING_SECONDS = 120; // don't start with <2 min left
+// Worker pool (v1.8.10): max publishes running at the same time.
+// 3 is the starting value — the 256 MB machine streams each publish
+// from disk (no buffering), and each publish holds one platform
+// connection + one file stream; raise only if the machine shows
+// headroom. The pool never overrides the stagger above: with the
+// stagger ON, starts are still 10 min apart.
+const PUBLISH_WORKER_COUNT = 3;
+// Scheduler paging: max due rows read per 1-minute tick. The tick
+// dispatches at most PUBLISH_WORKER_COUNT starts, so a page of 100 is
+// far more than enough to find them; the bound only stops the query
+// from loading an unbounded queue into memory.
+const SCHEDULER_PAGE_SIZE = 100;
 let lastPublishStartedAt = 0; // ms epoch of the last publishContent start
 
 // Stagger setting (app_settings.stagger_enabled, JSON boolean).
@@ -2074,15 +2101,16 @@ async function setLibraryRetentionEnabled(enabled: boolean): Promise<boolean> {
 
 // Returns null when a publish may start now, else the reason it must
 // wait. Never blocks — callers leave the row queued and retry on a
-// later scheduler tick.
+// later scheduler tick. This gate only enforces the stagger spacing
+// between starts; pool capacity and per-account serialization are
+// enforced separately in tryStartPublishInner().
+// (v1.8.10: the old machine-life check is gone — it refused starts
+// unless the trial machine had >= 2 min of life left, and on the
+// card-backed always-on machine it would defer every publish forever
+// once process.uptime() passed 3 min. See the header comment above.)
 async function publishGateReason(): Promise<string | null> {
-  // Stagger OFF = capable infra with no 5-minute kill: no gate at all.
-  // The machine-life check below exists ONLY because the trial machine
-  // dies at 5 min (MACHINE_LIFE_SECONDS); on infra without that kill it
-  // would defer every publish whose machine is older than ~3 min, i.e.
-  // the toggle would lie about "no delay". The publish mutex
-  // (enqueuePublish) still serializes publishes one at a time, so OFF
-  // can never run two publishes concurrently.
+  // Stagger OFF = no gate at all: the pool below decides purely on
+  // capacity (PUBLISH_WORKER_COUNT) and per-account availability.
   if (!(await getStaggerEnabled())) return null;
   const now = Date.now();
   if (lastPublishStartedAt > 0) {
@@ -2092,24 +2120,85 @@ async function publishGateReason(): Promise<string | null> {
       return `stagger: last publish started ${Math.floor(sinceLast / 60000)}m ago, next slot in ~${waitMin}m`;
     }
   }
-  const remaining = MACHINE_LIFE_SECONDS - process.uptime();
-  if (remaining < PUBLISH_MIN_REMAINING_SECONDS) {
-    return `machine-life: ~${Math.max(0, Math.round(remaining))}s of machine life left, need ${PUBLISH_MIN_REMAINING_SECONDS}s — waiting for the next machine`;
-  }
   return null;
 }
 
-// Start a publish if the stagger/machine-life gate allows it, else return
-// { deferred } (caller leaves the row queued). Sets the stagger clock at
-// START so the 10-minute gap is measured between publish starts.
-async function tryStartPublish(uploadItem: any): Promise<{ run: Promise<void> } | { deferred: string }> {
+// --- Publish worker pool (v1.8.10) -----------------------------------------
+// Replaces the old global promise chain (enqueuePublish): up to
+// PUBLISH_WORKER_COUNT publishes run concurrently, at most ONE per
+// destination account. State is in-process only — a machine restart
+// resets it, and rows left 'uploading' by a restart are recovered by
+// recoverStuckUploads() on the next tick.
+const activePublishAccounts = new Set<string>(); // account_id with a live publish
+let activePublishCount = 0; // live publishes (<= PUBLISH_WORKER_COUNT)
+
+// Deferral kinds: 'gate' and 'pool' mean NO row can start this tick
+// (the scheduler breaks); 'account' means only THIS row is blocked
+// (the scheduler skips it and tries the next row).
+type PublishDeferKind = "gate" | "pool" | "account";
+type TryStartResult =
+  | { run: Promise<void> }
+  | { deferred: string; kind: PublishDeferKind };
+
+// Serialize publish-start DECISIONS through one chain so two concurrent
+// callers (scheduler tick and Publish Now) can never both pass the gate
+// on the same stale lastPublishStartedAt. Only the decision is
+// serialized — the publish itself runs in the background afterwards.
+let publishGateChain: Promise<void> = Promise.resolve();
+
+// Start a publish if the stagger gate allows it, a worker slot is free,
+// and no publish to the same account is already running — else return
+// { deferred, kind } (caller leaves the row queued). Sets the stagger
+// clock at START so the 10-minute gap is measured between publish
+// starts. The returned run is fire-and-forget: callers must NOT await
+// it to start the next publish (the scheduler dispatches and moves on);
+// the pool releases the slot in the run's finally, and a safety catch
+// logs any unexpected rejection so a failed run can never crash the
+// process as an unhandled rejection.
+async function tryStartPublish(uploadItem: any): Promise<TryStartResult> {
+  const task = publishGateChain.then(() => tryStartPublishInner(uploadItem));
+  publishGateChain = task.then(
+    () => undefined,
+    () => undefined
+  );
+  return task;
+}
+
+async function tryStartPublishInner(uploadItem: any): Promise<TryStartResult> {
   const reason = await publishGateReason();
   if (reason !== null) {
     console.log(`[STAGGER] Deferring ${uploadItem.id} (${uploadItem.platform}): ${reason}.`);
-    return { deferred: reason };
+    return { deferred: reason, kind: "gate" };
   }
+  if (activePublishCount >= PUBLISH_WORKER_COUNT) {
+    const msg = `pool full: ${activePublishCount}/${PUBLISH_WORKER_COUNT} publish workers busy`;
+    console.log(`[POOL] Deferring ${uploadItem.id} (${uploadItem.platform}): ${msg}.`);
+    return { deferred: msg, kind: "pool" };
+  }
+  const accountKey = String((uploadItem as any).account_id || "unknown");
+  if (activePublishAccounts.has(accountKey)) {
+    const msg = `account busy: another publish to this account is already running`;
+    console.log(`[POOL] Deferring ${uploadItem.id} (${uploadItem.platform}): ${msg}.`);
+    return { deferred: msg, kind: "account" };
+  }
+  // Claim the slot. Everything below is synchronous and the whole
+  // decision runs serialized through publishGateChain, so two callers
+  // can never claim the same account or the same worker slot — and the
+  // atomic claim inside publishContent() still guards the same ROW.
+  activePublishCount += 1;
+  activePublishAccounts.add(accountKey);
   lastPublishStartedAt = Date.now();
-  return { run: enqueuePublish(uploadItem) };
+  const run = publishContent(uploadItem).finally(() => {
+    activePublishCount -= 1;
+    activePublishAccounts.delete(accountKey);
+  });
+  // publishContent catches its own errors, but belt-and-braces: never
+  // let a run rejection escape unobserved (Node crashes on unhandled
+  // rejections, and the scheduler no longer awaits runs).
+  run.catch((e: any) =>
+    console.error(`[POOL] Publish run failed for ${uploadItem.id}:`, e?.message || e)
+  );
+  return { run };
 }
 
 // Shared staleness check for 'uploading' rows (recovery + delete): a row
@@ -2123,14 +2212,8 @@ function isStaleUploadRow(row: { status?: string; scheduled_at?: string }): bool
   return new Date(row.scheduled_at as string).getTime() < Date.now() - RECOVERY_STALE_MINUTES * 60 * 1000;
 }
 
-let publishChain: Promise<void> = Promise.resolve();
-function enqueuePublish(uploadItem: any): Promise<void> {
-  const run = publishChain.then(() => publishContent(uploadItem));
-  // Keep the chain alive even if this publish throws (publishContent
-  // catches internally, but never let one failure stall the queue).
-  publishChain = run.then(() => undefined, () => undefined);
-  return run;
-}
+// (v1.8.10: the old global chain enqueuePublish()/publishChain was
+// removed — the worker pool in tryStartPublish() replaces it.)
 
 async function recoverStuckUploads(): Promise<void> {
   if (!supabase) return;
@@ -2156,7 +2239,7 @@ async function recoverStuckUploads(): Promise<void> {
 
   // Deterministic slot order for the re-queue (user's example: FB, then
   // TikTok, then YouTube). Each re-queued row gets its own 10-minute
-  // slot so the publishes land on separate machine generations.
+  // slot so the publish starts stay 10 minutes apart.
   const PLATFORM_ORDER = ["facebook_reels", "tiktok", "youtube", "instagram"];
   (stuck as any[]).sort(
     (a: any, b: any) => PLATFORM_ORDER.indexOf(a.platform) - PLATFORM_ORDER.indexOf(b.platform)
@@ -2240,12 +2323,18 @@ async function processScheduledUploads() {
   );
 
   try {
+    // Paged: at most SCHEDULER_PAGE_SIZE due rows per tick (oldest
+    // first). The tick dispatches at most PUBLISH_WORKER_COUNT starts,
+    // so one page is always enough to find them; started rows leave
+    // 'queued', so the next tick's page naturally advances. Without
+    // the bound, a big queue would load every due row into memory.
     const { data: uploads, error } = await owned(supabase
       .from("scheduled_uploads")
       .select("*")
       .eq("status", "queued")
       .lte("scheduled_at", new Date().toISOString())
-      .order("scheduled_at", { ascending: true }), ownerId);
+      .order("scheduled_at", { ascending: true })
+      .range(0, SCHEDULER_PAGE_SIZE - 1), ownerId);
 
     if (error) {
       if (error.code === '42P01' || error.code === 'PGRST205') { // PostgreSQL error or PostgREST schema cache error
@@ -2270,16 +2359,22 @@ async function processScheduledUploads() {
     console.log(`[SCHEDULER] Found ${validUploads.length} items to process.`);
 
     for (const upload of validUploads) {
-      // Serialized through the publish mutex — never run two publishes
-      // concurrently on a 5-minute trial machine — and gated by the
-      // 10-minute stagger: if the gate says not yet, stop the tick and
-      // leave the remaining rows queued for a later tick (their
-      // scheduled_at is already in the past, the gate is the clock now).
-      // With the stagger OFF the gate returns null and rows start back
-      // to back, one per tick, still serialized by the mutex.
+      // Dispatch through the worker pool — do NOT await the run: the
+      // publish continues in the background and the next 1-minute tick
+      // picks up more work as slots free. Deferral handling:
+      //   'gate' (stagger spacing) / 'pool' (all workers busy): no row
+      //   can start this tick — stop and leave the rest queued.
+      //   'account' (this row's account is busy): skip this row and
+      //   try the next one — a different account may still start.
+      // Rows stay queued and are retried on later ticks; a failed row
+      // never blocks the queue (publishContent marks it failed after
+      // retries, and only 'queued' rows are selected here).
       const attempt = await tryStartPublish(upload);
-      if ("deferred" in attempt) break;
-      await attempt.run;
+      if ("deferred" in attempt) {
+        if (attempt.kind === "account") continue;
+        break;
+      }
+      // Started in the background — do not await.
     }
   } catch (err: any) {
     console.error("[SCHEDULER] Error in scheduler loop:", err.message || "Unknown error");
@@ -2552,29 +2647,22 @@ async function publishContent(uploadItem: any) {
 
   try {
     let result;
-    // P1 (H5): at most ONE active publish per platform. The global
-    // enqueuePublish() chain already serializes all publishes; this set
-    // makes the per-platform rule explicit and guards any future caller
-    // that bypasses the chain. Released in the finally below.
-    const platformKey = String(uploadItem.platform || "unknown");
-    if (activePublishPlatforms.has(platformKey)) {
-      throw new Error(`Another publish to ${platformKey} is already in progress`);
-    }
-    activePublishPlatforms.add(platformKey);
-    try {
-      if (uploadItem.platform === 'youtube') {
-        result = await publishToYouTube(uploadItem);
-      } else if (uploadItem.platform === 'tiktok') {
-        result = await publishToTikTok(uploadItem);
-      } else if (uploadItem.platform === 'instagram') {
-        result = await publishToInstagram(uploadItem);
-      } else if (uploadItem.platform === 'facebook_reels') {
-        result = await publishToFacebookReels(uploadItem);
-      } else {
-        throw new Error(`Unsupported platform: ${uploadItem.platform}`);
-      }
-    } finally {
-      activePublishPlatforms.delete(platformKey);
+    // Concurrency note (v1.8.10): per-account serialization lives in
+    // tryStartPublish() (worker-pool claim) — two different accounts on
+    // the SAME platform may now publish concurrently, so the old
+    // per-platform set is gone. The atomic row claim above still
+    // prevents the same row from publishing twice, and every caller
+    // must go through tryStartPublish().
+    if (uploadItem.platform === 'youtube') {
+      result = await publishToYouTube(uploadItem);
+    } else if (uploadItem.platform === 'tiktok') {
+      result = await publishToTikTok(uploadItem);
+    } else if (uploadItem.platform === 'instagram') {
+      result = await publishToInstagram(uploadItem);
+    } else if (uploadItem.platform === 'facebook_reels') {
+      result = await publishToFacebookReels(uploadItem);
+    } else {
+      throw new Error(`Unsupported platform: ${uploadItem.platform}`);
     }
 
     // 2. Update status to published
@@ -6361,14 +6449,16 @@ app.post("/api/scheduled-uploads/:id/publish-now", strictLimiter, async (req, re
     const { data: upload, error } = await owned(supabase.from("scheduled_uploads").select("*").eq("id", req.params.id), ownerId).single();
     if (error || !upload) return res.status(404).json({ error: "Upload not found" });
 
-    // Trigger publish immediately in background, serialized through the
-    // publish mutex (never two concurrent publishes on a trial machine)
-    // and gated by the 10-minute stagger: if another publish started
-    // recently (or the machine is about to be killed), refuse with 409
-    // instead of queueing a back-to-back publish — the row stays queued
-    // and the user can tap Publish Now again at the next slot.
-    // With the stagger OFF (Settings -> General) the gate returns null
-    // and Publish Now always starts immediately — no 409.
+    // Trigger publish immediately in background, through the worker
+    // pool (max 3 concurrent, 1 per account) and gated by the
+    // 10-minute stagger: if another publish started recently, the
+    // pool is full, or this account is already publishing, refuse
+    // with 409 instead of queueing a back-to-back publish — the row
+    // stays queued, the scheduler picks it up within ~1 min, and the
+    // user can tap Publish Now again at the next slot.
+    // With the stagger OFF (Settings -> General) the gate returns
+    // null and Publish Now starts immediately unless the pool or the
+    // account is busy.
     const attempt = await tryStartPublish(upload);
     if ("deferred" in attempt) {
       return res.status(409).json({ error: `Publish deferred: ${attempt.deferred}`, code: "STAGGERED" });
@@ -6706,8 +6796,8 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
 
   try {
     // mode=now: one row per account, scheduled_at staggered 10 minutes
-    // apart (row 0 = now, row 1 = +10m, ...) so each publish lands on
-    // its own machine generation — when the stagger is ON. With the
+    // apart (row 0 = now, row 1 = +10m, ...) so each publish starts
+    // 10 minutes apart — when the stagger is ON. With the
     // stagger OFF every row gets scheduled_at = now (no spacing).
     // mode=schedule keeps the caller's time for all rows (the
     // scheduler's stagger gate still spaces them if they come due
