@@ -1,7 +1,21 @@
-# ClipForge AI — the app needs JS + login; keep crawlers out of the API.
-# Served from dist/ (Vite copies public/* at build time) and by the Vite
-# dev server. P2 (audit L2): previously /robots.txt fell through to the
-# SPA catch-all and returned index.html.
+# UploadIn — landing page is public; keep crawlers out of the API.
+# Served from dist/ (Vite copies public/* at build time).
 User-agent: *
-Disallow: /api/
 Allow: /
+Disallow: /api/
+
+# AI search bots: allowed to read the site so UploadIn can appear in
+# AI answers (GEO). Training bots are not blocked either.
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+
+Sitemap: https://clipforge-ai.fly.dev/sitemap.xml
