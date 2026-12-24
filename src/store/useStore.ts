@@ -829,11 +829,11 @@ export const useStore = create<AppState>((set, get) => ({
     console.log('[BOOT][phase2] Starting background data hydration');
 
     try {
-      // Single authenticated fetch (8s timeout — on timeout the app
+      // Single authenticated fetch (30s timeout — on timeout the app
       // stays usable with empty states, same as the old per-module
       // timeout behaviour).
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
       let appData: any = null;
       try {
         const res = await fetch('/api/app-data', { signal: controller.signal });
@@ -933,6 +933,18 @@ export const useStore = create<AppState>((set, get) => ({
 
     } catch (error) {
       console.error('[BOOT][phase2-error] Data hydration failed:', error);
+      // Fallback: app-data can be slow (large payload); accounts alone are
+      // fast, so hydrate them separately instead of showing NOT LINKED.
+      try {
+        const accRes = await fetch('/api/accounts');
+        if (accRes.ok) {
+          const accData = await accRes.json();
+          if (Array.isArray(accData) && accData.length) {
+            set({ accounts: accData.map((a: any) => ({ ...a, createdAt: a.created_at ?? a.createdAt, accountName: a.account_name || a.accountName || a.username || '', avatarUrl: a.avatar_url ?? a.avatarUrl, hasToken: a.hasToken ?? a.has_token ?? false, expiresAt: a.expires_at || a.token_expires_at || a.expiresAt })) });
+            console.log('[BOOT][phase2-fallback] Accounts hydrated via /api/accounts');
+          }
+        }
+      } catch { /* keep empty states */ }
       // App is already rendered — user sees empty states with retry options.
       // No toast on initial load to avoid confusing first-time users.
     } finally {
