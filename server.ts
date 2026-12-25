@@ -10117,6 +10117,15 @@ async function startServer() {
         }
         return next();
       });
+      app.get("/join", (req, res, next) => {
+        const host = (req.hostname || "").toLowerCase();
+        if (host === "uploadin.id" || host === "www.uploadin.id") {
+          return res.sendFile(path.join(distPath, "join.html"), {
+            headers: { "Cache-Control": "no-cache" },
+          });
+        }
+        return next();
+      });
       // Static legal pages (plain HTML, no JS) for platform review checkers.
       app.get("/privacy-policy", (_req, res) => {
         res.sendFile(path.join(distPath, "privacy-policy.html"), {

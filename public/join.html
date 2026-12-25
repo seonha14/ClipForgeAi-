@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="id"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join Beta Tester — UploadIn</title>
+<meta name="description" content="Daftar beta tester UploadIn: upload satu video, auto-post ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels.">
+<link rel="icon" href="/icons/apple-touch-icon.png">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff7e0;background-image:radial-gradient(#e8d9a8 1.2px,transparent 1.2px);background-size:22px 22px;color:#111}
+.wrap{max-width:640px;margin:0 auto;padding:28px 18px 48px}
+.card{background:#fffdf4;border:3px solid #111;border-radius:20px;box-shadow:8px 8px 0 #111;padding:28px 24px}
+h1{font-size:clamp(26px,6vw,36px);margin:0 0 6px;line-height:1.15}
+.lead{line-height:1.6;color:#333}
+.field{margin:20px 0}
+label{display:block;font-weight:800;margin-bottom:8px}
+input[type=email],input[type=tel],select,textarea{width:100%;padding:14px;border:3px solid #111;border-radius:12px;font-size:16px;background:#fff;font-family:inherit}
+textarea{min-height:96px;resize:vertical}
+.checks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.checks label,.consent{display:flex;gap:10px;align-items:flex-start;font-weight:600;background:#fff3c4;border:3px solid #111;border-radius:12px;padding:12px;cursor:pointer;margin:0}
+input[type=checkbox]{width:20px;height:20px;accent-color:#111;flex:none;margin-top:1px}
+.btn{width:100%;background:#ffd500;color:#111;font-weight:900;font-size:19px;padding:18px;border:3px solid #111;border-radius:16px;box-shadow:6px 6px 0 #111;cursor:pointer;font-family:inherit}
+.btn:active{transform:translate(4px,4px);box-shadow:2px 2px 0 #111}
+.btn:disabled{opacity:.6}
+.msg{display:none;border:3px solid #111;border-radius:14px;padding:16px;margin:18px 0;line-height:1.6;font-weight:700}
+.msg.ok{display:block;background:#d3f9d8}.msg.err{display:block;background:#ffe3e3}
+a{color:#111;font-weight:700}footer{text-align:center;margin-top:24px;font-size:14px}
+@media(max-width:480px){.checks{grid-template-columns:1fr}}
+</style></head><body>
+<div class="wrap"><div class="card">
+<p><a href="/">← Kembali</a></p>
+<h1>🚀 Join Beta Tester</h1>
+<p class="lead">UploadIn helps short-form creators and clippers upload one video and auto-post it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels. Isi form ini, kami hubungi lewat email kalau gelombangmu dibuka.</p>
+<div id="msg" class="msg"></div>
+<form id="f">
+<div class="field"><label for="email">Email aktif *</label><input id="email" type="email" required placeholder="nama@email.com" autocomplete="email"></div>
+<div class="field"><label for="whatsapp">WhatsApp *</label><input id="whatsapp" type="tel" required placeholder="08xxxxxxxxxx" autocomplete="tel"></div>
+<div class="field"><label for="niche">Niche konten utama *</label><select id="niche" required><option value="">Pilih niche…</option><option>Podcast</option><option>Streaming / Game</option><option>Motion / Iklan</option><option>Edukasi</option><option>Klip Konten</option></select></div>
+<div class="field"><label>Platform yang dipakai *</label><div class="checks" id="platform">
+<label><input type="checkbox" value="YouTube Shorts">YouTube Shorts</label>
+<label><input type="checkbox" value="TikTok">TikTok</label>
+<label><input type="checkbox" value="Instagram Reels">Instagram Reels</label>
+<label><input type="checkbox" value="Facebook Reels">Facebook Reels</label></div></div>
+<div class="field"><label for="videoPerMinggu">Berapa video yang diupload per minggu? *</label><select id="videoPerMinggu" required><option value="">Pilih…</option><option>1-3</option><option>4-7</option><option>8-14</option><option>15+</option></select></div>
+<div class="field"><label for="masalah">Masalah terbesar saat posting sekarang *</label><textarea id="masalah" required placeholder="Mis. capek upload manual ke 4 platform satu-satu…"></textarea></div>
+<div class="field"><label>Fitur yang paling dibutuhkan *</label><div class="checks" id="fitur">
+<label><input type="checkbox" value="Auto-post ke 4 platform">Auto-post ke 4 platform</label>
+<label><input type="checkbox" value="Scheduler / antrean">Scheduler / antrean</label>
+<label><input type="checkbox" value="Analytics">Analytics</label>
+<label><input type="checkbox" value="Auto Post Multiple Akun">Auto Post Multiple Akun</label>
+<label><input type="checkbox" value="Lainnya">Lainnya</label></div></div>
+<div class="field"><label for="laporBug">Bersedia lapor bug + kirim screenshot / screen record? *</label><select id="laporBug" required><option value="">Pilih…</option><option>Ya</option><option>Tidak</option></select></div>
+<div class="field"><label for="feedback">Bersedia isi feedback singkat jika dibutuhkan *</label><select id="feedback" required><option value="">Pilih…</option><option>Ya</option><option>Tidak</option></select></div>
+<div class="field"><label for="grup">Bersedia gabung grup tester? *</label><select id="grup" required><option value="">Pilih…</option><option>Ya</option><option>Tidak</option></select></div>
+<div class="field"><label class="consent"><input type="checkbox" id="persetujuan" required><span>Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up *</span></label></div>
+<button class="btn" id="submit" type="submit">🚀 Join Beta Tester</button>
+</form>
+</div>
+<footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br>Kontak: <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
+</div>
+<script>
+const CONSENT="Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up";
+const vals=id=>[...document.querySelectorAll('#'+id+' input:checked')].map(i=>i.value);
+document.getElementById('f').addEventListener('submit',async e=>{
+e.preventDefault();const btn=document.getElementById('submit'),msg=document.getElementById('msg');
+btn.disabled=true;btn.textContent='Mengirim…';msg.className='msg';
+const body={email:email.value,whatsapp:whatsapp.value,niche:niche.value,platform:vals('platform'),videoPerMinggu:videoPerMinggu.value,masalah:masalah.value,fitur:vals('fitur'),laporBug:laporBug.value,feedback:feedback.value,grup:grup.value,persetujuan:persetujuan.checked?CONSENT:''};
+try{const r=await fetch('/api/beta-join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+const d=await r.json().catch(()=>({}));
+if(!r.ok)throw new Error(d.error||'Gagal mengirim, coba lagi ya.');
+msg.className='msg ok';msg.textContent=d.already?'✅ Kamu sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.':'🎉 Sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.';
+document.getElementById('f').reset();msg.scrollIntoView({behavior:'smooth'});
+}catch(err){msg.className='msg err';msg.textContent='⚠️ '+err.message}
+btn.disabled=false;btn.textContent='🚀 Join Beta Tester';});
+</script></body></html>
