@@ -10033,6 +10033,18 @@ async function startServer() {
       // serving HTML as JS turns a clean missing-file into a confusing
       // import failure. The ErrorBoundary auto-reload then fetches a
       // fresh index + bundle instead.
+      // Temporary: uploadin.id root shows the maintenance page while
+      // clipforge-ai.fly.dev keeps serving the app (TikTok review URLs
+      // untouched). API + legal pages work on both hosts.
+      app.get("/", (req, res, next) => {
+        const host = (req.hostname || "").toLowerCase();
+        if (host === "uploadin.id" || host === "www.uploadin.id") {
+          return res.sendFile(path.join(distPath, "maintenance.html"), {
+            headers: { "Cache-Control": "no-cache" },
+          });
+        }
+        return next();
+      });
       // Static legal pages (plain HTML, no JS) for platform review checkers.
       app.get("/privacy-policy", (_req, res) => {
         res.sendFile(path.join(distPath, "privacy-policy.html"), {
