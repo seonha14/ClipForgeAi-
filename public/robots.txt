@@ -18,4 +18,4 @@ User-agent: PerplexityBot
 Allow: /
 Disallow: /api/
 
-Sitemap: https://clipforge-ai.fly.dev/sitemap.xml
+Sitemap: https://uploadin.id/sitemap.xml

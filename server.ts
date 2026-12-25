@@ -10033,6 +10033,17 @@ async function startServer() {
       // serving HTML as JS turns a clean missing-file into a confusing
       // import failure. The ErrorBoundary auto-reload then fetches a
       // fresh index + bundle instead.
+      // Static legal pages (plain HTML, no JS) for platform review checkers.
+      app.get("/privacy-policy", (_req, res) => {
+        res.sendFile(path.join(distPath, "privacy-policy.html"), {
+          headers: { "Cache-Control": "no-cache" },
+        });
+      });
+      app.get("/terms-of-service", (_req, res) => {
+        res.sendFile(path.join(distPath, "terms-of-service.html"), {
+          headers: { "Cache-Control": "no-cache" },
+        });
+      });
       app.get("/assets/*", (_req, res) => {
         res.status(404).send("Not found");
       });
