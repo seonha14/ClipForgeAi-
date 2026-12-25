@@ -24,7 +24,7 @@ p{font-size:16px;line-height:1.65;margin:0 0 14px}
 .illus{max-width:340px;width:100%;height:auto;margin:6px auto 0;display:block}
 </style></head><body><div class="wrap"><main class="card">
 <div class="logo"><img src="/icons/apple-touch-icon.png" alt="UploadIn logo"><b>Upload<span>In</span></b></div>
-<span class="badge">🔧 Sedang dibangun · Work in progress</span>
+<span class="badge">🔧 Coming Soon · Sedang dibangun</span>
 <svg class="illus" viewBox="0 0 340 190" role="img" aria-label="Ilustrasi maintenance: roda gigi, kunci pas, dan kerucut lalu lintas">
   <circle cx="110" cy="88" r="52" fill="#FFD600" stroke="#16130A" stroke-width="5"/>
   <g fill="#FFFDF4" stroke="#16130A" stroke-width="4">
@@ -48,11 +48,41 @@ p{font-size:16px;line-height:1.65;margin:0 0 14px}
 </svg>
 <h1>Under<br><span class="hl">Maintenance</span></h1>
 <p><strong>Lagi kami beresin dulu, bub.</strong> UploadIn sedang dalam perawatan dan persiapan peluncuran. Balik lagi sebentar lagi ya!</p>
-<p>We're tuning things up before launch. In the meantime, join the beta tester list and be first in line.</p>
+<p>We're tuning things up before launch. Join the beta tester waitlist and be first in line when UploadIn opens.</p>
+<p><span class="badge">⭐ Beta tester gelombang pertama dibuka</span></p>
 <div class="purpose">
 <p><strong>What is UploadIn?</strong> UploadIn helps short-form creators and clippers upload one video and auto-post it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling for each connected account.</p>
 <p>Connect your accounts once, upload a video, choose where it goes, and UploadIn publishes it for you. UploadIn uses Google and YouTube data only to publish videos to your own YouTube channel and to show your channel statistics in your dashboard.</p>
 </div>
-<a class="btn" href="https://docs.google.com/forms/d/e/1FAIpQLSfJWmSaIB-_4JnEjZY-WYERRYERAYIFpUzgZYlZekj_9d5QkQ/viewform">🚀 Join Beta Tester</a>
+<form id="beta-form">
+<label for="f-nama">Nama</label><input id="f-nama" name="nama" required maxlength="100" placeholder="Nama kamu" autocomplete="name">
+<label for="f-email">Email</label><input id="f-email" name="email" type="email" required maxlength="200" placeholder="nama@email.com" autocomplete="email">
+<label for="f-platform">Platform utama</label><select id="f-platform" name="platform" required>
+<option value="">Pilih platform…</option><option>TikTok</option><option>YouTube Shorts</option><option>Instagram Reels</option><option>Facebook Reels</option><option>Semua platform</option></select>
+<label for="f-link">Link akun / channel</label><input id="f-link" name="link" maxlength="300" placeholder="https://tiktok.com/@akunkamu">
+<label for="f-alasan">Kenapa mau join?</label><textarea id="f-alasan" name="alasan" rows="3" maxlength="1000" placeholder="Ceritain singkat: kamu clipper/creator apa, posting seberapa sering…"></textarea>
+<label for="f-invite">Kode undangan (kalau punya)</label><input id="f-invite" name="inviteCode" maxlength="50" placeholder="Opsional">
+<button class="btn" type="submit">🚀 Join Beta Tester</button>
+<div id="beta-msg" role="status"></div>
+</form>
+<script>
+document.getElementById('beta-form').addEventListener('submit',async function(e){
+  e.preventDefault();
+  var f=e.target,msg=document.getElementById('beta-msg'),btn=f.querySelector('button');
+  btn.disabled=true;btn.textContent='Mengirim…';
+  var data={};new FormData(f).forEach(function(v,k){data[k]=v});
+  try{
+    var r=await fetch('/api/beta-join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    var j=await r.json().catch(function(){return{}});
+    msg.style.display='block';
+    if(r.ok){msg.style.background='#B7F0AD';msg.textContent=j.already?'Kamu sudah terdaftar sebelumnya — cek email kamu ya, kami hubungi lewat situ.':'🎉 Sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.';f.querySelectorAll('input,select,textarea').forEach(function(el){el.disabled=true});btn.textContent='✓ Terdaftar';}
+    else{msg.style.background='#FFC4B8';msg.textContent=j.error||'Gagal mengirim, coba lagi sebentar.';btn.disabled=false;btn.textContent='🚀 Join Beta Tester';}
+  }catch(err){msg.style.display='block';msg.style.background='#FFC4B8';msg.textContent='Koneksi gangguan, coba lagi sebentar.';btn.disabled=false;btn.textContent='🚀 Join Beta Tester';}
+});
+</script>
+<div class="purpose" style="text-align:center">
+<p><strong>Sudah daftar beta tester?</strong><br>Cek statusmu lewat email yang kamu pakai saat daftar — kami hubungi lewat email itu kalau gelombangmu dibuka. Punya kode undangan (invite code)? Masukkan kodenya di form pendaftaran biar prioritas.</p>
+<p style="margin:0"><a href="mailto:sanhadsgn@gmail.com?subject=Cek%20status%20beta%20tester%20UploadIn">Cek status via email →</a></p>
+</div>
 <p class="links"><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a></p>
 </main></div></body></html>

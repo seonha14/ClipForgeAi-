@@ -514,6 +514,8 @@ const PUBLIC_API_PATHS = new Set([
   // answers 404 for everyone instead of leaking (via 401) that auth
   // would have applied here.
   "/api/diagnostics",
+  // Public beta-tester waitlist form on the uploadin.id maintenance page.
+  "/api/beta-join",
 ]);
 
 async function requireAuth(req: any, res: any, next: any) {
@@ -1144,6 +1146,40 @@ const strictLimiter = rateLimit({
   message: { error: "Too many requests — slow down", code: "RATE_LIMITED" },
 });
 app.use("/api", apiLimiter);
+
+// Public beta-tester waitlist (maintenance page form). Stores into
+// beta_testers when that table exists (supabase-beta-testers.sql);
+// until its SQL is run, falls back to app_settings rows keyed
+// beta_join:<email> so no signup is lost.
+app.post("/api/beta-join", strictLimiter, async (req, res) => {
+  const b = req.body || {};
+  const nama = String(b.nama || "").trim().slice(0, 100);
+  const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
+  const platform = String(b.platform || "").trim().slice(0, 50);
+  const link = String(b.link || "").trim().slice(0, 300);
+  const alasan = String(b.alasan || "").trim().slice(0, 1000);
+  const inviteCode = String(b.inviteCode || "").trim().slice(0, 50);
+  if (!nama || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !platform) {
+    return res.status(400).json({ error: "Nama, email valid, dan platform utama wajib diisi." });
+  }
+  if (!supabase) return res.status(503).json({ error: "Pendaftaran lagi gangguan, coba lagi sebentar." });
+  const row = { nama, email, platform, link, alasan, invite_code: inviteCode, created_at: new Date().toISOString() };
+  try {
+    const { error } = await supabase.from("beta_testers").insert(row);
+    if (!error) return res.json({ ok: true });
+    if ((error as any).code === "23505") return res.json({ ok: true, already: true });
+    // Table missing etc. -> fallback storage below.
+    const key = `beta_join:${email}`;
+    const { data: existing } = await supabase.from("app_settings").select("key").eq("key", key).maybeSingle();
+    if (existing) return res.json({ ok: true, already: true });
+    const { error: fbError } = await supabase.from("app_settings").upsert({ key, value: row });
+    if (fbError) throw fbError;
+    return res.json({ ok: true });
+  } catch (e: any) {
+    console.error("[beta-join]", e?.message || e);
+    return res.status(500).json({ error: "Gagal menyimpan, coba lagi sebentar." });
+  }
+});
 
 // (e, cont.) Publish concurrency (v1.8.10) -----------------------------------
 // The worker pool in tryStartPublish() enforces "1 active publish per
