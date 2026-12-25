@@ -514,7 +514,640 @@ const PUBLIC_API_PATHS = new Set([
   // answers 404 for everyone instead of leaking (via 401) that auth
   // would have applied here.
   "/api/diagnostics",
-  // Public beta-tester waitlist (maintenance page form). Forwards to the
+  // Public beta-tester waitlist form on the uploadin.id maintenance page.
+  "/api/beta-join",
+]);
+
+async function requireAuth(req: any, res: any, next: any) {
+  const p: string = req.path || "";
+  if (!p.startsWith("/api/")) return next();
+  if (p.startsWith("/api/v1/")) return next();
+  if (PUBLIC_API_PATHS.has(p)) return next();
+  if (!AUTH_JWT_SECRET) {
+    return res.status(503).json({ error: "Auth is not configured" });
+  }
+  const token = parseCookies(req)[AUTH_COOKIE] || "";
+  const session = verifySession(token);
+  if (!session) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  // Hacker fix #1: the JWT must also have a live server-side row — a
+  // password change/reset revokes rows, so a stolen cookie dies with it.
+  // Pre-migration (table missing) isSessionLive returns null and the JWT
+  // alone is accepted; see the session block above verifySession.
+  try {
+    const live = await isSessionLive(token);
+    if (live === false) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+  } catch {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  req.user = session;
+  next();
+}
+
+app.use(requireAuth);
+
+// --- P2 security hardening (audit 2026-12-02, item 10) ---------------------
+// (a) Ownership (H4): every user-data row belongs to the owner in
+// app_users. The server uses the service-role key (bypasses RLS), so
+// ownership is enforced in the query itself, not by RLS policies:
+// every read/update/delete on a user-data table filters
+// `user_id = owner` — plus `OR user_id IS NULL` ONLY for the owner
+// (hacker fix #6, 2026-12-04: a tester session must never match NULL
+// rows, or an owner's legacy connected_accounts row would leak to the
+// tester) — and every insert stamps `user_id = owner`. Legacy rows
+// created before P2 have user_id NULL — they are the owner's (no
+// second tenant ever existed), so the IS NULL arm keeps them visible
+// to the owner until the P2 migration (supabase-p2-user-id.sql)
+// backfills them. app_users holds exactly one row (the owner);
+// getOwnerId() caches it for 60s so background jobs and the v1 API key
+// (no session) resolve the same id the session carries in req.user.id.
+let cachedOwnerId: string | null = null;
+let cachedOwnerIdAt = 0;
+async function getOwnerId(): Promise<string | null> {
+  if (cachedOwnerId && Date.now() - cachedOwnerIdAt < 60_000) return cachedOwnerId;
+  if (!supabase) return cachedOwnerId;
+  try {
+    const { data } = await supabase.from("app_users").select("id").order("created_at", { ascending: true }).limit(1).maybeSingle();
+    if (data?.id) { cachedOwnerId = data.id as string; cachedOwnerIdAt = Date.now(); }
+  } catch { /* keep the previous cached value; the ownership filter is skipped while unknown */ }
+  return cachedOwnerId;
+}
+// Owner id for a request: the session is authoritative; the v1 API key
+// and background jobs have no session, so they resolve the single owner.
+async function ownerIdForReq(req: any): Promise<string | null> {
+  const sessionId = req?.user?.id;
+  if (typeof sessionId === "string" && sessionId) {
+    // Warm the owner cache so owned() can tell an owner session from a
+    // tester session (hacker fix #6) — getOwnerId() caches for 60s, so
+    // this costs at most one extra lookup per minute per process.
+    await getOwnerId();
+    return sessionId;
+  }
+  return getOwnerId();
+}
+// Apply the ownership filter to a supabase-js query builder. Chainable:
+// existing filters AND (user_id = owner OR user_id IS NULL — NULL only
+// for the owner, hacker fix #6). No-op while the owner is unknown (no
+// owner registered yet — nothing can be owned).
+function owned(q: any, ownerId: string | null): any {
+  if (!ownerId) return q;
+  // Hacker fix #6 (2026-12-04): the `user_id IS NULL` arm exists for
+  // legacy rows created before P2 stamped user_id — but it must only
+  // apply to the OWNER. A tester session's id is not the owner id, so
+  // a tester must never match NULL rows: an owner's legacy
+  // connected_accounts row (OAuth tokens) would otherwise leak to the
+  // tester. The owner id is the first app_users row (getOwnerId,
+  // cached 60s, warmed by ownerIdForReq/getOwnerId before every call
+  // here). While the cache is still cold/unknown, keep the old
+  // behavior so the owner is never locked out of legacy rows by a
+  // cold cache.
+  if (cachedOwnerId && ownerId !== cachedOwnerId) {
+    return q.eq("user_id", ownerId);
+  }
+  return q.or(`user_id.eq.${ownerId},user_id.is.null`);
+}
+
+// (b) Audit log (P2): append-only server-side record of auth-sensitive
+// actions (login/register, account connect/disconnect, publishes, and
+// mutating API-key calls). Fire-and-forget — a logging failure is a
+// console.warn, never a failed request. Table: audit_log (see
+// supabase-p2-audit-log.sql). No UI reads it in P2 scope; it is queried
+// from the Supabase dashboard when investigating an incident. GET polls
+// are deliberately NOT logged (the bot polls /api/v1/uploads/:id every
+// few seconds — that would drown the log).
+async function logAudit(
+  actor: { userId?: string | null; ip?: string | null } | null,
+  action: string,
+  targetType?: string | null,
+  targetId?: string | null,
+  detail?: Record<string, any> | null,
+  success: boolean = true
+): Promise<void> {
+  if (!supabase) return;
+  try {
+    await supabase.from("audit_log").insert({
+      user_id: actor?.userId ?? null,
+      action,
+      target_type: targetType ?? null,
+      target_id: targetId ?? null,
+      detail: detail ?? null,
+      ip: actor?.ip ?? null,
+      success,
+    });
+  } catch (e: any) {
+    console.warn("[AUDIT] log failed:", e?.message || e);
+  }
+}
+// Actor for an HTTP request: session user (when requireAuth set it) +
+// client IP (first X-Forwarded-For hop — Fly terminates TLS in front).
+function auditActor(req: any): { userId: string | null; ip: string | null } {
+  const fwd = req?.headers?.["x-forwarded-for"];
+  const ip = (typeof fwd === "string" ? fwd.split(",")[0].trim() : "") || req?.ip || req?.socket?.remoteAddress || null;
+  return { userId: (req?.user?.id as string) || null, ip: typeof ip === "string" ? ip : null };
+}
+
+
+// --- P1 security hardening (audit 2026-12-02: H3, C3, H1, H2, H5, L3, L4) --
+// All helpers in this block are used by routes defined further down; they
+// only run at request time, so referencing module-level values declared
+// later in this file (supabase, VIDEO_BUCKET, ...) is safe.
+
+// (a) OAuth `state` (H3) -----------------------------------------------------
+// state = crypto.randomBytes(32) hex, issued with an httpOnly cookie AND a
+// row in Supabase `oauth_states`, and verified against EITHER in the
+// callback (single-use: the cookie is cleared and the DB row deleted on
+// use). Fly runs 2 machines that stop/restart every ~5 min, and phone
+// Chrome can lose the state cookie (double-click issuing two states, a
+// second dashboard tab starting another flow, >10 min between start and
+// callback) — cookie-only verification failed real logins with
+// state_mismatch (Google 2026-12-03 09:18 WIB), and the old in-memory map
+// failed them whenever the callback landed on the other machine. The DB
+// row survives all of that. If the table doesn't exist yet (SQL not run)
+// the insert/lookup just logs and the cookie path still works — the flow
+// never fails because the DB write failed.
+// Covers Google (which previously had no state at all), TikTok, Instagram
+// and Facebook Reels.
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const oauthStates = new Map<string, { platform: string; expiresAt: number }>();
+
+function oauthStateCookieName(platform: string): string {
+  return `clipforge_oauth_state_${platform}`;
+}
+
+function setOAuthStateCookie(res: any, platform: string, state: string) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader(
+    "Set-Cookie",
+    `${oauthStateCookieName(platform)}=${state}; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=600${secure}`
+  );
+}
+
+function clearOAuthStateCookie(res: any, platform: string) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader(
+    "Set-Cookie",
+    `${oauthStateCookieName(platform)}=; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=0${secure}`
+  );
+}
+
+// Best-effort DB persistence for one issued state. Fire-and-forget: the
+// caller keeps the sync signature and the flow never waits/fails on it.
+function persistOAuthStateRow(state: string, platform: string): void {
+  if (!supabase) return;
+  supabase
+    .from("oauth_states")
+    .insert({
+      state,
+      platform,
+      expires_at: new Date(Date.now() + OAUTH_STATE_TTL_MS).toISOString(),
+    })
+    .then(({ error }: any) => {
+      if (error) {
+        console.error(
+          "[OAuth] oauth_states insert failed (cookie still issued):",
+          error.message
+        );
+      }
+    })
+    .catch((e: any) => {
+      console.error(
+        "[OAuth] oauth_states insert failed (cookie still issued):",
+        e?.message || e
+      );
+    });
+}
+
+// Best-effort single-use marking of a DB state row: set used_at instead
+// of deleting the row, so a replayed callback (reload / stale tab /
+// bfcache re-request of the same ?state=...&code=... URL) can be
+// recognised as "already consumed" instead of failing as a mismatch.
+// Also opportunistically deletes long-expired rows so the table stays
+// small. Fire-and-forget; never fails the flow.
+function markOAuthStateRowUsed(state: string): void {
+  if (!supabase || !state) return;
+  supabase
+    .from("oauth_states")
+    .update({ used_at: new Date().toISOString() })
+    .eq("state", state)
+    .then(({ error }: any) => {
+      if (error) {
+        console.error("[OAuth] oauth_states mark-used failed:", error.message);
+      }
+    })
+    .catch((e: any) => {
+      console.error("[OAuth] oauth_states mark-used failed:", e?.message || e);
+    });
+  supabase
+    .from("oauth_states")
+    .delete()
+    .lt("expires_at", new Date().toISOString())
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
+function issueOAuthState(res: any, platform: string): string {
+  const state = crypto.randomBytes(32).toString("hex");
+  oauthStates.set(state, { platform, expiresAt: Date.now() + OAUTH_STATE_TTL_MS });
+  persistOAuthStateRow(state, platform);
+  setOAuthStateCookie(res, platform, state);
+  return state;
+}
+
+// Returns "ok" when the `state` query param matches EITHER the httpOnly
+// cookie for this platform (timing-safe compare, fast path) OR a live,
+// unexpired, unused row in `oauth_states` for this platform. Returns
+// "replay" when the state was already consumed for this platform within
+// its TTL — i.e. the same callback URL was hit a second time (user
+// reloaded the Connected! tab, switched back to a stale callback tab, or
+// the browser re-requested it from bfcache/history). On replay the
+// account was already connected by the first hit and the provider's
+// `code` is single-use/spent, so callers must NOT re-exchange it — they
+// redirect to /app/accounts with a success indicator instead of showing
+// a state_mismatch error for an account that is already linked.
+// Returns "fail" for a state that never existed, is expired, or belongs
+// to another platform.
+//
+// Why two sources: the cookie is crypto-random (32 bytes), HttpOnly,
+// SameSite=Lax, 10-minute — sufficient CSRF protection on its own — but
+// phones lose it (double-clicks, stale tabs, slow chooser flows past the
+// 10-min cookie Max-Age). The DB row survives machine switches, restarts
+// and lost cookies. Accepting either keeps legitimate logins working
+// without weakening the check: an attacker would still need the exact
+// 64-hex-char random state, which only ever existed in the victim's
+// browser (cookie) or in the server-side DB row (never exposed). A
+// consumed row is marked used_at (not deleted) so replays are
+// recognisable; if the `used_at` column doesn't exist yet (migration not
+// run) the DB lookup errors, is logged, and verification falls back to
+// the cookie path — the flow never fails because of the DB.
+async function verifyOAuthState(
+  req: any,
+  res: any,
+  platform: string
+): Promise<"ok" | "replay" | "fail"> {
+  const returned = typeof req.query?.state === "string" ? req.query.state : "";
+  const cookieVal = parseCookies(req)[oauthStateCookieName(platform)] || "";
+  clearOAuthStateCookie(res, platform);
+  // Best-effort: drop any server-side map entry so it can't be replayed.
+  oauthStates.delete(returned);
+  if (!returned) return "fail";
+  // 1. Cookie match (fast path).
+  if (cookieVal && timingSafeEqualStr(returned, cookieVal)) {
+    markOAuthStateRowUsed(returned);
+    return "ok";
+  }
+  // 2. DB row match — survives lost cookies, stale tabs, machine switches.
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("oauth_states")
+        .select("state, platform, expires_at, used_at")
+        .eq("state", returned)
+        .maybeSingle();
+      if (error) {
+        console.error("[OAuth] oauth_states lookup failed (cookie already missed):", error.message);
+      } else if (data && data.platform === platform) {
+        const unexpired = new Date(data.expires_at).getTime() > Date.now();
+        if (!unexpired) return "fail";
+        if (data.used_at) return "replay";
+        markOAuthStateRowUsed(returned);
+        return "ok";
+      }
+    } catch (e: any) {
+      console.error("[OAuth] oauth_states lookup failed (cookie already missed):", e?.message || e);
+    }
+  }
+  return "fail";
+}
+
+// Purge expired states so the map can't grow unbounded.
+setInterval(() => {
+  const now = Date.now();
+  for (const [state, entry] of oauthStates.entries()) {
+    if (entry.expiresAt < now) oauthStates.delete(state);
+  }
+}, 60_000).unref?.();
+
+// (b) Token encryption at rest — AES-256-GCM (C3) ---------------------------
+// Key: env TOKEN_ENCRYPTION_KEY, 32 bytes as base64 (44 chars) or hex
+// (64 chars). Stored format: enc:v1:<base64 iv>:<base64 ciphertext>:<base64 tag>.
+// Legacy plaintext tokens (stored before P1) are still readable as-is so a
+// reconnect/migration can happen without a flag day — but every NEW token
+// is always encrypted. In production, a missing/invalid key FAILS CLOSED:
+// saving a token throws instead of silently storing plaintext.
+function getTokenEncryptionKey(): Buffer | null {
+  const raw = (process.env.TOKEN_ENCRYPTION_KEY || "").trim();
+  if (!raw) return null;
+  try {
+    const fromB64 = Buffer.from(raw, "base64");
+    if (fromB64.length === 32) return fromB64;
+  } catch {
+    /* fall through to hex */
+  }
+  if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
+  return null;
+}
+
+function encryptTokenValue(plaintext: string | null | undefined): string | null | undefined {
+  if (plaintext == null) return plaintext;
+  const key = getTokenEncryptionKey();
+  if (!key) {
+    if (process.env.NODE_ENV === "production") {
+      console.error("[TOKEN-ENC] TOKEN_ENCRYPTION_KEY missing/invalid in production — refusing to store token (fail-closed)");
+      throw new Error("Token encryption is not configured");
+    }
+    console.warn("[TOKEN-ENC] TOKEN_ENCRYPTION_KEY not set — storing token UNENCRYPTED (dev only, never in production)");
+    return plaintext;
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString("base64")}:${ciphertext.toString("base64")}:${tag.toString("base64")}`;
+}
+
+function decryptTokenValue(stored: string | null | undefined): string | null | undefined {
+  if (stored == null) return stored;
+  if (!stored.startsWith("enc:v1:")) return stored; // legacy plaintext token
+  const key = getTokenEncryptionKey();
+  if (!key) {
+    throw new Error("Token encryption key is not configured — cannot decrypt stored token");
+  }
+  const parts = stored.split(":");
+  if (parts.length !== 5) throw new Error("Stored token has an invalid encrypted format");
+  const iv = Buffer.from(parts[2], "base64");
+  const ciphertext = Buffer.from(parts[3], "base64");
+  const tag = Buffer.from(parts[4], "base64");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+}
+
+// Decrypt both tokens of a connected_accounts row. Callers in the publish
+// paths use this — the raw row values must never be handed to an API.
+function decryptAccountTokens(account: any): { accessToken: string | null; refreshToken: string | null } {
+  return {
+    accessToken: (decryptTokenValue(account?.access_token) as string | null) ?? null,
+    refreshToken: (decryptTokenValue(account?.refresh_token) as string | null) ?? null,
+  };
+}
+
+// (c) Supabase Storage helpers: signed URLs + path extraction (H1) --------
+// Bucket `videos` is PRIVATE since P1. The publish pipeline must therefore
+// never fetch the old public URL: any video_url pointing at this project's
+// own Supabase Storage is converted to a fresh 1-hour signed URL first.
+const SIGNED_URL_TTL_SECONDS = 3600; // 1 hour
+
+function supabaseStoragePathFromUrl(videoUrl: string): string | null {
+  try {
+    const base = process.env.VITE_SUPABASE_URL || "";
+    if (!base) return null;
+    const parsed = new URL(videoUrl);
+    const baseParsed = new URL(base);
+    if (parsed.hostname !== baseParsed.hostname) return null;
+    const prefixes = [
+      `/storage/v1/object/public/${VIDEO_BUCKET}/`,
+      `/storage/v1/object/sign/${VIDEO_BUCKET}/`,
+      `/storage/v1/object/${VIDEO_BUCKET}/`,
+    ];
+    for (const prefix of prefixes) {
+      if (parsed.pathname.startsWith(prefix)) {
+        const objectPath = parsed.pathname.slice(prefix.length);
+        if (!objectPath || objectPath.startsWith("/") || objectPath.includes("..")) return null;
+        return objectPath;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// Resolve a queue video_url to something fetchable: own-Supabase URLs get a
+// fresh signed URL; anything else is returned unchanged (the SSRF allowlist
+// in fetchVideoSafe will then reject it at fetch time).
+async function resolvePublishVideoUrl(videoUrl: string): Promise<string> {
+  const objectPath = supabaseStoragePathFromUrl(videoUrl);
+  if (!objectPath || !supabase) return videoUrl;
+  try {
+    const { data, error } = await supabase.storage
+      .from(VIDEO_BUCKET)
+      .createSignedUrl(objectPath, SIGNED_URL_TTL_SECONDS);
+    if (error || !data?.signedUrl) {
+      // DEF-10: never silently fall back to the stored URL — if the object
+      // was deleted, createSignedUrl fails and the stored (expired) URL
+      // only produces a misleading "Video fetch failed: HTTP 400" later.
+      throw new Error(`Could not re-sign video URL (object may have been deleted): ${error?.message || "no URL"}`);
+    }
+    return data.signedUrl;
+  } catch (e: any) {
+    // DEF-10: same — a failed re-sign must fail fast with a clear reason.
+    if (e?.message?.startsWith("Could not re-sign video URL")) throw e;
+    throw new Error(`Could not re-sign video URL (object may have been deleted): ${e?.message || e}`);
+  }
+}
+
+// (d) SSRF allowlist for video fetches (H2) ---------------------------------
+// Publish-time video fetches may ONLY hit this project's own Supabase
+// Storage over https:. http: is rejected, DNS is resolved and private /
+// reserved / loopback / link-local IPs are rejected, and the check runs
+// BEFORE the fetch AND after every redirect (max 5). Timeout 30s, size
+// capped on every path.
+const VIDEO_FETCH_TIMEOUT_MS = 30_000;
+const VIDEO_FETCH_MAX_REDIRECTS = 5;
+
+function supabaseStorageHost(): string {
+  try {
+    return new URL(process.env.VITE_SUPABASE_URL || "").hostname;
+  } catch {
+    return "";
+  }
+}
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const version = net.isIP(ip);
+  if (version === 4) {
+    const parts = ip.split(".").map((p) => Number(p));
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true; // 0/8, 10/8, 127/8, multicast+reserved
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64/10 CGNAT
+    if (a === 169 && b === 254) return true; // link-local (incl. cloud metadata 169.254.169.254)
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
+    if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return true; // 192.0.0/24, 192.0.2/24
+    if (a === 192 && b === 168) return true; // 192.168/16
+    // NOTE: 198.18/15 (benchmarking) is deliberately NOT blocked: some
+    // egress NATs/proxies (including this dev sandbox, which resolves every
+    // public host into 198.18.242.x) hand out addresses from it, and it is
+    // not a range where internal services live. Blocking it would break
+    // every legitimate fetch on such networks.
+    if (a === 198 && b === 51 && parts[2] === 100) return true; // 198.51.100/24
+    if (a === 203 && b === 0 && parts[2] === 113) return true; // 203.0.113/24
+    return false;
+  }
+  if (version === 6) {
+    const lower = ip.toLowerCase();
+    if (lower === "::1" || lower === "::") return true;
+    if (lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")) return true; // fe80::/10
+    if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // fc00::/7 ULA
+    if (lower.startsWith("::ffff:")) {
+      // IPv4-mapped IPv6 — check the embedded IPv4 address.
+      return isPrivateOrReservedIp(lower.slice("::ffff:".length));
+    }
+    if (lower.startsWith("2001:db8")) return true; // documentation
+    if (lower.startsWith("ff")) return true; // multicast
+    return false;
+  }
+  return true; // not a parseable IP — treat as unsafe
+}
+
+async function assertVideoFetchUrlAllowed(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid video URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("Video fetch requires https: (http: is rejected by the SSRF allowlist)");
+  }
+  const allowedHost = supabaseStorageHost();
+  if (!allowedHost || parsed.hostname !== allowedHost) {
+    throw new Error(`Video fetch host not allowlisted: ${parsed.hostname}`);
+  }
+  if (!parsed.pathname.startsWith("/storage/v1/object/")) {
+    throw new Error("Video fetch path not allowlisted (must be this project's Supabase Storage object path)");
+  }
+  // Resolve DNS and reject private/reserved/loopback/link-local answers.
+  // Supabase Storage is a public CDN hostname; a private answer means DNS
+  // rebinding or a poisoned resolver.
+  let addresses: { address: string }[];
+  try {
+    addresses = await dns.lookup(parsed.hostname, { all: true, verbatim: true });
+  } catch (e: any) {
+    throw new Error(`Video fetch DNS lookup failed for ${parsed.hostname}: ${e?.message || e}`);
+  }
+  if (!addresses || addresses.length === 0) {
+    throw new Error(`Video fetch DNS lookup returned no addresses for ${parsed.hostname}`);
+  }
+  for (const entry of addresses) {
+    if (isPrivateOrReservedIp(entry.address)) {
+      throw new Error(`Video fetch host ${parsed.hostname} resolves to a private/reserved IP (${entry.address})`);
+    }
+  }
+  return parsed;
+}
+
+// Fetch a video URL through the SSRF allowlist with redirect re-validation,
+// a 30s timeout and a size cap (declared Content-Length is checked up
+// front; streaming callers must additionally count bytes — see
+// downloadVideoToDisk). Throws on non-2xx so callers fail loudly instead
+// of handing an error page to a platform API.
+async function fetchVideoSafe(
+  rawUrl: string,
+  opts: { maxBytes: number; headers?: Record<string, string> }
+): Promise<any> {
+  let current = rawUrl;
+  for (let hop = 0; hop <= VIDEO_FETCH_MAX_REDIRECTS; hop++) {
+    const parsed = await assertVideoFetchUrlAllowed(current);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), VIDEO_FETCH_TIMEOUT_MS);
+    let res: any;
+    try {
+      res = await fetch(parsed.toString(), {
+        headers: opts.headers,
+        redirect: "manual",
+        signal: controller.signal as any,
+      });
+    } catch (e: any) {
+      clearTimeout(timer);
+      if (e?.name === "AbortError") {
+        throw new Error(`Video fetch timed out after ${VIDEO_FETCH_TIMEOUT_MS / 1000}s: ${parsed.hostname}`);
+      }
+      throw e;
+    }
+    clearTimeout(timer);
+    const status = res.status as number;
+    if (status >= 300 && status < 400) {
+      const location = res.headers?.get?.("location");
+      if (!location) throw new Error(`Video fetch redirect without Location (HTTP ${status})`);
+      if (hop === VIDEO_FETCH_MAX_REDIRECTS) {
+        throw new Error(`Video fetch exceeded ${VIDEO_FETCH_MAX_REDIRECTS} redirects`);
+      }
+      current = new URL(location, parsed.toString()).toString();
+      continue;
+    }
+    if (status < 200 || status >= 300) {
+      // DEF-10: preserve Supabase's reason — it distinguishes an expired
+      // token from a missing object instead of a bare HTTP status.
+      const bodyText = await res.text().catch(() => "");
+      throw new Error(`Video fetch failed: HTTP ${status} ${bodyText.slice(0, 120)}`.trim());
+    }
+    const declaredLen = Number(res.headers?.get?.("content-length") || "0");
+    if (declaredLen && declaredLen > opts.maxBytes) {
+      throw new Error(`Video too large: ${declaredLen} bytes (limit ${opts.maxBytes}).`);
+    }
+    return res;
+  }
+  throw new Error(`Video fetch exceeded ${VIDEO_FETCH_MAX_REDIRECTS} redirects`);
+}
+
+// (c, cont.) Magic-bytes check for uploaded video files (H1) ---------------
+// MP4/MOV: bytes 4..8 are 'ftyp'. WebM: EBML header 1A 45 DF A3. The MIME
+// header is sender-controlled, so this runs on the bytes actually on disk.
+function checkVideoMagicBytes(filePath: string, ext: string): void {
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buf = Buffer.alloc(12);
+    const read = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (read < 12) {
+      const err: any = new Error("Uploaded file is too small to be a video");
+      err.statusCode = 400;
+      throw err;
+    }
+    const isFtyp = buf.toString("latin1", 4, 8) === "ftyp";
+    const isEbml = buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    const ok =
+      (ext === "webm" && isEbml) ||
+      ((ext === "mp4" || ext === "mov") && isFtyp);
+    if (!ok) {
+      const err: any = new Error(
+        `Uploaded file content does not match its .${ext} extension (magic bytes mismatch — not a real video file)`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// (e) Rate limits (H5) -------------------------------------------------------
+// General API limiter: 300 req / 15 min per IP on /api/* (health exempt —
+// Fly's healthcheck must never 429). Login keeps its own 5-failures/15-min
+// limiter from P0 and is NOT double-limited here.
+// Strict limiter: 10 req / min per IP on the abuse-sensitive endpoints
+// (publish, upload, scheduler-run, analytics-refresh).
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Too many requests", code: "RATE_LIMITED" },
+  skip: (req: any) => req.path === "/api/health" || req.path === "/health",
+});
+const strictLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Too many requests — slow down", code: "RATE_LIMITED" },
+});
+app.use("/api", apiLimiter);
+
+// Public beta-tester waitlist (maintenance page form). Forwards to the
 // owner's Google Form (formResponse, entry.* mapping verified from
 // FB_PUBLIC_LOAD_DATA) and also stores a copy: beta_testers table when
 // it exists (supabase-beta-testers.sql), else app_settings rows keyed
