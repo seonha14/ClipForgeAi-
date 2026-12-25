@@ -55,13 +55,28 @@ p{font-size:16px;line-height:1.65;margin:0 0 14px}
 <p>Connect your accounts once, upload a video, choose where it goes, and UploadIn publishes it for you. UploadIn uses Google and YouTube data only to publish videos to your own YouTube channel and to show your channel statistics in your dashboard.</p>
 </div>
 <form id="beta-form">
-<label for="f-nama">Nama</label><input id="f-nama" name="nama" required maxlength="100" placeholder="Nama kamu" autocomplete="name">
-<label for="f-email">Email</label><input id="f-email" name="email" type="email" required maxlength="200" placeholder="nama@email.com" autocomplete="email">
-<label for="f-platform">Platform utama</label><select id="f-platform" name="platform" required>
-<option value="">Pilih platform…</option><option>TikTok</option><option>YouTube Shorts</option><option>Instagram Reels</option><option>Facebook Reels</option><option>Semua platform</option></select>
-<label for="f-link">Link akun / channel</label><input id="f-link" name="link" maxlength="300" placeholder="https://tiktok.com/@akunkamu">
-<label for="f-alasan">Kenapa mau join?</label><textarea id="f-alasan" name="alasan" rows="3" maxlength="1000" placeholder="Ceritain singkat: kamu clipper/creator apa, posting seberapa sering…"></textarea>
-<label for="f-invite">Kode undangan (kalau punya)</label><input id="f-invite" name="inviteCode" maxlength="50" placeholder="Opsional">
+<label for="f-email">Email aktif *</label><input id="f-email" name="email" type="email" required maxlength="200" placeholder="nama@email.com" autocomplete="email">
+<label for="f-wa">WhatsApp *</label><input id="f-wa" name="whatsapp" required maxlength="30" placeholder="08xxxxxxxxxx" autocomplete="tel">
+<label for="f-niche">Niche konten utama *</label><select id="f-niche" name="niche" required>
+<option value="">Pilih niche…</option><option>Podcast</option><option>Streaming / Game</option><option>Motion / Iklan</option><option>Edukasi</option><option>Klip Konten</option></select>
+<label>Platform yang dipakai *</label><div class="checks">
+<label><input type="checkbox" name="platform" value="YouTube Shorts">YouTube Shorts</label>
+<label><input type="checkbox" name="platform" value="TikTok">TikTok</label>
+<label><input type="checkbox" name="platform" value="Instagram Reels">Instagram Reels</label>
+<label><input type="checkbox" name="platform" value="Facebook Reels">Facebook Reels</label></div>
+<label for="f-video">Berapa video yang diupload per minggu? *</label><select id="f-video" name="videoPerMinggu" required>
+<option value="">Pilih…</option><option>1-3</option><option>4-7</option><option>8-14</option><option>15+</option></select>
+<label for="f-masalah">Masalah terbesar saat posting sekarang *</label><textarea id="f-masalah" name="masalah" rows="3" required maxlength="1000" placeholder="Mis. capek upload manual ke 4 platform satu-satu…"></textarea>
+<label>Fitur yang paling dibutuhkan *</label><div class="checks">
+<label><input type="checkbox" name="fitur" value="Auto-post ke 4 platform">Auto-post ke 4 platform</label>
+<label><input type="checkbox" name="fitur" value="Scheduler / antrean">Scheduler / antrean</label>
+<label><input type="checkbox" name="fitur" value="Analytics">Analytics</label>
+<label><input type="checkbox" name="fitur" value="Auto Post Multiple Akun">Auto Post Multiple Akun</label>
+<label><input type="checkbox" name="fitur" value="Lainnya">Lainnya</label></div>
+<label for="f-bug">Bersedia lapor bug + kirim screenshot / screen record? *</label><select id="f-bug" name="laporBug" required><option value="">Pilih…</option><option>Ya</option><option>Tidak</option></select>
+<label for="f-feedback">Bersedia isi feedback singkat jika dibutuhkan *</label><select id="f-feedback" name="feedback" required><option value="">Pilih…</option><option>Ya</option><option>Tidak</option></select>
+<label for="f-grup">Bersedia gabung grup tester? *</label><select id="f-grup" name="grup" required><option value="">Pilih…</option><option>Ya</option><option>Tidak</option></select>
+<label class="consent"><input type="checkbox" name="persetujuan" value="Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up" required><span>Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up *</span></label>
 <button class="btn" type="submit">🚀 Join Beta Tester</button>
 <div id="beta-msg" role="status"></div>
 </form>
@@ -70,7 +85,7 @@ document.getElementById('beta-form').addEventListener('submit',async function(e)
   e.preventDefault();
   var f=e.target,msg=document.getElementById('beta-msg'),btn=f.querySelector('button');
   btn.disabled=true;btn.textContent='Mengirim…';
-  var data={};new FormData(f).forEach(function(v,k){data[k]=v});
+  var data={platform:[],fitur:[]};new FormData(f).forEach(function(v,k){if(k==='platform'||k==='fitur')data[k].push(v);else data[k]=v});if(!data.platform.length||!data.fitur.length){msg.style.display='block';msg.style.background='#FFC4B8';msg.textContent='Pilih minimal satu platform dan satu fitur ya.';btn.disabled=false;btn.textContent='🚀 Join Beta Tester';return;}
   try{
     var r=await fetch('/api/beta-join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     var j=await r.json().catch(function(){return{}});
