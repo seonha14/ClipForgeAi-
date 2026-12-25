@@ -27,7 +27,7 @@ a{color:#111;font-weight:700}footer{text-align:center;margin-top:24px;font-size:
 .lang{position:absolute;top:18px;right:18px;display:flex;border:3px solid #111;border-radius:999px;overflow:hidden;box-shadow:4px 4px 0 #111;background:#fff;z-index:2}.lang button{border:0;background:#fff;font-weight:900;padding:8px 14px;cursor:pointer;font-family:inherit}.lang button.on{background:#ffd500}.wrap{position:relative}</style></head><body>
 <div class="wrap"><div class="lang"><button id="en" class="on" onclick="setLang('en')">EN</button><button id="id" onclick="setLang('id')">ID</button></div><div class="card">
 <p><a href="/"><span data-en="← Back" data-id="← Kembali">← Back</span></a></p>
-<h1>🚀 Join Beta Tester</h1>
+<h1>Join Beta Tester</h1>
 <p class="lead"><span data-en="Upload one video, auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling. Fill this in and we will email you when your wave opens." data-id="Upload satu video, auto-post ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels, dengan jadwal. Isi form ini, kami hubungi lewat email kalau gelombangmu dibuka.">Upload one video, auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling. Fill this in and we will email you when your wave opens.</span></p>
 <div id="msg" class="msg"></div>
 <form id="f">
@@ -51,7 +51,7 @@ a{color:#111;font-weight:700}footer{text-align:center;margin-top:24px;font-size:
 <div class="field"><label for="feedback"><span data-en="Willing to fill in short feedback if needed *" data-id="Bersedia isi feedback singkat jika dibutuhkan *">Willing to fill in short feedback if needed *</span></label><select id="feedback" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option value="Ya" data-en="Yes" data-id="Ya">Yes</option><option value="Tidak" data-en="No" data-id="Tidak">No</option></select></div>
 <div class="field"><label for="grup"><span data-en="Willing to join the tester group? *" data-id="Bersedia gabung grup tester? *">Willing to join the tester group? *</span></label><select id="grup" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option value="Ya" data-en="Yes" data-id="Ya">Yes</option><option value="Tidak" data-en="No" data-id="Tidak">No</option></select></div>
 <div class="field"><label class="consent"><input type="checkbox" id="persetujuan" required><span><span data-en="I understand this is a beta version, there may be bugs and features may change, and I agree to be contacted for follow-up *" data-id="Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up *">I understand this is a beta version, there may be bugs and features may change, and I agree to be contacted for follow-up *</span></span></label></div>
-<button class="btn" id="submit" type="submit">🚀 Join Beta Tester</button>
+<button class="btn" id="submit" type="submit">Join Beta Tester</button>
 </form>
 </div>
 <footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br>Kontak: <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
@@ -72,8 +72,8 @@ const body={email:email.value,whatsapp:whatsapp.value,niche:niche.value,platform
 try{const r=await fetch('/api/beta-join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const d=await r.json().catch(()=>({}));
 if(!r.ok)throw new Error(d.error||'Gagal mengirim, coba lagi ya.');
-msg.className='msg ok';msg.textContent=d.already?'✅ Kamu sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.':'🎉 Sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.';
+msg.className='msg ok';msg.textContent=d.already?'Kamu sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.':'Sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.';
 document.getElementById('f').reset();msg.scrollIntoView({behavior:'smooth'});
-}catch(err){msg.className='msg err';msg.textContent='⚠️ '+err.message}
-btn.disabled=false;btn.textContent='🚀 Join Beta Tester';});
+}catch(err){msg.className='msg err';msg.textContent=''+err.message}
+btn.disabled=false;btn.textContent='Join Beta Tester';});
 </script></body></html>
