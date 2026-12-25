@@ -24,39 +24,45 @@ input[type=checkbox]{width:20px;height:20px;accent-color:#111;flex:none;margin-t
 .msg.ok{display:block;background:#d3f9d8}.msg.err{display:block;background:#ffe3e3}
 a{color:#111;font-weight:700}footer{text-align:center;margin-top:24px;font-size:14px}
 @media(max-width:480px){.checks{grid-template-columns:1fr}}
-</style></head><body>
-<div class="wrap"><div class="card">
-<p><a href="/">← Kembali</a></p>
+.lang{position:absolute;top:18px;right:18px;display:flex;border:3px solid #111;border-radius:999px;overflow:hidden;box-shadow:4px 4px 0 #111;background:#fff;z-index:2}.lang button{border:0;background:#fff;font-weight:900;padding:8px 14px;cursor:pointer;font-family:inherit}.lang button.on{background:#ffd500}.wrap{position:relative}</style></head><body>
+<div class="wrap"><div class="lang"><button id="en" class="on" onclick="setLang('en')">EN</button><button id="id" onclick="setLang('id')">ID</button></div><div class="card">
+<p><a href="/"><span data-en="← Back" data-id="← Kembali">← Back</span></a></p>
 <h1>🚀 Join Beta Tester</h1>
-<p class="lead">UploadIn helps short-form creators and clippers upload one video and auto-post it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels. Isi form ini, kami hubungi lewat email kalau gelombangmu dibuka.</p>
+<p class="lead"><span data-en="Upload one video, auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling. Fill this in and we will email you when your wave opens." data-id="Upload satu video, auto-post ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels, dengan jadwal. Isi form ini, kami hubungi lewat email kalau gelombangmu dibuka.">Upload one video, auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling. Fill this in and we will email you when your wave opens.</span></p>
 <div id="msg" class="msg"></div>
 <form id="f">
-<div class="field"><label for="email">Email aktif *</label><input id="email" type="email" required placeholder="nama@email.com" autocomplete="email"></div>
+<div class="field"><label for="email"><span data-en="Active email *" data-id="Email aktif *">Active email *</span></label><input id="email" type="email" required placeholder="nama@email.com" autocomplete="email"></div>
 <div class="field"><label for="whatsapp">WhatsApp *</label><input id="whatsapp" type="tel" required placeholder="08xxxxxxxxxx" autocomplete="tel"></div>
-<div class="field"><label for="niche">Niche konten utama *</label><select id="niche" required><option value="">Pilih niche…</option><option>Podcast</option><option>Streaming / Game</option><option>Motion / Iklan</option><option>Edukasi</option><option>Klip Konten</option></select></div>
-<div class="field"><label>Platform yang dipakai *</label><div class="checks" id="platform">
+<div class="field"><label for="niche"><span data-en="Main content niche *" data-id="Niche konten utama *">Main content niche *</span></label><select id="niche" required><option value=""><span data-en="Choose niche…" data-id="Pilih niche…">Choose niche…</span></option><option>Podcast</option><option>Streaming / Game</option><option>Motion / Iklan</option><option>Edukasi</option><option>Klip Konten</option></select></div>
+<div class="field"><label><span data-en="Platforms you use *" data-id="Platform yang dipakai *">Platforms you use *</span></label><div class="checks" id="platform">
 <label><input type="checkbox" value="YouTube Shorts">YouTube Shorts</label>
 <label><input type="checkbox" value="TikTok">TikTok</label>
 <label><input type="checkbox" value="Instagram Reels">Instagram Reels</label>
 <label><input type="checkbox" value="Facebook Reels">Facebook Reels</label></div></div>
-<div class="field"><label for="videoPerMinggu">Berapa video yang diupload per minggu? *</label><select id="videoPerMinggu" required><option value="">Pilih…</option><option>1-3</option><option>4-7</option><option>8-14</option><option>15+</option></select></div>
-<div class="field"><label for="masalah">Masalah terbesar saat posting sekarang *</label><textarea id="masalah" required placeholder="Mis. capek upload manual ke 4 platform satu-satu…"></textarea></div>
-<div class="field"><label>Fitur yang paling dibutuhkan *</label><div class="checks" id="fitur">
-<label><input type="checkbox" value="Auto-post ke 4 platform">Auto-post ke 4 platform</label>
-<label><input type="checkbox" value="Scheduler / antrean">Scheduler / antrean</label>
+<div class="field"><label for="videoPerMinggu"><span data-en="How many videos do you upload per week? *" data-id="Berapa video yang diupload per minggu? *">How many videos do you upload per week? *</span></label><select id="videoPerMinggu" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option>1-3</option><option>4-7</option><option>8-14</option><option>15+</option></select></div>
+<div class="field"><label for="masalah"><span data-en="Biggest problem when posting now *" data-id="Masalah terbesar saat posting sekarang *">Biggest problem when posting now *</span></label><textarea id="masalah" required placeholder="E.g. tired of uploading manually to 4 platforms one by one…" data-ph-en="E.g. tired of uploading manually to 4 platforms one by one…" data-ph-id="Mis. capek upload manual ke 4 platform satu-satu…"></textarea></div>
+<div class="field"><label><span data-en="Features you need most *" data-id="Fitur yang paling dibutuhkan *">Features you need most *</span></label><div class="checks" id="fitur">
+<label><input type="checkbox" value="Auto-post ke 4 platform"><span data-en="Auto-post to 4 platforms" data-id="Auto-post ke 4 platform">Auto-post to 4 platforms</span></label>
+<label><input type="checkbox" value="Scheduler / antrean"><span data-en="Scheduler / queue" data-id="Scheduler / antrean">Scheduler / queue</span></label>
 <label><input type="checkbox" value="Analytics">Analytics</label>
-<label><input type="checkbox" value="Auto Post Multiple Akun">Auto Post Multiple Akun</label>
-<label><input type="checkbox" value="Lainnya">Lainnya</label></div></div>
-<div class="field"><label for="laporBug">Bersedia lapor bug + kirim screenshot / screen record? *</label><select id="laporBug" required><option value="">Pilih…</option><option>Ya</option><option>Tidak</option></select></div>
-<div class="field"><label for="feedback">Bersedia isi feedback singkat jika dibutuhkan *</label><select id="feedback" required><option value="">Pilih…</option><option>Ya</option><option>Tidak</option></select></div>
-<div class="field"><label for="grup">Bersedia gabung grup tester? *</label><select id="grup" required><option value="">Pilih…</option><option>Ya</option><option>Tidak</option></select></div>
-<div class="field"><label class="consent"><input type="checkbox" id="persetujuan" required><span>Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up *</span></label></div>
+<label><input type="checkbox" value="Auto Post Multiple Akun"><span data-en="Auto-post multiple accounts" data-id="Auto Post Multiple Akun">Auto-post multiple accounts</span></label>
+<label><input type="checkbox" value="Lainnya"><span data-en="Other" data-id="Lainnya">Other</span></label></div></div>
+<div class="field"><label for="laporBug"><span data-en="Willing to report bugs + send screenshots / screen recordings? *" data-id="Bersedia lapor bug + kirim screenshot / screen record? *">Willing to report bugs + send screenshots / screen recordings? *</span></label><select id="laporBug" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option value="Ya" data-en="Yes" data-id="Ya">Yes</option><option value="Tidak" data-en="No" data-id="Tidak">No</option></select></div>
+<div class="field"><label for="feedback"><span data-en="Willing to fill in short feedback if needed *" data-id="Bersedia isi feedback singkat jika dibutuhkan *">Willing to fill in short feedback if needed *</span></label><select id="feedback" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option value="Ya" data-en="Yes" data-id="Ya">Yes</option><option value="Tidak" data-en="No" data-id="Tidak">No</option></select></div>
+<div class="field"><label for="grup"><span data-en="Willing to join the tester group? *" data-id="Bersedia gabung grup tester? *">Willing to join the tester group? *</span></label><select id="grup" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option value="Ya" data-en="Yes" data-id="Ya">Yes</option><option value="Tidak" data-en="No" data-id="Tidak">No</option></select></div>
+<div class="field"><label class="consent"><input type="checkbox" id="persetujuan" required><span><span data-en="I understand this is a beta version, there may be bugs and features may change, and I agree to be contacted for follow-up *" data-id="Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up *">I understand this is a beta version, there may be bugs and features may change, and I agree to be contacted for follow-up *</span></span></label></div>
 <button class="btn" id="submit" type="submit">🚀 Join Beta Tester</button>
 </form>
 </div>
 <footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br>Kontak: <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
 </div>
 <script>
+function setLang(l){document.documentElement.lang=l;localStorage.setItem('uploadin-lang',l);
+document.querySelectorAll('[data-en]').forEach(e=>e.textContent=e.dataset[l]);
+document.querySelectorAll('[data-ph-en]').forEach(e=>e.placeholder=e.dataset['ph'+(l==='en'?'En':'Id')]);
+en.classList.toggle('on',l==='en');id.classList.toggle('on',l==='id');}
+setLang(localStorage.getItem('uploadin-lang')||'en');
+</script><script>
 const CONSENT="Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up";
 const vals=id=>[...document.querySelectorAll('#'+id+' input:checked')].map(i=>i.value);
 document.getElementById('f').addEventListener('submit',async e=>{

@@ -33,9 +33,9 @@ footer{text-align:center;margin-top:24px;font-size:14px}
 .cat .eye{animation:blink 3.4s infinite;transform-origin:center;transform-box:fill-box}
 .cat .tail{animation:tail 1.6s ease-in-out infinite;transform-origin:62px 150px}
 .cat .z{animation:zz 2.4s ease-in-out infinite}
-</style></head><body>
-<div class="wrap">
-<div style="text-align:center"><span class="badge">🚧 Under Maintenance · Coming Soon</span></div>
+.lang{position:absolute;top:18px;right:18px;display:flex;border:3px solid #111;border-radius:999px;overflow:hidden;box-shadow:4px 4px 0 #111;background:#fff}.lang button{border:0;background:#fff;font-weight:900;padding:8px 14px;cursor:pointer;font-family:inherit}.lang button.on{background:#ffd500}.wrap{position:relative}</style></head><body>
+<div class="wrap"><div class="lang"><button id="en" class="on" onclick="setLang('en')">EN</button><button id="id" onclick="setLang('id')">ID</button></div>
+<div style="text-align:center"><span class="badge" data-en="🚧 Under Maintenance · Coming Soon" data-id="🚧 Sedang Maintenance · Segera Hadir">🚧 Under Maintenance · Coming Soon</span></div>
 <div class="card">
 <img class="logo" src="/icons/apple-touch-icon.png" alt="UploadIn">
 <svg class="cat" viewBox="0 0 220 190" role="img" aria-label="Kucing lucu sedang maintenance">
@@ -58,14 +58,20 @@ footer{text-align:center;margin-top:24px;font-size:14px}
 <ellipse cx="84" cy="176" rx="16" ry="8" fill="#ffb703" stroke="#111" stroke-width="3"/>
 <ellipse cx="136" cy="176" rx="16" ry="8" fill="#ffb703" stroke="#111" stroke-width="3"/>
 </g></svg>
-<h1>UploadIn lagi <span class="hl">maintenance</span> 🐱🔧</h1>
-<p>Kucing kami lagi benerin mesinnya. Sebentar lagi balik — sambil nunggu, daftar jadi beta tester gelombang pertama.</p>
+<h1><span data-en="UploadIn is under" data-id="UploadIn lagi">UploadIn is under</span> <span class="hl">maintenance</span> 🐱🔧</h1>
+<p data-en="Our cat is fixing the machine. We will be back soon — join the first beta tester wave while you wait." data-id="Kucing kami lagi benerin mesinnya. Sebentar lagi balik — sambil nunggu, daftar jadi beta tester gelombang pertama.">Our cat is fixing the machine. We will be back soon — join the first beta tester wave while you wait.</p>
 <div class="desc">
-<p><strong>UploadIn</strong> helps short-form creators and clippers upload one video and auto-post it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling for each connected account.</p>
-<p>Connect your accounts once, upload a video, choose where it goes, and UploadIn publishes it for you. UploadIn uses Google and YouTube data only to publish videos to your own YouTube channel and to show your channel statistics in your dashboard.</p>
+<p data-en="Upload one video. Auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling for each account." data-id="Upload satu video. Auto-post ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels, dengan jadwal untuk tiap akun.">Upload one video. Auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling for each account.</p>
+<p data-en="UploadIn uses Google and YouTube data only to publish to your own channel and show your channel statistics." data-id="UploadIn memakai data Google dan YouTube hanya untuk publish ke channel kamu sendiri dan menampilkan statistik channel kamu.">UploadIn uses Google and YouTube data only to publish to your own channel and show your channel statistics.</p>
 </div>
 <a class="btn" href="/join">🚀 Join Beta Tester</a>
-<p class="sub">Sudah daftar? Cek status lewat email yang kamu pakai saat daftar — kami hubungi lewat email itu kalau gelombangmu dibuka. Punya invite code? Masukkan di form biar prioritas.</p>
+<p class="sub" data-en="Already signed up? Check your status via the email you registered with — we will contact you there when your wave opens. Have an invite code? Enter it in the form for priority." data-id="Sudah daftar? Cek status lewat email yang kamu pakai saat daftar — kami hubungi lewat email itu kalau gelombangmu dibuka. Punya invite code? Masukkan di form biar prioritas.">Already signed up? Check your status via the email you registered with — we will contact you there when your wave opens. Have an invite code? Enter it in the form for priority.</p>
 </div>
-<footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br>Kontak: <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
-</div></body></html>
+<footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br><span data-en="Contact:" data-id="Kontak:">Contact:</span> <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
+</div><script>
+function setLang(l){document.documentElement.lang=l;localStorage.setItem('uploadin-lang',l);
+document.querySelectorAll('[data-en]').forEach(e=>e.textContent=e.dataset[l]);
+document.querySelectorAll('[data-ph-en]').forEach(e=>e.placeholder=e.dataset['ph'+(l==='en'?'En':'Id')]);
+en.classList.toggle('on',l==='en');id.classList.toggle('on',l==='id');}
+setLang(localStorage.getItem('uploadin-lang')||'en');
+</script></body></html>
