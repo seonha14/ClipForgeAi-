@@ -10106,21 +10106,21 @@ async function startServer() {
       // serving HTML as JS turns a clean missing-file into a confusing
       // import failure. The ErrorBoundary auto-reload then fetches a
       // fresh index + bundle instead.
-      // uploadin.id root serves the public landing page (Perfect10-style,
-      // public/landing.html + landing.css + landing.js; beta form is
+      // uploadin.id root serves the under-maintenance page
+      // (public/maintenance.html + maintenance.js + cat GIF; beta form is
       // the separate /join page posting to /api/beta-join) while clipforge-ai.fly.dev keeps serving the app
       // (TikTok review URLs untouched). API + legal pages work on both hosts.
       app.get("/", (req, res, next) => {
         const host = (req.hostname || "").toLowerCase();
         if (host === "uploadin.id" || host === "www.uploadin.id") {
-          return res.sendFile(path.join(distPath, "landing.html"), {
+          return res.sendFile(path.join(distPath, "maintenance.html"), {
             headers: { "Cache-Control": "no-cache" },
           });
         }
         return next();
       });
       // Beta form is its own page (public/join.html + join.js, posts to
-      // /api/beta-join); landing CTAs link here.
+      // /api/beta-join); maintenance Join Beta Tester button links here.
       app.get("/join", (req, res, next) => {
         const host = (req.hostname || "").toLowerCase();
         if (host === "uploadin.id" || host === "www.uploadin.id") {
