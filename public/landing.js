@@ -443,4 +443,15 @@
     var rio=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("in");rio.unobserve(e.target)}})},{rootMargin:"0px 0px -8% 0px",threshold:.08});
     secs.forEach(function(s){s.classList.add("reveal");rio.observe(s)});
   })();
+
+  /* fullscreen */
+  (function(){
+    var b=document.getElementById("fsBtn"),w=document.getElementById("stageWrap"),v=document.getElementById("flowVideo");
+    if(!b||!w) return;
+    b.addEventListener("click",function(){
+      if(document.fullscreenElement){document.exitFullscreen();return}
+      if(w.requestFullscreen){var p=w.requestFullscreen();if(p&&p.catch)p.catch(function(){if(v.webkitEnterFullscreen)v.webkitEnterFullscreen()})}
+      else if(v.webkitEnterFullscreen){v.webkitEnterFullscreen()}
+    });
+  })();
 })();
