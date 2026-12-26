@@ -1,87 +1,149 @@
 <!doctype html>
-<html lang="id"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<link rel="icon" type="image/png" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <title>Join Beta Tester — UploadIn</title>
-<meta name="description" content="Daftar beta tester UploadIn: upload satu video, auto-post ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels.">
-<link rel="icon" href="/icons/apple-touch-icon.png"><link rel="preload" href="/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/fonts.css">
-<style>
-*{box-sizing:border-box}body{margin:0;font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:-.01em;background:#14120c;background-image:radial-gradient(#3a3524 1.2px,transparent 1.2px);background-size:22px 22px;color:#fff6e5}
-.wrap{max-width:640px;margin:0 auto;padding:28px 18px 48px}
-.card{background:#1e1b13;border:3px solid #000;border-radius:20px;box-shadow:8px 8px 0 #000;padding:28px 24px}
-h1{font-size:clamp(26px,6vw,36px);margin:0 0 6px;line-height:1.15}
-.lead{line-height:1.6;color:#d8cdb0}
-.field{margin:20px 0}
-label{display:block;font-weight:800;margin-bottom:8px}
-input[type=email],input[type=tel],select,textarea{width:100%;padding:14px;border:3px solid #000;border-radius:12px;font-size:16px;background:#14120c;color:#fff6e5;font-family:inherit}
-textarea{min-height:96px;resize:vertical}
-.checks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.checks label,.consent{display:flex;gap:10px;align-items:flex-start;font-weight:600;background:#2a2618;border:3px solid #000;border-radius:12px;padding:12px;cursor:pointer;margin:0}
-input[type=checkbox]{width:20px;height:20px;accent-color:#ffd500;flex:none;margin-top:1px}
-.btn{width:100%;background:#ffd500;color:#111;font-weight:900;font-size:19px;padding:18px;border:3px solid #111;border-radius:16px;box-shadow:6px 6px 0 #111;cursor:pointer;font-family:inherit}
-.btn:active{transform:translate(4px,4px);box-shadow:2px 2px 0 #111}
-.btn:disabled{opacity:.6}
-.msg{display:none;border:3px solid #000;color:#111;border-radius:14px;padding:16px;margin:18px 0;line-height:1.6;font-weight:700}
-.msg.ok{display:block;background:#d3f9d8}.msg.err{display:block;background:#ffe3e3}
-a{color:#ffd500;font-weight:700}footer{text-align:center;margin-top:24px;font-size:14px}
-@media(max-width:480px){.checks{grid-template-columns:1fr}}
-.lang{position:absolute;top:18px;right:18px;display:flex;border:3px solid #000;border-radius:999px;overflow:hidden;box-shadow:4px 4px 0 #000;background:#1e1b13;z-index:2}.lang button{border:0;background:#1e1b13;color:#fff6e5;font-weight:900;padding:8px 14px;cursor:pointer;font-family:inherit}.lang button.on{background:#ffd500;color:#111}.wrap{position:relative}
-h1,h2,label,legend,.btn,button[type=submit]{font-family:"Space Grotesk","Plus Jakarta Sans",system-ui,sans-serif;letter-spacing:-.02em}
-h1{font-weight:700} label,legend{font-weight:600}
-input,select,textarea,button{font-family:inherit}
-.lang button{font-family:"Space Grotesk","Plus Jakarta Sans",system-ui,sans-serif;font-weight:700}
+<meta name="description" content="UploadIn is an auto-posting tool for short-form video creators. Upload one video and post it to TikTok, YouTube Shorts, Instagram Reels, and Facebook Reels — instantly or on a schedule. Join the beta.">
+<link rel="canonical" href="https://uploadin.id/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="UploadIn">
+<meta property="og:title" content="UploadIn — Upload once, post everywhere">
+<meta property="og:description" content="Upload one video, auto-post to TikTok, YouTube Shorts, Instagram Reels, and Facebook Reels — instantly or scheduled.">
+<meta property="og:url" content="https://uploadin.id/join">
+<meta property="og:image" content="https://uploadin.id/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/landing.css">
+</head>
+<body>
+<header id="topbar">
+  <a class="wordmark" href="/" aria-label="UploadIn">UPLOAD<span class="in">IN</span><sup>®</sup></a>
+  <div class="top-right">
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="id">ID</button>
+      <button type="button" data-lang="en" class="active">EN</button>
+    </div>
+    <a class="btn btn-top" href="/" data-i18n="backHome">Kembali</a>
+  </div>
+</header>
+<main>
+  <!-- BETA FORM -->
+  <section class="join" id="join" data-bubble="join">
+    <div class="join-head">
+      <h2 data-i18n="joinH2">Daftar <span class="a">beta tester.</span></h2>
+      <p data-i18n="joinP">Upload satu video, auto-post ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels, lengkap dengan penjadwalan. Isi form ini, kami email kamu begitu gelombangmu dibuka.</p>
+    </div>
 
-/* refined public UI */
-body{background:#100f0a;background-image:radial-gradient(900px 480px at 50% -10%,rgba(255,213,0,.07),transparent 60%);color:#f5efe0}
-.card{background:#17150f;border:1px solid #2c281b;border-radius:24px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
-.desc{background:transparent;border:0;border-top:1px solid #2c281b;border-radius:0}
-.btn{border:0;border-radius:14px;box-shadow:0 10px 28px rgba(255,213,0,.16);font-weight:700;transition:transform .15s,box-shadow .15s,background .15s}
-.btn:hover{background:#ffe14d;box-shadow:0 12px 32px rgba(255,213,0,.22)}
-.btn:active{transform:translateY(1px);box-shadow:0 6px 18px rgba(255,213,0,.14)}
-h1 .hl{background:transparent;color:#ffd500;border:0;padding:0;transform:none}
-.lang{border:1px solid #2c281b;box-shadow:0 8px 24px rgba(0,0,0,.35);background:#17150f}
-.lang button{background:transparent;color:#b8ae94}
-.lang button.on{background:#ffd500;color:#111}
-.flow li::before{background:transparent;color:#ffd500;border:1px solid #4a422a}
-input[type=email],input[type=tel],select,textarea{border:1px solid #35301f;border-radius:12px;background:#100f0a;outline:none;transition:border-color .15s,box-shadow .15s}
-input:focus,select:focus,textarea:focus{border-color:#ffd500;box-shadow:0 0 0 3px rgba(255,213,0,.15)}
-.checks label,.consent{background:#1a1810;border:1px solid #2c281b;border-radius:12px}
-.msg{border:1px solid #2c281b;border-radius:12px}
-h2{background:transparent;color:#ffd500;border:0;box-shadow:none;padding:0;font-size:17px;letter-spacing:-.01em}
-.logo img{border:0;box-shadow:none}
-.logo b span{background:transparent;color:#ffd500;border:0;padding:0}
-.badge{background:transparent;color:#ffd500;border:1px solid #4a422a;box-shadow:none}
-a{color:#ffd500}
-footer{color:#8f866e}
-</style></head><body>
-<div class="wrap"><div class="lang"><button type="button" data-lang-btn="en" class="on">EN</button><button type="button" data-lang-btn="id">ID</button></div><div class="card">
-<p><a href="/"><span data-en="← Back" data-id="← Kembali">← Back</span></a></p>
-<h1>Join Beta Tester</h1>
-<p class="lead"><span data-en="Upload one video, auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling. Fill this in and we will email you when your wave opens." data-id="Upload satu video, auto-post ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels, dengan jadwal. Isi form ini, kami hubungi lewat email kalau gelombangmu dibuka.">Upload one video, auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling. Fill this in and we will email you when your wave opens.</span></p>
-<div id="msg" class="msg"></div>
-<form id="f">
-<div class="field"><label for="email"><span data-en="Active email *" data-id="Email aktif *">Active email *</span></label><input id="email" type="email" required placeholder="nama@email.com" autocomplete="email"></div>
-<div class="field"><label for="whatsapp">WhatsApp *</label><input id="whatsapp" type="tel" required placeholder="08xxxxxxxxxx" autocomplete="tel"></div>
-<div class="field"><label for="niche"><span data-en="Main content niche *" data-id="Niche konten utama *">Main content niche *</span></label><select id="niche" required><option value="" data-en="Choose niche…" data-id="Pilih niche…">Choose niche…</option><option value="Podcast">Podcast</option><option value="Streaming / Game">Streaming / Game</option><option value="Motion / Iklan" data-en="Motion / Ads" data-id="Motion / Iklan">Motion / Ads</option><option value="Edukasi" data-en="Education" data-id="Edukasi">Education</option><option value="Klip Konten" data-en="Content Clips" data-id="Klip Konten">Content Clips</option></select></div>
-<div class="field"><label><span data-en="Platforms you use *" data-id="Platform yang dipakai *">Platforms you use *</span></label><div class="checks" id="platform">
-<label><input type="checkbox" value="YouTube Shorts">YouTube Shorts</label>
-<label><input type="checkbox" value="TikTok">TikTok</label>
-<label><input type="checkbox" value="Instagram Reels">Instagram Reels</label>
-<label><input type="checkbox" value="Facebook Reels">Facebook Reels</label></div></div>
-<div class="field"><label for="videoPerMinggu"><span data-en="How many videos do you upload per week? *" data-id="Berapa video yang diupload per minggu? *">How many videos do you upload per week? *</span></label><select id="videoPerMinggu" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option>1-3</option><option>4-7</option><option>8-14</option><option>15+</option></select></div>
-<div class="field"><label for="masalah"><span data-en="Biggest problem when posting now *" data-id="Masalah terbesar saat posting sekarang *">Biggest problem when posting now *</span></label><textarea id="masalah" required placeholder="E.g. tired of uploading manually to 4 platforms one by one…" data-ph-en="E.g. tired of uploading manually to 4 platforms one by one…" data-ph-id="Mis. capek upload manual ke 4 platform satu-satu…"></textarea></div>
-<div class="field"><label><span data-en="Features you need most *" data-id="Fitur yang paling dibutuhkan *">Features you need most *</span></label><div class="checks" id="fitur">
-<label><input type="checkbox" value="Auto-post ke 4 platform"><span data-en="Auto-post to 4 platforms" data-id="Auto-post ke 4 platform">Auto-post to 4 platforms</span></label>
-<label><input type="checkbox" value="Scheduler / antrean"><span data-en="Scheduler / queue" data-id="Scheduler / antrean">Scheduler / queue</span></label>
-<label><input type="checkbox" value="Analytics">Analytics</label>
-<label><input type="checkbox" value="Auto Post Multiple Akun"><span data-en="Auto-post multiple accounts" data-id="Auto Post Multiple Akun">Auto-post multiple accounts</span></label>
-<label><input type="checkbox" value="Lainnya"><span data-en="Other" data-id="Lainnya">Other</span></label></div></div>
-<div class="field"><label for="laporBug"><span data-en="Willing to report bugs + send screenshots / screen recordings? *" data-id="Bersedia lapor bug + kirim screenshot / screen record? *">Willing to report bugs + send screenshots / screen recordings? *</span></label><select id="laporBug" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option value="Ya" data-en="Yes" data-id="Ya">Yes</option><option value="Tidak" data-en="No" data-id="Tidak">No</option></select></div>
-<div class="field"><label for="feedback"><span data-en="Willing to fill in short feedback if needed *" data-id="Bersedia isi feedback singkat jika dibutuhkan *">Willing to fill in short feedback if needed *</span></label><select id="feedback" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option value="Ya" data-en="Yes" data-id="Ya">Yes</option><option value="Tidak" data-en="No" data-id="Tidak">No</option></select></div>
-<div class="field"><label for="grup"><span data-en="Willing to join the tester group? *" data-id="Bersedia gabung grup tester? *">Willing to join the tester group? *</span></label><select id="grup" required><option value="" data-en="Choose…" data-id="Pilih…">Choose…</option><option value="Ya" data-en="Yes" data-id="Ya">Yes</option><option value="Tidak" data-en="No" data-id="Tidak">No</option></select></div>
-<div class="field"><label class="consent"><input type="checkbox" id="persetujuan" required><span><span data-en="I understand this is a beta version, there may be bugs and features may change, and I agree to be contacted for follow-up *" data-id="Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up *">I understand this is a beta version, there may be bugs and features may change, and I agree to be contacted for follow-up *</span></span></label></div>
-<button class="btn" id="submit" type="submit">Join Beta Tester</button>
-</form>
-</div>
-<footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br><span data-en="Contact:" data-id="Kontak:">Contact:</span> <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
-</div>
-<script src="/maintenance.js" defer></script></body></html>
+    <form class="beta-form" id="betaForm">
+      <div class="form-row">
+        <div class="field">
+          <label for="f-email"><span data-i18n="fEmail">Email aktif</span> <span class="req">*</span></label>
+          <input id="f-email" name="email" type="email" required autocomplete="email" placeholder="nama@email.com">
+        </div>
+        <div class="field">
+          <label for="f-wa">WhatsApp <span class="req">*</span></label>
+          <input id="f-wa" name="whatsapp" type="tel" required autocomplete="tel" placeholder="08xxxxxxxxxx">
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="field">
+          <label for="f-niche"><span data-i18n="fNiche">Niche konten utama</span> <span class="req">*</span></label>
+          <select id="f-niche" name="niche" required>
+            <option value="" data-i18n="chooseNiche">Pilih niche…</option>
+            <option value="Podcast">Podcast</option>
+            <option value="Streaming / Game" data-i18n="nicheStream">Streaming / Game</option>
+            <option value="Motion / Ads" data-i18n="nicheMotion">Motion / Iklan</option>
+            <option value="Education" data-i18n="nicheEdu">Edukasi</option>
+            <option value="Content Clips" data-i18n="nicheClips">Klip Konten</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="f-videos"><span data-i18n="fVideos">Berapa video yang kamu upload per minggu?</span> <span class="req">*</span></label>
+          <select id="f-videos" name="videosPerWeek" required>
+            <option value="" data-i18n="choose">Pilih…</option>
+            <option value="1-3">1–3</option>
+            <option value="4-7">4–7</option>
+            <option value="8-14">8–14</option>
+            <option value="15+">15+</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="lab"><span data-i18n="fPlatforms">Platform yang kamu pakai</span> <span class="req">*</span></span>
+        <div class="chip-grid">
+          <label class="check-chip"><input type="checkbox" name="platform" value="YouTube Shorts">YouTube Shorts</label>
+          <label class="check-chip"><input type="checkbox" name="platform" value="TikTok">TikTok</label>
+          <label class="check-chip"><input type="checkbox" name="platform" value="Instagram Reels">Instagram Reels</label>
+          <label class="check-chip"><input type="checkbox" name="platform" value="Facebook Reels">Facebook Reels</label>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="f-problem"><span data-i18n="fProblem">Masalah terbesar saat posting sekarang</span> <span class="req">*</span></label>
+        <textarea id="f-problem" name="problem" required rows="3"
+          data-ph-id="Mis. capek upload manual ke 4 platform satu-satu…"
+          data-ph-en="E.g. tired of uploading manually to 4 platforms one by one…"
+          placeholder="Mis. capek upload manual ke 4 platform satu-satu…"></textarea>
+      </div>
+
+      <div class="field">
+        <span class="lab"><span data-i18n="fFeatures">Fitur yang paling kamu butuhkan</span> <span class="req">*</span></span>
+        <div class="chip-wrap">
+          <label class="check-chip"><input type="checkbox" name="feature" value="Auto-post ke 4 platform"><span data-i18n="feat1">Auto-post ke 4 platform</span></label>
+          <label class="check-chip"><input type="checkbox" name="feature" value="Scheduler / antrean"><span data-i18n="feat2">Scheduler / antrean</span></label>
+          <label class="check-chip"><input type="checkbox" name="feature" value="Analytics">Analytics</label>
+          <label class="check-chip"><input type="checkbox" name="feature" value="Auto Post Multiple Akun"><span data-i18n="feat4">Auto-post banyak akun</span></label>
+          <label class="check-chip"><input type="checkbox" name="feature" value="Lainnya"><span data-i18n="feat5">Lainnya</span></label>
+        </div>
+      </div>
+
+      <div>
+        <div class="ask-row">
+          <p><span data-i18n="fBug">Bersedia lapor bug + kirim screenshot / screen recording?</span> <span class="req">*</span></p>
+          <div class="seg" role="radiogroup">
+            <label><input type="radio" name="reportBugs" value="yes" required><span data-i18n="yes">Ya</span></label>
+            <label><input type="radio" name="reportBugs" value="no"><span data-i18n="no">Tidak</span></label>
+          </div>
+        </div>
+        <div class="ask-row">
+          <p><span data-i18n="fFeedback">Bersedia isi feedback singkat kalau dibutuhkan?</span> <span class="req">*</span></p>
+          <div class="seg" role="radiogroup">
+            <label><input type="radio" name="feedback" value="yes" required><span data-i18n="yes">Ya</span></label>
+            <label><input type="radio" name="feedback" value="no"><span data-i18n="no">Tidak</span></label>
+          </div>
+        </div>
+        <div class="ask-row">
+          <p><span data-i18n="fGroup">Bersedia gabung grup tester?</span> <span class="req">*</span></p>
+          <div class="seg" role="radiogroup">
+            <label><input type="radio" name="joinGroup" value="yes" required><span data-i18n="yes">Ya</span></label>
+            <label><input type="radio" name="joinGroup" value="no"><span data-i18n="no">Tidak</span></label>
+          </div>
+        </div>
+      </div>
+
+      <label class="consent">
+        <input type="checkbox" name="consent" required>
+        <span><span data-i18n="fConsent">Saya paham ini versi beta, mungkin ada bug dan fitur bisa berubah, dan saya setuju dihubungi untuk tindak lanjut.</span> <span class="req">*</span></span>
+      </label>
+
+      <button type="submit" class="btn beta-submit" data-i18n="ctaHero">Join Beta Tester</button>
+      <p class="form-status" id="formStatus" aria-live="polite"></p>
+    </form>
+  </section>
+
+</main>
+<footer class="join-footer">
+  <span>© 2026 UploadIn</span>
+  <span><a href="/privacy-policy">Privacy Policy</a> &nbsp;·&nbsp; <a href="/terms-of-service">Terms of Service</a> &nbsp;·&nbsp; <a href="mailto:support@uploadin.id">support@uploadin.id</a></span>
+</footer>
+<script src="/join.js"></script>
+</body>
+</html>

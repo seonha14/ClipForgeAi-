@@ -12,7 +12,7 @@
       stmtP:"Hubungkan akunmu sekali saja. Setelah itu, satu kali upload cukup untuk semua platform tujuanmu.",
       flowH2:'Lihat alurnya, <span class="a">18 detik.</span>',
       flowP:"Dari satu upload sampai tayang di empat platform. Begini jalannya.",
-      flowTag:"Alur UploadIn", schedBadge:"19.00 · terjadwal",
+      backHome:"Kembali", flowTag:"Alur UploadIn", flowPlaySound:"Putar dengan suara", schedBadge:"19.00 · terjadwal",
       cap1:"Hubungkan akunmu sekali saja.", cap2:"Upload satu video.",
       cap3:"Pilih mau tayang di mana saja.",
       cap4:"UploadIn postingkan — langsung atau terjadwal.",
@@ -79,7 +79,7 @@
       stmtP:"Connect your accounts once. After that, a single upload is enough for every platform you choose.",
       flowH2:'Watch the flow, <span class="a">18 seconds.</span>',
       flowP:"From one upload to live on four platforms. Here is how it runs.",
-      flowTag:"UploadIn flow", schedBadge:"19.00 · scheduled",
+      backHome:"Back", flowTag:"UploadIn flow", flowPlaySound:"Play with sound", schedBadge:"19.00 · scheduled",
       cap1:"Connect your accounts once.", cap2:"Upload one video.",
       cap3:"Choose where it should go.",
       cap4:"UploadIn posts it — now or on schedule.",
@@ -305,26 +305,43 @@
     var sec = Math.floor(t);
     stageTime.textContent = "0:" + (sec < 10 ? "0" : "") + sec + " / 0:18";
   }
+  var flowOverlay = document.getElementById("flowOverlay");
+  function setPlayUI(){
+    playIcon.textContent = flowVideo.paused ? "\u25B6" : "\u275A\u275A";
+    playBtn.setAttribute("aria-label", flowVideo.paused ? "Play" : "Pause");
+  }
+  function tryPlay(){
+    var p = flowVideo.play();
+    if (p && p.catch){ p.catch(function(){ flowOverlay.hidden = false; setPlayUI(); }); }
+  }
   flowVideo.addEventListener("timeupdate", function(){ flowRender(flowVideo.currentTime || 0); });
+  flowVideo.addEventListener("play", function(){ flowOverlay.hidden = true; flowPlaying = true; setPlayUI(); });
+  flowVideo.addEventListener("pause", function(){ setPlayUI(); });
   flowRender(0);
   if (reduced){
     flowVideo.removeAttribute("autoplay");
     flowVideo.pause();
     flowPlaying = false;
-    playIcon.textContent = "\u25B6";
-    playBtn.setAttribute("aria-label", "Play");
+    flowOverlay.hidden = false;
+    setPlayUI();
   } else if ("IntersectionObserver" in window){
     new IntersectionObserver(function(entries){
       flowVisible = entries[0].isIntersecting;
-      if (flowVisible && flowPlaying){ flowVideo.play().catch(function(){}); }
-      else { flowVideo.pause(); }
+      if (flowVisible && flowPlaying){ tryPlay(); }
+      else if (!flowVisible){ flowVideo.pause(); }
     }, { threshold: 0.35 }).observe(stage);
+  } else {
+    tryPlay();
   }
+  flowOverlay.addEventListener("click", function(){
+    flowPlaying = true;
+    flowOverlay.hidden = true;
+    tryPlay();
+  });
   playBtn.addEventListener("click", function(){
-    flowPlaying = !flowPlaying;
-    if (flowPlaying){ flowVideo.play().catch(function(){}); } else { flowVideo.pause(); }
-    playIcon.textContent = flowPlaying ? "\u275A\u275A" : "\u25B6";
-    playBtn.setAttribute("aria-label", flowPlaying ? "Pause" : "Play");
+    if (flowVideo.paused){ flowPlaying = true; flowOverlay.hidden = true; tryPlay(); }
+    else { flowPlaying = false; flowVideo.pause(); }
+    setPlayUI();
   });
 
   /* ---------- faq ---------- */
@@ -384,64 +401,6 @@
     }, { rootMargin: "-38% 0px -38% 0px" });
     document.querySelectorAll("[data-bubble]").forEach(function(s){ io.observe(s); });
   }
-
-  /* ---------- beta form: POST /api/beta-join (forwards to Google Form) ---------- */
-  var CONSENT = "Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up";
-  document.getElementById("betaForm").addEventListener("submit", function(e){
-    e.preventDefault();
-    var form = e.target;
-    var status = document.getElementById("formStatus");
-    var btn = form.querySelector(".beta-submit");
-    function checked(name){
-      return Array.prototype.map.call(
-        form.querySelectorAll('input[name="' + name + '"]:checked'),
-        function(i){ return i.value; });
-    }
-    function radio(name){
-      var el = form.querySelector('input[name="' + name + '"]:checked');
-      return el ? (el.value === "yes" ? "Ya" : "Tidak") : "";
-    }
-    var platform = checked("platform"), fitur = checked("feature");
-    function fail(msgId, msgEn){
-      status.className = "form-status err";
-      status.textContent = lang === "id" ? msgId : msgEn;
-    }
-    if (!platform.length) return fail("Pilih minimal satu platform ya.", "Pick at least one platform.");
-    if (!fitur.length) return fail("Pilih minimal satu fitur yang kamu butuhkan.", "Pick at least one feature you need.");
-    var payload = {
-      email: form.email.value.trim(),
-      whatsapp: form.whatsapp.value.trim(),
-      niche: form.niche.value,
-      platform: platform,
-      videoPerMinggu: form.videosPerWeek.value,
-      masalah: form.problem.value.trim(),
-      fitur: fitur,
-      laporBug: radio("reportBugs"),
-      feedback: radio("feedback"),
-      grup: radio("joinGroup"),
-      persetujuan: CONSENT
-    };
-    btn.disabled = true;
-    status.className = "form-status";
-    status.textContent = lang === "id" ? "Mengirim…" : "Sending…";
-    fetch("/api/beta-join", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    }).then(function(r){
-      return r.json().catch(function(){ return {}; }).then(function(data){
-        if (!r.ok) throw new Error(data.error || "failed");
-        status.className = "form-status ok";
-        status.textContent = data.already
-          ? (lang === "id" ? "Email ini sudah terdaftar. Kami email saat gelombangmu dibuka." : "This email is already registered. We will email you when your wave opens.")
-          : (lang === "id" ? "Terdaftar. Kami email kamu begitu gelombangmu dibuka." : "You are in. We will email you when your wave opens.");
-        form.reset();
-      });
-    }).catch(function(){
-      fail("Gagal mengirim. Coba lagi, atau email support@uploadin.id.",
-           "Could not send. Try again, or email support@uploadin.id.");
-    }).then(function(){ btn.disabled = false; });
-  });
 
   var savedLang = "en";
   try { savedLang = localStorage.getItem("uploadin-lang") || "en"; } catch (e) {}

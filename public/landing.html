@@ -45,7 +45,7 @@
       <button type="button" data-lang="id">ID</button>
       <button type="button" data-lang="en" class="active">EN</button>
     </div>
-    <a class="btn btn-top" href="#join" data-i18n="ctaTop">Join Beta Tester</a>
+    <a class="btn btn-top" href="/join" data-i18n="ctaTop">Join Beta Tester</a>
     <button class="menu-dot" type="button" aria-label="Menu" id="menuBtn"><i></i></button>
   </div>
 </header>
@@ -56,7 +56,7 @@
     <h1 data-i18n="heroH1">Satu video. <span class="a">Empat platform.</span> Tanpa upload <span class="hl">ulang-ulang.</span></h1>
     <div id="binary" aria-hidden="true"></div>
     <p data-i18n="heroP">UploadIn memposting videomu ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels — langsung, atau sesuai jadwal yang kamu atur.</p>
-    <a class="btn" href="#join" data-i18n="ctaHero">Join Beta Tester</a>
+    <a class="btn" href="/join" data-i18n="ctaHero">Join Beta Tester</a>
   </section>
 
   <!-- STATEMENT -->
@@ -73,13 +73,14 @@
   </section>
 
   <!-- FLOW STAGE: slot animasi video alur UploadIn -->
-  <section class="flow" data-bubble="flow">
+  <section class="flow" id="flow" data-bubble="flow">
     <h2 data-i18n="flowH2">Lihat alurnya, <span class="a">18 detik.</span></h2>
     <p data-i18n="flowP">Dari satu upload sampai tayang di empat platform. Begini jalannya.</p>
 
     <div class="stage" id="stage">
       <div class="stage-tag"><i></i><span data-i18n="flowTag">Alur UploadIn</span></div>
-      <video class="stage-video" id="flowVideo" src="/flow-motion.mp4" poster="/flow-poster.jpg" autoplay muted loop playsinline preload="metadata" aria-label="UploadIn flow"></video>
+      <video class="stage-video" id="flowVideo" src="/flow-motion.mp4" poster="/flow-poster.jpg" autoplay loop playsinline controls preload="metadata" aria-label="UploadIn flow"></video>
+      <button type="button" class="stage-play-overlay" id="flowOverlay" hidden aria-label="Play with sound"><span class="overlay-btn">&#9654;</span><span data-i18n="flowPlaySound">Putar dengan suara</span></button>
 
       <div class="stage-cap" id="stageCap">
         <span class="active" data-i18n="cap1">Hubungkan akunmu sekali saja.</span>
@@ -113,19 +114,19 @@
             <div class="kicker" data-i18n="f1k">Capek upload satu-satu?</div>
             <h3 data-i18n="f1h">Upload Sekali, Posting ke Mana-mana</h3>
             <p data-i18n="f1p">Pilih videomu, centang mau posting ke mana saja, selesai. UploadIn yang mengantar ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels.</p>
-            <a class="how" href="#join"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
+            <a class="how" href="#flow"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
           </article>
           <article class="feat-slide">
             <div class="kicker" data-i18n="f2k">Jam posting beda-beda?</div>
             <h3 data-i18n="f2h">Jadwalkan, Biar UploadIn yang Jalan</h3>
             <p data-i18n="f2p">Atur jadwal tayang untuk tiap akun. Kamu bisa tidur, kerja, atau ngopi — videomu tetap tayang di jam yang kamu mau.</p>
-            <a class="how" href="#join"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
+            <a class="how" href="#flow"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
           </article>
           <article class="feat-slide">
             <div class="kicker" data-i18n="f3k">Nggak tahu mana yang jalan?</div>
             <h3 data-i18n="f3h">Pantau Semua dari Satu Dashboard</h3>
             <p data-i18n="f3p">Status tiap postingan dan statistik channel-mu terkumpul di satu tempat. Nggak perlu buka empat aplikasi buat cek satu video.</p>
-            <a class="how" href="#join"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
+            <a class="how" href="#flow"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
           </article>
           <div class="dots" id="dots">
             <button type="button" class="active" aria-label="Fitur 1"><i></i></button>
@@ -231,112 +232,6 @@
     </div>
   </section>
 
-  <!-- BETA FORM -->
-  <section class="join" id="join" data-bubble="join">
-    <div class="join-head">
-      <h2 data-i18n="joinH2">Daftar <span class="a">beta tester.</span></h2>
-      <p data-i18n="joinP">Upload satu video, auto-post ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels, lengkap dengan penjadwalan. Isi form ini, kami email kamu begitu gelombangmu dibuka.</p>
-    </div>
-
-    <form class="beta-form" id="betaForm">
-      <div class="form-row">
-        <div class="field">
-          <label for="f-email"><span data-i18n="fEmail">Email aktif</span> <span class="req">*</span></label>
-          <input id="f-email" name="email" type="email" required autocomplete="email" placeholder="nama@email.com">
-        </div>
-        <div class="field">
-          <label for="f-wa">WhatsApp <span class="req">*</span></label>
-          <input id="f-wa" name="whatsapp" type="tel" required autocomplete="tel" placeholder="08xxxxxxxxxx">
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div class="field">
-          <label for="f-niche"><span data-i18n="fNiche">Niche konten utama</span> <span class="req">*</span></label>
-          <select id="f-niche" name="niche" required>
-            <option value="" data-i18n="chooseNiche">Pilih niche…</option>
-            <option value="Podcast">Podcast</option>
-            <option value="Streaming / Game" data-i18n="nicheStream">Streaming / Game</option>
-            <option value="Motion / Ads" data-i18n="nicheMotion">Motion / Iklan</option>
-            <option value="Education" data-i18n="nicheEdu">Edukasi</option>
-            <option value="Content Clips" data-i18n="nicheClips">Klip Konten</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="f-videos"><span data-i18n="fVideos">Berapa video yang kamu upload per minggu?</span> <span class="req">*</span></label>
-          <select id="f-videos" name="videosPerWeek" required>
-            <option value="" data-i18n="choose">Pilih…</option>
-            <option value="1-3">1–3</option>
-            <option value="4-7">4–7</option>
-            <option value="8-14">8–14</option>
-            <option value="15+">15+</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="field">
-        <span class="lab"><span data-i18n="fPlatforms">Platform yang kamu pakai</span> <span class="req">*</span></span>
-        <div class="chip-grid">
-          <label class="check-chip"><input type="checkbox" name="platform" value="YouTube Shorts">YouTube Shorts</label>
-          <label class="check-chip"><input type="checkbox" name="platform" value="TikTok">TikTok</label>
-          <label class="check-chip"><input type="checkbox" name="platform" value="Instagram Reels">Instagram Reels</label>
-          <label class="check-chip"><input type="checkbox" name="platform" value="Facebook Reels">Facebook Reels</label>
-        </div>
-      </div>
-
-      <div class="field">
-        <label for="f-problem"><span data-i18n="fProblem">Masalah terbesar saat posting sekarang</span> <span class="req">*</span></label>
-        <textarea id="f-problem" name="problem" required rows="3"
-          data-ph-id="Mis. capek upload manual ke 4 platform satu-satu…"
-          data-ph-en="E.g. tired of uploading manually to 4 platforms one by one…"
-          placeholder="Mis. capek upload manual ke 4 platform satu-satu…"></textarea>
-      </div>
-
-      <div class="field">
-        <span class="lab"><span data-i18n="fFeatures">Fitur yang paling kamu butuhkan</span> <span class="req">*</span></span>
-        <div class="chip-wrap">
-          <label class="check-chip"><input type="checkbox" name="feature" value="Auto-post ke 4 platform"><span data-i18n="feat1">Auto-post ke 4 platform</span></label>
-          <label class="check-chip"><input type="checkbox" name="feature" value="Scheduler / antrean"><span data-i18n="feat2">Scheduler / antrean</span></label>
-          <label class="check-chip"><input type="checkbox" name="feature" value="Analytics">Analytics</label>
-          <label class="check-chip"><input type="checkbox" name="feature" value="Auto Post Multiple Akun"><span data-i18n="feat4">Auto-post banyak akun</span></label>
-          <label class="check-chip"><input type="checkbox" name="feature" value="Lainnya"><span data-i18n="feat5">Lainnya</span></label>
-        </div>
-      </div>
-
-      <div>
-        <div class="ask-row">
-          <p><span data-i18n="fBug">Bersedia lapor bug + kirim screenshot / screen recording?</span> <span class="req">*</span></p>
-          <div class="seg" role="radiogroup">
-            <label><input type="radio" name="reportBugs" value="yes" required><span data-i18n="yes">Ya</span></label>
-            <label><input type="radio" name="reportBugs" value="no"><span data-i18n="no">Tidak</span></label>
-          </div>
-        </div>
-        <div class="ask-row">
-          <p><span data-i18n="fFeedback">Bersedia isi feedback singkat kalau dibutuhkan?</span> <span class="req">*</span></p>
-          <div class="seg" role="radiogroup">
-            <label><input type="radio" name="feedback" value="yes" required><span data-i18n="yes">Ya</span></label>
-            <label><input type="radio" name="feedback" value="no"><span data-i18n="no">Tidak</span></label>
-          </div>
-        </div>
-        <div class="ask-row">
-          <p><span data-i18n="fGroup">Bersedia gabung grup tester?</span> <span class="req">*</span></p>
-          <div class="seg" role="radiogroup">
-            <label><input type="radio" name="joinGroup" value="yes" required><span data-i18n="yes">Ya</span></label>
-            <label><input type="radio" name="joinGroup" value="no"><span data-i18n="no">Tidak</span></label>
-          </div>
-        </div>
-      </div>
-
-      <label class="consent">
-        <input type="checkbox" name="consent" required>
-        <span><span data-i18n="fConsent">Saya paham ini versi beta, mungkin ada bug dan fitur bisa berubah, dan saya setuju dihubungi untuk tindak lanjut.</span> <span class="req">*</span></span>
-      </label>
-
-      <button type="submit" class="btn beta-submit" data-i18n="ctaHero">Join Beta Tester</button>
-      <p class="form-status" id="formStatus" aria-live="polite"></p>
-    </form>
-  </section>
-
   <!-- FINAL CTA -->
   <section class="final" data-bubble="final">
     <div class="final-card">
@@ -347,13 +242,13 @@
       <h2 data-i18n="finalH2">Upload sekali.<br>Biar <span class="y">UploadIn</span> yang posting.</h2>
       <p class="sub" data-i18n="finalP">Daftar jadi beta tester gelombang pertama. Kami email kamu begitu giliranmu dibuka.</p>
       <div class="final-actions">
-        <a class="btn btn-light" href="#join" data-i18n="ctaHero">Join Beta Tester</a>
+        <a class="btn btn-light" href="/join" data-i18n="ctaHero">Join Beta Tester</a>
         <a class="or-mail" href="mailto:support@uploadin.id" data-i18n="orMail">atau email kami</a>
       </div>
     </div>
     <footer>
       <span>© 2026 UploadIn</span>
-      <span><a href="/privacy-policy">Privacy Policy</a> &nbsp;·&nbsp; <a href="/terms-of-service">Terms of Service</a> &nbsp;·&nbsp; <a href="mailto:support@uploadin.id">support@uploadin.id</a> &nbsp;·&nbsp; <a href="#join" data-i18n="ctaTop">Join Beta Tester</a></span>
+      <span><a href="/privacy-policy">Privacy Policy</a> &nbsp;·&nbsp; <a href="/terms-of-service">Terms of Service</a> &nbsp;·&nbsp; <a href="mailto:support@uploadin.id">support@uploadin.id</a> &nbsp;·&nbsp; <a href="/join" data-i18n="ctaTop">Join Beta Tester</a></span>
     </footer>
   </section>
 </main>
