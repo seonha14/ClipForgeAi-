@@ -7,13 +7,13 @@
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff7e0;background-image:radial-gradient(#e8d9a8 1.2px,transparent 1.2px);background-size:22px 22px;color:#111}
 .wrap{max-width:640px;margin:0 auto;padding:28px 18px 48px}
-.badge{display:inline-block;background:#ffd500;border:3px solid #111;border-radius:999px;padding:6px 14px;font-weight:800;box-shadow:4px 4px 0 #111;font-size:14px}
 .card{background:#fffdf4;border:3px solid #111;border-radius:20px;box-shadow:8px 8px 0 #111;padding:28px 24px;margin-top:20px;text-align:center}
 .logo{width:64px;height:64px;border:3px solid #111;border-radius:16px;box-shadow:4px 4px 0 #111}
 h1{font-size:clamp(28px,7vw,42px);line-height:1.1;margin:16px 0 8px}
 h1 .hl{background:#ffd500;padding:0 8px;border:3px solid #111;border-radius:10px;display:inline-block;transform:rotate(-1deg)}
 p{line-height:1.6;font-size:16px}
 .desc{text-align:left;background:#fff3c4;border:3px solid #111;border-radius:14px;padding:16px 18px;margin:20px 0}
+.flow{margin:10px 0 0;padding-left:22px;line-height:1.7}.flow li{margin:4px 0}.fine{font-size:12px;color:#555;margin-top:10px}
 .btn{display:block;background:#ffd500;color:#111;text-decoration:none;font-weight:900;font-size:20px;padding:18px;border:3px solid #111;border-radius:16px;box-shadow:6px 6px 0 #111;transition:transform .1s,box-shadow .1s}
 .btn:active{transform:translate(4px,4px);box-shadow:2px 2px 0 #111}
 .sub{font-size:14px;color:#444;margin-top:14px}
@@ -35,7 +35,6 @@ footer{text-align:center;margin-top:24px;font-size:14px}
 .cat .z{animation:zz 2.4s ease-in-out infinite}
 .lang{position:absolute;top:18px;right:18px;display:flex;border:3px solid #111;border-radius:999px;overflow:hidden;box-shadow:4px 4px 0 #111;background:#fff}.lang button{border:0;background:#fff;font-weight:900;padding:8px 14px;cursor:pointer;font-family:inherit}.lang button.on{background:#ffd500}.wrap{position:relative}</style></head><body>
 <div class="wrap"><div class="lang"><button id="en" class="on" onclick="setLang('en')">EN</button><button id="id" onclick="setLang('id')">ID</button></div>
-<div style="text-align:center"><span class="badge" data-en="Under Maintenance · Coming Soon" data-id="Sedang Maintenance · Segera Hadir">Under Maintenance · Coming Soon</span></div>
 <div class="card">
 <img class="logo" src="/icons/apple-touch-icon.png" alt="UploadIn">
 <svg class="cat" viewBox="0 0 320 210" role="img" aria-label="Cat repairing the UploadIn machine">
@@ -71,17 +70,25 @@ footer{text-align:center;margin-top:24px;font-size:14px}
 <h1><span data-en="UploadIn is under" data-id="UploadIn lagi">UploadIn is under</span> <span class="hl">maintenance</span> </h1>
 <p data-en="Our cat is fixing the machine. We will be back soon — join the first beta tester wave while you wait." data-id="Kucing kami lagi benerin mesinnya. Sebentar lagi balik — sambil nunggu, daftar jadi beta tester gelombang pertama.">Our cat is fixing the machine. We will be back soon — join the first beta tester wave while you wait.</p>
 <div class="desc">
-<p data-en="Upload one video. Auto-post to TikTok, YouTube Shorts, Instagram and Facebook Reels — scheduled per account." data-id="Upload satu video. Auto-post ke TikTok, YouTube Shorts, Instagram dan Facebook Reels — terjadwal per akun.">Upload one video. Auto-post to TikTok, YouTube Shorts, Instagram and Facebook Reels — scheduled per account.</p>
-<p data-en="Google/YouTube data is used only to publish to your own channel and show its statistics." data-id="Data Google/YouTube hanya dipakai untuk publish ke channel kamu dan menampilkan statistiknya.">Google/YouTube data is used only to publish to your own channel and show its statistics.</p>
+<p data-en="UploadIn is a simple tool for posting videos. Upload one video, and UploadIn posts it for you to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels." data-id="UploadIn adalah alat sederhana buat posting video. Upload satu video, UploadIn yang postingkan ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels.">UploadIn is a simple tool for posting videos. Upload one video, and UploadIn posts it for you to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels.</p>
+<ol class="flow">
+<li data-en="Connect your accounts once." data-id="Hubungkan akunmu sekali saja.">Connect your accounts once.</li>
+<li data-en="Upload your video." data-id="Upload videomu.">Upload your video.</li>
+<li data-en="Choose where it should go." data-id="Pilih mau posting ke mana saja.">Choose where it should go.</li>
+<li data-en="UploadIn posts it for you, right away or on a schedule you set." data-id="UploadIn postingkan untukmu, langsung atau sesuai jadwal yang kamu atur.">UploadIn posts it for you, right away or on a schedule you set.</li>
+</ol>
 </div>
 <a class="btn" href="/join">Join Beta Tester</a>
 <p class="sub" data-en="Already signed up? Check your status via the email you registered with — we will contact you there when your wave opens. Have an invite code? Enter it in the form for priority." data-id="Sudah daftar? Cek status lewat email yang kamu pakai saat daftar — kami hubungi lewat email itu kalau gelombangmu dibuka. Punya invite code? Masukkan di form biar prioritas.">Already signed up? Check your status via the email you registered with — we will contact you there when your wave opens. Have an invite code? Enter it in the form for priority.</p>
 </div>
-<footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br><span data-en="Contact:" data-id="Kontak:">Contact:</span> <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
+<footer><p class="fine" data-en="UploadIn posts videos to your own TikTok, YouTube, Instagram and Facebook accounts and shows your account statistics in your dashboard." data-id="UploadIn memposting video ke akun TikTok, YouTube, Instagram dan Facebook milikmu sendiri dan menampilkan statistik akunmu di dashboard.">UploadIn posts videos to your own TikTok, YouTube, Instagram and Facebook accounts and shows your account statistics in your dashboard.</p><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br><span data-en="Contact:" data-id="Kontak:">Contact:</span> <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
 </div><script>
-function setLang(l){document.documentElement.lang=l;localStorage.setItem('uploadin-lang',l);
-document.querySelectorAll('[data-en]').forEach(e=>e.textContent=e.dataset[l]);
-document.querySelectorAll('[data-ph-en]').forEach(e=>e.placeholder=e.dataset['ph'+(l==='en'?'En':'Id')]);
-en.classList.toggle('on',l==='en');id.classList.toggle('on',l==='id');}
-setLang(localStorage.getItem('uploadin-lang')||'en');
+var LANG='en';
+function setLang(l){LANG=(l==='id')?'id':'en';document.documentElement.lang=LANG;
+try{localStorage.setItem('uploadin-lang',LANG)}catch(e){}
+document.querySelectorAll('[data-en]').forEach(function(e){var v=e.getAttribute('data-'+LANG);if(v!==null)e.textContent=v;});
+document.querySelectorAll('[data-ph-en]').forEach(function(e){e.placeholder=e.getAttribute('data-ph-'+LANG)||'';});
+var be=document.getElementById('en'),bi=document.getElementById('id');
+if(be)be.classList.toggle('on',LANG==='en');if(bi)bi.classList.toggle('on',LANG==='id');}
+(function(){var s='en';try{s=localStorage.getItem('uploadin-lang')||'en'}catch(e){}setLang(s);})();
 </script></body></html>

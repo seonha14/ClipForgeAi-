@@ -33,7 +33,7 @@ a{color:#111;font-weight:700}footer{text-align:center;margin-top:24px;font-size:
 <form id="f">
 <div class="field"><label for="email"><span data-en="Active email *" data-id="Email aktif *">Active email *</span></label><input id="email" type="email" required placeholder="nama@email.com" autocomplete="email"></div>
 <div class="field"><label for="whatsapp">WhatsApp *</label><input id="whatsapp" type="tel" required placeholder="08xxxxxxxxxx" autocomplete="tel"></div>
-<div class="field"><label for="niche"><span data-en="Main content niche *" data-id="Niche konten utama *">Main content niche *</span></label><select id="niche" required><option value=""><span data-en="Choose niche…" data-id="Pilih niche…">Choose niche…</span></option><option>Podcast</option><option>Streaming / Game</option><option>Motion / Iklan</option><option>Edukasi</option><option>Klip Konten</option></select></div>
+<div class="field"><label for="niche"><span data-en="Main content niche *" data-id="Niche konten utama *">Main content niche *</span></label><select id="niche" required><option value="" data-en="Choose niche…" data-id="Pilih niche…">Choose niche…</option><option value="Podcast">Podcast</option><option value="Streaming / Game">Streaming / Game</option><option value="Motion / Iklan" data-en="Motion / Ads" data-id="Motion / Iklan">Motion / Ads</option><option value="Edukasi" data-en="Education" data-id="Edukasi">Education</option><option value="Klip Konten" data-en="Content Clips" data-id="Klip Konten">Content Clips</option></select></div>
 <div class="field"><label><span data-en="Platforms you use *" data-id="Platform yang dipakai *">Platforms you use *</span></label><div class="checks" id="platform">
 <label><input type="checkbox" value="YouTube Shorts">YouTube Shorts</label>
 <label><input type="checkbox" value="TikTok">TikTok</label>
@@ -54,25 +54,28 @@ a{color:#111;font-weight:700}footer{text-align:center;margin-top:24px;font-size:
 <button class="btn" id="submit" type="submit">Join Beta Tester</button>
 </form>
 </div>
-<footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br>Kontak: <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
+<footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br><span data-en="Contact:" data-id="Kontak:">Contact:</span> <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
 </div>
 <script>
-function setLang(l){document.documentElement.lang=l;localStorage.setItem('uploadin-lang',l);
-document.querySelectorAll('[data-en]').forEach(e=>e.textContent=e.dataset[l]);
-document.querySelectorAll('[data-ph-en]').forEach(e=>e.placeholder=e.dataset['ph'+(l==='en'?'En':'Id')]);
-en.classList.toggle('on',l==='en');id.classList.toggle('on',l==='id');}
-setLang(localStorage.getItem('uploadin-lang')||'en');
+var LANG='en';
+function setLang(l){LANG=(l==='id')?'id':'en';document.documentElement.lang=LANG;
+try{localStorage.setItem('uploadin-lang',LANG)}catch(e){}
+document.querySelectorAll('[data-en]').forEach(function(e){var v=e.getAttribute('data-'+LANG);if(v!==null)e.textContent=v;});
+document.querySelectorAll('[data-ph-en]').forEach(function(e){e.placeholder=e.getAttribute('data-ph-'+LANG)||'';});
+var be=document.getElementById('en'),bi=document.getElementById('id');
+if(be)be.classList.toggle('on',LANG==='en');if(bi)bi.classList.toggle('on',LANG==='id');}
+(function(){var s='en';try{s=localStorage.getItem('uploadin-lang')||'en'}catch(e){}setLang(s);})();
 </script><script>
 const CONSENT="Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up";
 const vals=id=>[...document.querySelectorAll('#'+id+' input:checked')].map(i=>i.value);
 document.getElementById('f').addEventListener('submit',async e=>{
 e.preventDefault();const btn=document.getElementById('submit'),msg=document.getElementById('msg');
-btn.disabled=true;btn.textContent='Mengirim…';msg.className='msg';
+btn.disabled=true;btn.textContent=(LANG==='id'?'Mengirim…':'Sending…');msg.className='msg';
 const body={email:email.value,whatsapp:whatsapp.value,niche:niche.value,platform:vals('platform'),videoPerMinggu:videoPerMinggu.value,masalah:masalah.value,fitur:vals('fitur'),laporBug:laporBug.value,feedback:feedback.value,grup:grup.value,persetujuan:persetujuan.checked?CONSENT:''};
 try{const r=await fetch('/api/beta-join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const d=await r.json().catch(()=>({}));
-if(!r.ok)throw new Error(d.error||'Gagal mengirim, coba lagi ya.');
-msg.className='msg ok';msg.textContent=d.already?'Kamu sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.':'Sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.';
+if(!r.ok)throw new Error(d.error||(LANG==='id'?'Gagal mengirim, coba lagi ya.':'Sending failed, please try again.'));
+msg.className='msg ok';msg.textContent=d.already?(LANG==='id'?'Kamu sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.':'You are already registered! Check your email, we will contact you when your wave opens.'):(LANG==='id'?'Sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.':'You are registered! Check your email, we will contact you when your wave opens.');
 document.getElementById('f').reset();msg.scrollIntoView({behavior:'smooth'});
 }catch(err){msg.className='msg err';msg.textContent=''+err.message}
 btn.disabled=false;btn.textContent='Join Beta Tester';});
