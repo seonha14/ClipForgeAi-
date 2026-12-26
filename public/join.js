@@ -217,4 +217,13 @@
   var savedLang = "en";
   try { savedLang = localStorage.getItem("uploadin-lang") || "en"; } catch (e) {}
   setLang(savedLang === "id" ? "id" : "en");
+
+  /* theme toggle (persisted) */
+  (function(){
+    var btn=document.getElementById("themeBtn"); if(!btn) return;
+    function apply(t){document.documentElement.setAttribute("data-theme",t);try{localStorage.setItem("uploadin-theme",t)}catch(e){}}
+    var saved="light"; try{saved=localStorage.getItem("uploadin-theme")||"light"}catch(e){}
+    apply(saved==="dark"?"dark":"light");
+    btn.addEventListener("click",function(){apply(document.documentElement.getAttribute("data-theme")==="dark"?"light":"dark")});
+  })();
 })();

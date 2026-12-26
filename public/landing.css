@@ -577,3 +577,39 @@
     .hero{min-height:min(94svh,900px);padding:96px clamp(40px,6vw,96px) 40px}
     .hero-cat{width:min(520px,40vw)}
   }
+
+  /* ---------- v1.9.8 theme toggle + dark theme + perf ---------- */
+  .theme-btn{color:var(--ink);background:transparent}
+  .theme-btn .ic-sun{display:none}
+  html[data-theme="dark"] .theme-btn .ic-sun{display:block}
+  html[data-theme="dark"] .theme-btn .ic-moon{display:none}
+  html[data-theme="dark"]{--ink:#f4f1e6;--grey:#b8b3a4;--faint:#8a8578;--line:#33302a;--amber:#ffd400;
+    --pastel1:linear-gradient(135deg,#3a3319,#332c14);--pastel2:linear-gradient(135deg,#38281c,#2e2118);--pastel3:linear-gradient(135deg,#1e2e22,#18261c)}
+  html[data-theme="dark"] body{background:#12110e}
+  html[data-theme="dark"] header.scrolled{background:rgba(18,17,14,.88)}
+  html[data-theme="dark"] .lang{background:#1c1a15}
+  html[data-theme="dark"] .lang button.active{background:var(--yellow);color:#141310}
+  html[data-theme="dark"] .btn{background:var(--yellow);color:#141310}
+  html[data-theme="dark"] .btn:hover{background:#fff;color:#141310}
+  html[data-theme="dark"] .sticky-card,html[data-theme="dark"] .qa,html[data-theme="dark"] .beta-form,
+  html[data-theme="dark"] .bubble,html[data-theme="dark"] .tabs button{background:#1c1a15}
+  html[data-theme="dark"] .window,html[data-theme="dark"] .chip{background:#24211a;border-color:#454136}
+  html[data-theme="dark"] .stat,html[data-theme="dark"] .consent,html[data-theme="dark"] .flow-step{background:#1c1a15}
+  html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea,
+  html[data-theme="dark"] .check-chip,html[data-theme="dark"] .seg label{background:#171611;color:var(--ink);border-color:#3a372e}
+  html[data-theme="dark"] .check-chip:has(input:checked){background:#2c2812;border-color:var(--yellow)}
+  html[data-theme="dark"] .seg label:has(input:checked){background:var(--yellow);color:#141310}
+  html[data-theme="dark"] .tabs button.active{background:var(--yellow);color:#141310;border-color:var(--yellow)}
+  html[data-theme="dark"] .maint-badge{background:#2c2812;border-color:#6b5c1e;color:#ffd400}
+  html[data-theme="dark"] .final-card{background:#1c1a15;color:var(--ink)}
+  html[data-theme="dark"] .btn-light{background:var(--yellow);color:#141310}
+  html[data-theme="dark"] .line{background:#33302a}.line.dark{background:var(--ink)}
+  html[data-theme="dark"] .cal i{background:#2a2822}html[data-theme="dark"] .bars i{background:#3a372e}
+  /* skeleton shimmer behind hero cat + flow stage while media loads */
+  .hero-cat img{background:linear-gradient(100deg,#f4f1e6 40%,#fffdf0 50%,#f4f1e6 60%);background-size:200% 100%;animation:skel 1.4s linear infinite;border-radius:18px}
+  html[data-theme="dark"] .hero-cat img{background:linear-gradient(100deg,#1c1a15 40%,#2a2822 50%,#1c1a15 60%);background-size:200% 100%}
+  @keyframes skel{to{background-position:-200% 0}}
+  /* fade-in on scroll */
+  .reveal{opacity:0;transform:translateY(22px);transition:opacity .55s ease,transform .55s ease}
+  .reveal.in{opacity:1;transform:none}
+  @media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none;transition:none}.hero-cat img{animation:none}}
