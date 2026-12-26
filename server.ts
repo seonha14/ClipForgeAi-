@@ -381,11 +381,10 @@ async function revokeSession(token: string): Promise<void> {
 // token is crypto-random, stored only as a SHA-256 hash, single-use, 24h
 // expiry, compared with timingSafeEqualStr (same helper as the API key).
 // The token and the link are NEVER logged. Sender is the Resend sandbox
-// address for now — switch RESEND_FROM to noreply@uploadin.app after the
-// domain is verified in Resend (uploadin.app is available; DNS: SPF/DKIM/
-// DMARC records from the Resend dashboard).
+// verified domain uploadin.id (Resend DKIM/SPF/DMARC in DNS since
+// 2026-12-26).
 const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
-const RESEND_FROM = "UploadIn <onboarding@resend.dev>";
+const RESEND_FROM = "UploadIn <noreply@uploadin.id>";
 const VERIFY_TOKEN_TTL_MS = 24 * 3600 * 1000; // 24h
 
 function hashVerificationToken(token: string): string {

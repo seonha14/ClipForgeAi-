@@ -5,27 +5,27 @@
 <meta name="description" content="Daftar beta tester UploadIn: upload satu video, auto-post ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels.">
 <link rel="icon" href="/icons/apple-touch-icon.png">
 <style>
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff7e0;background-image:radial-gradient(#e8d9a8 1.2px,transparent 1.2px);background-size:22px 22px;color:#111}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#14120c;background-image:radial-gradient(#3a3524 1.2px,transparent 1.2px);background-size:22px 22px;color:#fff6e5}
 .wrap{max-width:640px;margin:0 auto;padding:28px 18px 48px}
-.card{background:#fffdf4;border:3px solid #111;border-radius:20px;box-shadow:8px 8px 0 #111;padding:28px 24px}
+.card{background:#1e1b13;border:3px solid #000;border-radius:20px;box-shadow:8px 8px 0 #000;padding:28px 24px}
 h1{font-size:clamp(26px,6vw,36px);margin:0 0 6px;line-height:1.15}
-.lead{line-height:1.6;color:#333}
+.lead{line-height:1.6;color:#d8cdb0}
 .field{margin:20px 0}
 label{display:block;font-weight:800;margin-bottom:8px}
-input[type=email],input[type=tel],select,textarea{width:100%;padding:14px;border:3px solid #111;border-radius:12px;font-size:16px;background:#fff;font-family:inherit}
+input[type=email],input[type=tel],select,textarea{width:100%;padding:14px;border:3px solid #000;border-radius:12px;font-size:16px;background:#14120c;color:#fff6e5;font-family:inherit}
 textarea{min-height:96px;resize:vertical}
 .checks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.checks label,.consent{display:flex;gap:10px;align-items:flex-start;font-weight:600;background:#fff3c4;border:3px solid #111;border-radius:12px;padding:12px;cursor:pointer;margin:0}
-input[type=checkbox]{width:20px;height:20px;accent-color:#111;flex:none;margin-top:1px}
+.checks label,.consent{display:flex;gap:10px;align-items:flex-start;font-weight:600;background:#2a2618;border:3px solid #000;border-radius:12px;padding:12px;cursor:pointer;margin:0}
+input[type=checkbox]{width:20px;height:20px;accent-color:#ffd500;flex:none;margin-top:1px}
 .btn{width:100%;background:#ffd500;color:#111;font-weight:900;font-size:19px;padding:18px;border:3px solid #111;border-radius:16px;box-shadow:6px 6px 0 #111;cursor:pointer;font-family:inherit}
 .btn:active{transform:translate(4px,4px);box-shadow:2px 2px 0 #111}
 .btn:disabled{opacity:.6}
-.msg{display:none;border:3px solid #111;border-radius:14px;padding:16px;margin:18px 0;line-height:1.6;font-weight:700}
+.msg{display:none;border:3px solid #000;color:#111;border-radius:14px;padding:16px;margin:18px 0;line-height:1.6;font-weight:700}
 .msg.ok{display:block;background:#d3f9d8}.msg.err{display:block;background:#ffe3e3}
-a{color:#111;font-weight:700}footer{text-align:center;margin-top:24px;font-size:14px}
+a{color:#ffd500;font-weight:700}footer{text-align:center;margin-top:24px;font-size:14px}
 @media(max-width:480px){.checks{grid-template-columns:1fr}}
-.lang{position:absolute;top:18px;right:18px;display:flex;border:3px solid #111;border-radius:999px;overflow:hidden;box-shadow:4px 4px 0 #111;background:#fff;z-index:2}.lang button{border:0;background:#fff;font-weight:900;padding:8px 14px;cursor:pointer;font-family:inherit}.lang button.on{background:#ffd500}.wrap{position:relative}</style></head><body>
-<div class="wrap"><div class="lang"><button id="en" class="on" onclick="setLang('en')">EN</button><button id="id" onclick="setLang('id')">ID</button></div><div class="card">
+.lang{position:absolute;top:18px;right:18px;display:flex;border:3px solid #000;border-radius:999px;overflow:hidden;box-shadow:4px 4px 0 #000;background:#1e1b13;z-index:2}.lang button{border:0;background:#1e1b13;color:#fff6e5;font-weight:900;padding:8px 14px;cursor:pointer;font-family:inherit}.lang button.on{background:#ffd500;color:#111}.wrap{position:relative}</style></head><body>
+<div class="wrap"><div class="lang"><button type="button" data-lang-btn="en" class="on">EN</button><button type="button" data-lang-btn="id">ID</button></div><div class="card">
 <p><a href="/"><span data-en="← Back" data-id="← Kembali">← Back</span></a></p>
 <h1>Join Beta Tester</h1>
 <p class="lead"><span data-en="Upload one video, auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling. Fill this in and we will email you when your wave opens." data-id="Upload satu video, auto-post ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels, dengan jadwal. Isi form ini, kami hubungi lewat email kalau gelombangmu dibuka.">Upload one video, auto-post to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels, with scheduling. Fill this in and we will email you when your wave opens.</span></p>
@@ -56,27 +56,4 @@ a{color:#111;font-weight:700}footer{text-align:center;margin-top:24px;font-size:
 </div>
 <footer><a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br><span data-en="Contact:" data-id="Kontak:">Contact:</span> <a href="mailto:support@uploadin.id">support@uploadin.id</a></footer>
 </div>
-<script>
-var LANG='en';
-function setLang(l){LANG=(l==='id')?'id':'en';document.documentElement.lang=LANG;
-try{localStorage.setItem('uploadin-lang',LANG)}catch(e){}
-document.querySelectorAll('[data-en]').forEach(function(e){var v=e.getAttribute('data-'+LANG);if(v!==null)e.textContent=v;});
-document.querySelectorAll('[data-ph-en]').forEach(function(e){e.placeholder=e.getAttribute('data-ph-'+LANG)||'';});
-var be=document.getElementById('en'),bi=document.getElementById('id');
-if(be)be.classList.toggle('on',LANG==='en');if(bi)bi.classList.toggle('on',LANG==='id');}
-(function(){var s='en';try{s=localStorage.getItem('uploadin-lang')||'en'}catch(e){}setLang(s);})();
-</script><script>
-const CONSENT="Saya mengerti ini versi beta, masih bisa ada bug dan fitur bisa berubah, dan saya bersedia dihubungi untuk follow-up";
-const vals=id=>[...document.querySelectorAll('#'+id+' input:checked')].map(i=>i.value);
-document.getElementById('f').addEventListener('submit',async e=>{
-e.preventDefault();const btn=document.getElementById('submit'),msg=document.getElementById('msg');
-btn.disabled=true;btn.textContent=(LANG==='id'?'Mengirim…':'Sending…');msg.className='msg';
-const body={email:email.value,whatsapp:whatsapp.value,niche:niche.value,platform:vals('platform'),videoPerMinggu:videoPerMinggu.value,masalah:masalah.value,fitur:vals('fitur'),laporBug:laporBug.value,feedback:feedback.value,grup:grup.value,persetujuan:persetujuan.checked?CONSENT:''};
-try{const r=await fetch('/api/beta-join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-const d=await r.json().catch(()=>({}));
-if(!r.ok)throw new Error(d.error||(LANG==='id'?'Gagal mengirim, coba lagi ya.':'Sending failed, please try again.'));
-msg.className='msg ok';msg.textContent=d.already?(LANG==='id'?'Kamu sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.':'You are already registered! Check your email, we will contact you when your wave opens.'):(LANG==='id'?'Sudah terdaftar! Cek email kamu, kami hubungi kalau gelombangmu dibuka.':'You are registered! Check your email, we will contact you when your wave opens.');
-document.getElementById('f').reset();msg.scrollIntoView({behavior:'smooth'});
-}catch(err){msg.className='msg err';msg.textContent=''+err.message}
-btn.disabled=false;btn.textContent='Join Beta Tester';});
-</script></body></html>
+<script src="/maintenance.js" defer></script></body></html>
