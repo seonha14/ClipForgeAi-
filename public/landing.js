@@ -10,7 +10,7 @@
       heroP:"UploadIn memposting videomu ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels — langsung, atau sesuai jadwal yang kamu atur.",
       stmtH2:"Di balik tiap postingan,<br>ada satu upload.",
       stmtP:"Hubungkan akunmu sekali saja. Setelah itu, satu kali upload cukup untuk semua platform tujuanmu.",
-      flowH2:'Lihat alurnya, <span class="a">12 detik.</span>',
+      flowH2:'Lihat alurnya, <span class="a">18 detik.</span>',
       flowP:"Dari satu upload sampai tayang di empat platform. Begini jalannya.",
       flowTag:"Alur UploadIn", schedBadge:"19.00 · terjadwal",
       cap1:"Hubungkan akunmu sekali saja.", cap2:"Upload satu video.",
@@ -64,7 +64,7 @@
       bubbles:{
         hero:"Halo! Aku kucing UploadIn. Satu upload, empat platform. Klik tombolnya, ya.",
         statement:"Empat platform itu tujuanmu. Upload-nya cukup sekali aja.",
-        flow:"Ini alurnya. Dua belas detik, empat langkah, selesai.",
+        flow:"Ini alurnya. Delapan belas detik, empat langkah, selesai.",
         join:"Isi formnya, nanti kami email begitu gelombangmu dibuka.",
         features:"Scroll terus — kartunya ganti sendiri. Keren, kan?",
         faq:"Masih ragu? Pertanyaan umum sudah kujawab di sini.",
@@ -77,7 +77,7 @@
       heroP:"UploadIn posts your video to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels — right away, or on the schedule you set.",
       stmtH2:"Behind every post,<br>there is one upload.",
       stmtP:"Connect your accounts once. After that, a single upload is enough for every platform you choose.",
-      flowH2:'Watch the flow, <span class="a">12 seconds.</span>',
+      flowH2:'Watch the flow, <span class="a">18 seconds.</span>',
       flowP:"From one upload to live on four platforms. Here is how it runs.",
       flowTag:"UploadIn flow", schedBadge:"19.00 · scheduled",
       cap1:"Connect your accounts once.", cap2:"Upload one video.",
@@ -131,7 +131,7 @@
       bubbles:{
         hero:"Hi! I am the UploadIn cat. One upload, four platforms. The button is right there.",
         statement:"Those four platforms are your destinations. The upload happens once.",
-        flow:"Here is the flow. Twelve seconds, four steps, done.",
+        flow:"Here is the flow. Eighteen seconds, four steps, done.",
         join:"Fill in the form and we will email you when your wave opens.",
         features:"Keep scrolling — the card changes on its own. Neat, right?",
         faq:"Still unsure? The common questions are answered here.",
@@ -286,77 +286,46 @@
   }, { passive:true });
   onScrollHeader(); onScrollFeatures();
 
-  /* ---------- flow stage animation (12s loop) ---------- */
+  /* ---------- flow stage video (18s loop) ---------- */
   var stage = document.getElementById("stage"),
-      stageInner = document.getElementById("stageInner"),
-      hub = document.getElementById("hub"),
-      upFill = document.getElementById("upFill"),
-      upPct = document.getElementById("upPct"),
-      schedBadge = document.getElementById("schedBadge"),
+      flowVideo = document.getElementById("flowVideo"),
       stageFill = document.getElementById("stageFill"),
       stageTime = document.getElementById("stageTime"),
       playBtn = document.getElementById("playBtn"),
       playIcon = document.getElementById("playIcon"),
-      pchips = stage.querySelectorAll(".pchip"),
-      plines = stage.querySelectorAll(".stage-lines line"),
       caps = document.querySelectorAll("#stageCap span"),
       flowSteps = document.querySelectorAll("#flowSteps .flow-step");
-  var FLOW_LEN = 12, flowT = 0, flowPlaying = true, flowVisible = false, flowLast = null;
+  var FLOW_LEN = 18, flowPlaying = true, flowVisible = false;
 
   function flowRender(t){
-    var phase = Math.min(3, Math.floor(t / 3));
+    var phase = Math.min(3, Math.floor(t / (FLOW_LEN / 4)));
     caps.forEach(function(c, i){ c.classList.toggle("active", i === phase); });
     flowSteps.forEach(function(s, i){ s.classList.toggle("active", i === phase); });
-    pchips.forEach(function(chip, i){
-      chip.classList.toggle("on", t >= 0.35 + i * 0.5);
-      chip.classList.toggle("done", t >= 6.25 + i * 0.65);
-      chip.classList.toggle("live", t >= 9.7);
-    });
-    plines.forEach(function(line, i){
-      line.classList.toggle("on", t >= 0.35 + i * 0.5);
-    });
-    hub.classList.toggle("uploading", t >= 3 && t < 6);
-    var up = Math.min(1, Math.max(0, (t - 3.25) / 2.3));
-    upFill.style.width = (up * 100).toFixed(1) + "%";
-    upPct.textContent = Math.round(up * 100) + "%";
-    schedBadge.classList.toggle("on", t >= 9.25);
-    stageInner.classList.toggle("resetting", t >= 11.45);
     stageFill.style.width = (t / FLOW_LEN * 100).toFixed(1) + "%";
     var sec = Math.floor(t);
-    stageTime.textContent = "0:" + (sec < 10 ? "0" : "") + sec + " / 0:12";
+    stageTime.textContent = "0:" + (sec < 10 ? "0" : "") + sec + " / 0:18";
   }
-  function flowTick(now){
-    if (flowLast === null) flowLast = now;
-    var dt = (now - flowLast) / 1000;
-    flowLast = now;
-    if (flowPlaying && flowVisible){
-      flowT += dt;
-      if (flowT >= FLOW_LEN) flowT -= FLOW_LEN;
-      flowRender(flowT);
-    }
-    requestAnimationFrame(flowTick);
-  }
+  flowVideo.addEventListener("timeupdate", function(){ flowRender(flowVideo.currentTime || 0); });
+  flowRender(0);
   if (reduced){
-    flowRender(11.2);
-    playBtn.style.display = "none";
-  } else {
-    flowRender(0);
-    requestAnimationFrame(flowTick);
-    if ("IntersectionObserver" in window){
-      new IntersectionObserver(function(entries){
-        flowVisible = entries[0].isIntersecting;
-        if (flowVisible) flowLast = null;
-      }, { threshold: 0.35 }).observe(stage);
-    } else {
-      flowVisible = true;
-    }
-    playBtn.addEventListener("click", function(){
-      flowPlaying = !flowPlaying;
-      playIcon.textContent = flowPlaying ? "❚❚" : "▶";
-      playBtn.setAttribute("aria-label", flowPlaying ? "Pause" : "Play");
-      flowLast = null;
-    });
+    flowVideo.removeAttribute("autoplay");
+    flowVideo.pause();
+    flowPlaying = false;
+    playIcon.textContent = "\u25B6";
+    playBtn.setAttribute("aria-label", "Play");
+  } else if ("IntersectionObserver" in window){
+    new IntersectionObserver(function(entries){
+      flowVisible = entries[0].isIntersecting;
+      if (flowVisible && flowPlaying){ flowVideo.play().catch(function(){}); }
+      else { flowVideo.pause(); }
+    }, { threshold: 0.35 }).observe(stage);
   }
+  playBtn.addEventListener("click", function(){
+    flowPlaying = !flowPlaying;
+    if (flowPlaying){ flowVideo.play().catch(function(){}); } else { flowVideo.pause(); }
+    playIcon.textContent = flowPlaying ? "\u275A\u275A" : "\u25B6";
+    playBtn.setAttribute("aria-label", flowPlaying ? "Pause" : "Play");
+  });
 
   /* ---------- faq ---------- */
   var tabBtns = document.querySelectorAll("#tabs button");
