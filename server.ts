@@ -1158,9 +1158,11 @@ app.post("/api/beta-join", strictLimiter, async (req, res) => {
     (Array.isArray(v) ? v : [v]).map((x) => String(x)).filter((x) => allowed.includes(x));
   const email = str(b.email, 200).toLowerCase();
   const whatsapp = str(b.whatsapp, 30);
-  const niche = str(b.niche, 50);
+  const nicheRaw = str(b.niche, 50);
+  const niche = ["Podcast", "Streaming / Game", "Motion / Iklan", "Edukasi", "Klip Konten"].includes(nicheRaw) ? nicheRaw : "";
   const platform = arr(b.platform, ["YouTube Shorts", "TikTok", "Instagram Reels", "Facebook Reels"]);
-  const videoPerMinggu = str(b.videoPerMinggu, 10);
+  const videoRaw = str(b.videoPerMinggu, 10);
+  const videoPerMinggu = ["1-3", "4-7", "8-14", "15+"].includes(videoRaw) ? videoRaw : "";
   const masalah = str(b.masalah, 1000);
   const fitur = arr(b.fitur, ["Auto-post ke 4 platform", "Scheduler / antrean", "Analytics", "Lainnya", "Auto Post Multiple Akun"]);
   const yaTidak = (v: any) => (["Ya", "Tidak"].includes(String(v)) ? String(v) : "");
