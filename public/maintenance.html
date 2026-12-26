@@ -77,6 +77,18 @@ h2{background:transparent;color:#ffd500;border:0;box-shadow:none;padding:0;font-
 .badge{background:transparent;color:#ffd500;border:1px solid #4a422a;box-shadow:none}
 a{color:#ffd500}
 footer{color:#8f866e}
+
+/* visual flow steps */
+.card{justify-content:space-evenly}
+.cat{height:clamp(96px,20dvh,168px)}
+.flow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 2px}
+.step{background:#1a1810;border:1px solid #2c281b;border-radius:16px;padding:14px 12px 12px;text-align:left;position:relative}
+.step .num{position:absolute;top:10px;right:12px;font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:11px;color:#8f866e}
+.step svg{display:block;height:36px;width:auto;margin-bottom:9px}
+.step .lbl{display:block;font-size:12.5px;line-height:1.4;color:#f5efe0;font-weight:600}
+.step .marks{display:flex;gap:7px;align-items:center;height:36px;margin-bottom:9px}
+.step .marks svg{height:22px;margin:0}
+@media (max-height:640px){.cat{height:14dvh}.step{padding:10px}.step svg{height:28px;margin-bottom:6px}.step .marks{height:28px;margin-bottom:6px}}
 </style></head><body>
 <div class="wrap"><div class="lang"><button type="button" data-lang-btn="en" class="on">EN</button><button type="button" data-lang-btn="id">ID</button></div>
 <div class="card">
@@ -114,12 +126,17 @@ footer{color:#8f866e}
 <p data-en="Our cat is fixing the machine. Join the first beta wave while you wait." data-id="Kucing kami lagi benerin mesinnya. Daftar beta gelombang pertama sambil nunggu.">Our cat is fixing the machine. Join the first beta wave while you wait.</p>
 <div class="desc">
 <p data-en="Upload one video — UploadIn posts it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels." data-id="Upload satu video — UploadIn postingkan ke TikTok, YouTube Shorts, Instagram Reels dan Facebook Reels.">Upload one video — UploadIn posts it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels.</p>
-<ol class="flow">
-<li data-en="Connect accounts once." data-id="Hubungkan akun sekali.">Connect accounts once.</li>
-<li data-en="Upload your video." data-id="Upload videomu.">Upload your video.</li>
-<li data-en="Choose where it should go." data-id="Pilih mau posting ke mana saja.">Choose where it should go.</li>
-<li data-en="Posts it now or on your schedule." data-id="Diposting langsung atau terjadwal.">Posts it now or on your schedule.</li>
-</ol>
+<div class="flow">
+<div class="step"><span class="num">01</span><svg viewBox="0 0 48 36" fill="none" stroke="#ffd500" stroke-width="2.6" stroke-linecap="round"><circle cx="10" cy="18" r="6"/><circle cx="38" cy="9" r="5"/><circle cx="38" cy="27" r="5"/><path d="M15.5 15.5 L33 10.5 M15.5 20.5 L33 25.5" stroke="#b8ae94"/></svg><span class="lbl" data-en="Connect accounts once." data-id="Hubungkan akun sekali.">Connect accounts once.</span></div>
+<div class="step"><span class="num">02</span><svg viewBox="0 0 48 36" fill="none" stroke="#ffd500" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M24 24 V5 M15 13 l9-9 9 9"/><path d="M7 27 v4 a3 3 0 0 0 3 3 h28 a3 3 0 0 0 3-3 v-4" stroke="#b8ae94"/></svg><span class="lbl" data-en="Upload your video." data-id="Upload videomu.">Upload your video.</span></div>
+<div class="step"><span class="num">03</span><div class="marks">
+<svg viewBox="0 0 24 24" fill="#f5efe0" aria-label="TikTok"><path d="M16.6 3c.4 2.2 1.8 3.6 4.1 3.9v3c-1.6 0-3-.5-4.1-1.3v6.6c0 3.4-2.4 5.8-5.7 5.8A5.6 5.6 0 0 1 5.3 15c0-3.2 2.6-5.7 6-5.5v3.1c-1.6-.3-2.9.8-2.9 2.4 0 1.4 1.1 2.5 2.5 2.5 1.5 0 2.6-1.1 2.6-2.9V3h3.1z"/></svg>
+<svg viewBox="0 0 28 24" aria-label="YouTube"><rect x="1" y="3" width="26" height="18" rx="5" fill="#ff0033"/><path d="M11.5 8.2v7.6L18 12z" fill="#fff"/></svg>
+<svg viewBox="0 0 24 24" fill="none" stroke="#f5efe0" stroke-width="2.2" aria-label="Instagram"><rect x="3" y="3" width="18" height="18" rx="5.5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.4" cy="6.6" r="1.3" fill="#f5efe0" stroke="none"/></svg>
+<svg viewBox="0 0 24 24" aria-label="Facebook"><circle cx="12" cy="12" r="10.5" fill="#1877f2"/><path d="M15.5 21v-6.2h2.1l.4-2.7h-2.5V10.4c0-.8.3-1.3 1.4-1.3h1.2V6.7c-.6-.1-1.3-.2-2-.2-2 0-3.3 1.2-3.3 3.4v2.2H10.6v2.7h2.2V21z" fill="#fff"/></svg>
+</div><span class="lbl" data-en="Choose where it should go." data-id="Pilih mau posting ke mana saja.">Choose where it should go.</span></div>
+<div class="step"><span class="num">04</span><svg viewBox="0 0 48 36" fill="none" stroke="#ffd500" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="7" width="30" height="26" rx="4"/><path d="M6 15h30 M14 3v8 M28 3v8" stroke="#b8ae94"/><path d="M15 24.5 l4.5 4.5 L29 19.5"/></svg><span class="lbl" data-en="Posts it now or on your schedule." data-id="Diposting langsung atau terjadwal.">Posts it now or on your schedule.</span></div>
+</div>
 </div>
 <a class="btn" href="/join">Join Beta Tester</a>
 <p class="sub" data-en="Already signed up? We will email you when your wave opens." data-id="Sudah daftar? Kami email saat gelombangmu dibuka.">Already signed up? We will email you when your wave opens.</p>
