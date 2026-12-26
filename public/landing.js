@@ -295,15 +295,15 @@
       playIcon = document.getElementById("playIcon"),
       caps = document.querySelectorAll("#stageCap span"),
       flowSteps = document.querySelectorAll("#flowSteps .flow-step");
-  var FLOW_LEN = 18, flowPlaying = true, flowVisible = false;
+  var FLOW_LEN = 18, flowPlaying = true, flowVisible = false, flowLang = "en";
 
   function flowRender(t){
     var phase = Math.min(3, Math.floor(t / (FLOW_LEN / 4)));
     caps.forEach(function(c, i){ c.classList.toggle("active", i === phase); });
     flowSteps.forEach(function(s, i){ s.classList.toggle("active", i === phase); });
     stageFill.style.width = (t / FLOW_LEN * 100).toFixed(1) + "%";
-    var sec = Math.floor(t);
-    stageTime.textContent = "0:" + (sec < 10 ? "0" : "") + sec + " / 0:18";
+    var sec = Math.floor(t), tot = Math.round(FLOW_LEN);
+    stageTime.textContent = "0:" + (sec < 10 ? "0" : "") + sec + " / 0:" + (tot < 10 ? "0" : "") + tot;
   }
   var flowOverlay = document.getElementById("flowOverlay");
   function setPlayUI(){
@@ -314,10 +314,33 @@
     var p = flowVideo.play();
     if (p && p.catch){ p.catch(function(){ flowOverlay.hidden = false; setPlayUI(); }); }
   }
+  function switchFlowLang(l){
+    var src = l === "id" ? "/flow-motion-id.mp4" : "/flow-motion.mp4";
+    if (flowLang === l && flowVideo.getAttribute("src") === src) return;
+    flowLang = l;
+    var t = flowVideo.currentTime || 0;
+    var wasPlaying = !flowVideo.paused && flowPlaying;
+    flowVideo.setAttribute("src", src);
+    flowVideo.load();
+    flowVideo.addEventListener("loadedmetadata", function onMeta(){
+      flowVideo.removeEventListener("loadedmetadata", onMeta);
+      if (flowVideo.duration && isFinite(flowVideo.duration)) FLOW_LEN = flowVideo.duration;
+      try { flowVideo.currentTime = Math.min(t, Math.max(0, FLOW_LEN - 0.2)); } catch (e) {}
+      flowRender(flowVideo.currentTime || 0);
+      if (wasPlaying) tryPlay();
+    });
+  }
+  document.querySelectorAll(".lang button").forEach(function(b){
+    b.addEventListener("click", function(){ switchFlowLang(b.getAttribute("data-lang")); });
+  });
+  flowVideo.addEventListener("loadedmetadata", function(){
+    if (flowVideo.duration && isFinite(flowVideo.duration)) FLOW_LEN = flowVideo.duration;
+  });
   flowVideo.addEventListener("timeupdate", function(){ flowRender(flowVideo.currentTime || 0); });
   flowVideo.addEventListener("play", function(){ flowOverlay.hidden = true; flowPlaying = true; setPlayUI(); });
   flowVideo.addEventListener("pause", function(){ setPlayUI(); });
   flowRender(0);
+  try { if (localStorage.getItem("uploadin-lang") === "id") switchFlowLang("id"); } catch (e) {}
   if (reduced){
     flowVideo.removeAttribute("autoplay");
     flowVideo.pause();
