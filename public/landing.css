@@ -643,3 +643,12 @@
   .hero .maint-badge{margin-bottom:4px}
   .hero h1{margin-top:18px}
   .hero p{margin-top:22px}
+
+/* v1.9.13 marquee fix: single row, 4 platforms per group, always moving left */
+.platforms{overflow:hidden!important;white-space:nowrap!important}
+.marquee-track{display:flex!important;flex-wrap:nowrap!important;width:max-content!important;animation:platformMarquee 18s linear infinite!important;animation-play-state:running!important;will-change:transform}
+.marquee-group{display:flex!important;flex-wrap:nowrap!important;flex:none!important;align-items:center;gap:clamp(36px,5vw,72px);padding-right:clamp(36px,5vw,72px);white-space:nowrap!important}
+.marquee-group span{flex:none!important;white-space:nowrap!important}
+@keyframes platformMarquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@media (hover:hover) and (pointer:fine){.platforms:hover .marquee-track{animation-play-state:paused!important}}
+@media (prefers-reduced-motion:reduce){.marquee-track{animation:platformMarquee 40s linear infinite!important;width:max-content!important;justify-content:flex-start!important}.marquee-group{flex-wrap:nowrap!important;white-space:nowrap!important}.marquee-group:last-child{display:flex!important}}
