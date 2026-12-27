@@ -382,3 +382,28 @@
 
 /* v1.9.23 timeline play on view */
 (function(){var t=document.querySelector(".how-timeline");if(!t)return;if(!("IntersectionObserver" in window)){t.classList.add("play");return}new IntersectionObserver(function(es){es.forEach(function(e){t.classList.toggle("play",e.isIntersecting)})},{threshold:.35}).observe(t)})();
+
+/* v1.9.31 accessibility voice */
+(function(){
+var btn=document.getElementById("voiceBtn"),status=document.getElementById("voiceStatus");
+if(!btn||!("speechSynthesis" in window))return;
+function lang(){try{return localStorage.getItem("uploadin-lang")||"en"}catch(e){return"en"}}
+function label(){var id=lang()==="id";btn.setAttribute("aria-label",speechSynthesis.speaking?(id?"Berhenti membaca":"Stop reading"):(id?"Dengarkan isi halaman":"Listen to this page"))}
+function announce(t){if(status)status.textContent=t}
+function stop(){speechSynthesis.cancel();btn.setAttribute("aria-pressed","false");label();announce(lang()==="id"?"Pembacaan berhenti.":"Reading stopped.")}
+function play(){
+ if(speechSynthesis.speaking){stop();return}
+ var id=lang()==="id";
+ var els=document.querySelectorAll("main h1,main h2,main p,main li,main .how-step b");
+ var text=[];els.forEach(function(e){var t=(e.innerText||"").trim();if(t&&text.indexOf(t)<0)text.push(t)});
+ var u=new SpeechSynthesisUtterance(text.join(". "));
+ u.lang=id?"id-ID":"en-US";u.rate=1;
+ u.onend=function(){btn.setAttribute("aria-pressed","false");label()};
+ speechSynthesis.speak(u);btn.setAttribute("aria-pressed","true");label();
+ announce(id?"Membacakan isi halaman. Tekan lagi untuk berhenti.":"Reading this page aloud. Press again to stop.");
+}
+btn.addEventListener("click",play);
+document.addEventListener("keydown",function(e){if(e.altKey&&(e.key==="s"||e.key==="S")){e.preventDefault();play()}});
+document.querySelectorAll("[data-lang]").forEach(function(b){b.addEventListener("click",function(){setTimeout(label,50)})});
+label();
+})();
