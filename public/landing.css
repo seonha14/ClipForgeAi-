@@ -725,3 +725,16 @@ html[data-theme="dark"] .how-step b{color:#f5f1e6}
  .feat-slide .how{margin-top:6px!important}
  .feat-visual{z-index:1}
 }
+
+/* v1.9.18 desktop feature: unified card, no empty scroll space, illustration contained */
+@media (min-width:900px){
+ .features{padding-bottom:28px!important}
+ .features .scroll-track{height:auto!important;margin-top:28px!important}
+ .features .sticky-card{position:relative!important;top:auto!important;height:560px!important;min-height:0!important;grid-template-columns:1fr 1.05fr!important;overflow:hidden!important}
+ .feat-visual{margin:20px!important;min-width:0!important;overflow:hidden!important}
+ .mock{padding:24px!important;gap:14px!important;box-sizing:border-box!important;max-width:100%!important}
+ .mock .window{min-width:0!important;max-width:62%!important;box-sizing:border-box!important}
+ .mock .dest{min-width:0!important;flex:none!important}
+ .mock .chip{white-space:normal!important}
+ .cat-float{width:60px!important;height:60px!important;top:16px!important;right:18px!important}
+}

@@ -186,6 +186,7 @@
   function onScrollFeatures(){
     var r = track.getBoundingClientRect();
     var total = track.offsetHeight - window.innerHeight;
+    if (total <= 0) return;
     var p = Math.min(1, Math.max(0, -r.top / Math.max(1, total)));
     setSlide(Math.min(2, Math.floor(p * 3)));
   }
@@ -193,6 +194,7 @@
     b.addEventListener("click", function(){
       var top = track.getBoundingClientRect().top + window.scrollY;
       var total = track.offsetHeight - window.innerHeight;
+      if (total <= 0){ setSlide(i); return; }
       window.scrollTo({ top: top + total * (i / 3 + 0.08), behavior: reduced ? "auto" : "smooth" });
     });
   });
