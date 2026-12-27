@@ -747,3 +747,9 @@ html[data-theme="dark"] .how-step b{color:#f5f1e6}
  .how-step{height:132px!important}
  .how-step.down{padding-top:82px!important}
 }
+
+/* v1.9.20 smaller video player with side margins, no ALUR label */
+.hero .stage-wrap{width:min(860px,100%)!important;max-width:860px!important;margin:0 auto!important}
+@media (max-width:899px){
+ .hero .stage-wrap{width:92%!important;max-width:92%!important;margin:0 auto!important}
+}
