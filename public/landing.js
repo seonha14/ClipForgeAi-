@@ -6,7 +6,7 @@
   var dict = {
     id:{
       ctaTop:"Join Beta Tester", ctaHero:"Join Beta Tester", maintBadge:"Sedang Maintenance",
-      heroH1:'Satu video. <span class="a">Empat platform.</span> Tanpa upload <span class="hl">ulang-ulang.</span>',
+      heroH1:'Satu Video, <span class="a">Empat Platform</span>, Sekali Upload.',
       heroP:"UploadIn memposting videomu ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels — langsung, atau sesuai jadwal yang kamu atur.",
       stmtH2:"Di balik tiap postingan,<br>ada satu upload.",
       stmtP:"Hubungkan akunmu sekali saja. Setelah itu, satu kali upload cukup untuk semua platform tujuanmu.",
@@ -73,7 +73,7 @@
     },
     en:{
       ctaTop:"Join Beta Tester", ctaHero:"Join Beta Tester", maintBadge:"Under Maintenance",
-      heroH1:'One video. <span class="a">Four platforms.</span> No uploading <span class="hl">over and over.</span>',
+      heroH1:'One Video, <span class="a">Four Platforms</span>, One Upload.',
       heroP:"UploadIn posts your video to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels — right away, or on the schedule you set.",
       stmtH2:"Behind every post,<br>there is one upload.",
       stmtP:"Connect your accounts once. After that, a single upload is enough for every platform you choose.",
