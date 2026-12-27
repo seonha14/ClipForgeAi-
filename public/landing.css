@@ -670,3 +670,18 @@
  .hero .flow-step b{font-size:13px}
  .hero h1{font-size:clamp(27px,7.6vw,36px)!important;margin-top:26px!important}
 }
+
+/* v1.9.15 urgent hero/feature width fix */
+.hero{display:flex!important;flex-direction:column!important;align-items:center!important;width:100%!important;box-sizing:border-box!important}
+.hero .maint-badge{display:inline-flex!important;width:auto!important;max-width:calc(100vw - 32px)!important;flex:none!important;white-space:nowrap}
+.hero .stage-wrap,.hero .flow-steps{width:min(980px,100%)!important;max-width:980px!important;flex:none!important}
+.hero h1,.hero p{width:100%!important;flex:none!important}
+.features{width:100%!important;box-sizing:border-box!important}
+.features .scroll-track{width:100%!important;max-width:1180px!important;margin-left:auto!important;margin-right:auto!important}
+.features .sticky-card{width:100%!important;box-sizing:border-box!important}
+@media (max-width:899px){
+ .hero{padding:84px 14px 28px!important}
+ .hero .stage-wrap,.hero .flow-steps{width:100%!important}
+ .hero h1{font-size:clamp(27px,7.6vw,36px)!important}
+ .features{padding:36px 14px 16px!important}
+}
