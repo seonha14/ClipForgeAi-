@@ -709,3 +709,19 @@ html[data-theme="dark"] .how-step b{color:#f5f1e6}
  .how-step::after{height:20px}
  .how-step.up::after{top:calc(50% - 20px)}
 }
+
+/* v1.9.17 mobile feature cards: short title only, no long description */
+@media (max-width:899px){
+ .feat-text{min-height:148px!important;z-index:2}
+ .feat-slide p{display:none!important}
+ .feat-slide h3{font-size:0!important;line-height:1.15;margin:10px 0 8px!important;white-space:nowrap;overflow:visible}
+ .feat-slide h3::after{font-size:27px;font-weight:600;letter-spacing:-.03em}
+ .feat-slide:nth-child(1) h3::after{content:"Upload Once"}
+ .feat-slide:nth-child(2) h3::after{content:"Schedule"}
+ .feat-slide:nth-child(3) h3::after{content:"Dashboard"}
+ html[lang="id"] .feat-slide:nth-child(1) h3::after{content:"Upload Sekali"}
+ html[lang="id"] .feat-slide:nth-child(2) h3::after{content:"Jadwal Tayang"}
+ html[lang="id"] .feat-slide:nth-child(3) h3::after{content:"Dashboard"}
+ .feat-slide .how{margin-top:6px!important}
+ .feat-visual{z-index:1}
+}
