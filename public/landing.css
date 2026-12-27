@@ -753,3 +753,6 @@ html[data-theme="dark"] .how-step b{color:#f5f1e6}
 @media (max-width:899px){
  .hero .stage-wrap{width:92%!important;max-width:92%!important;margin:0 auto!important}
 }
+
+/* v1.9.21 desktop timeline top margin */
+@media(min-width:900px){.how-timeline{margin-top:64px}}
