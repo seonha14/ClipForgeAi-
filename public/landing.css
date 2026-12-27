@@ -790,3 +790,13 @@ html[data-theme="dark"] .statement .platforms span:hover{color:#9a7400}
 .wordmark{gap:0!important}
 .logo-icon{margin-right:8px}
 .wordmark .in{color:var(--amber)}
+
+/* v1.9.29 API section */
+.api-sec{padding:clamp(44px,7vh,76px) 20px}
+.api-grid{max-width:1080px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:clamp(24px,4vw,56px);align-items:center}
+.api-tag{font-family:"Geist Mono",monospace;font-size:12px;letter-spacing:.18em;color:var(--amber);font-weight:700;margin:0 0 14px}
+.api-sec h2{font-size:clamp(30px,4.4vw,52px);line-height:1.08;letter-spacing:-.03em;margin:0}
+.api-p{color:var(--grey);font-size:clamp(15px,1.4vw,18px);line-height:1.65;margin:18px 0 0;max-width:480px}
+.api-code{background:#14110b;color:#f5f1e6;border-radius:18px;padding:22px 24px;font-family:"Geist Mono",monospace;font-size:13.5px;line-height:1.7;overflow-x:auto;margin:0;box-shadow:0 18px 44px rgba(20,17,11,.18)}
+html[data-theme="dark"] .api-code{background:#f5f1e6;color:#14110b}
+@media(max-width:820px){.api-grid{grid-template-columns:1fr}}

@@ -182,7 +182,26 @@
     </div>
   </section>
 
-  <!-- FAQ -->
+  <!-- API -->
+<section class="api-sec" data-bubble="api">
+<div class="api-grid">
+<div>
+<p class="api-tag">API INTEGRATED</p>
+<h2 data-i18n="apiH2">Auto-post dari sistemmu sendiri.</h2>
+<p class="api-p" data-i18n="apiP">UploadIn API bisa dipakai buat auto-post dari sistem atau workflow sendiri. Kirim video dan jadwal via API, tayang ke empat platform.</p>
+</div>
+<pre class="api-code"><code>POST /api/v1/uploads
+Authorization: Bearer &lt;api-key&gt;
+
+{
+  "video_url": "https://…/video.mp4",
+  "platforms": ["tiktok", "youtube",
+    "instagram", "facebook"],
+  "schedule_at": "2026-12-27T19:00:00+07:00"
+}</code></pre>
+</div>
+</section>
+<!-- FAQ -->
   <section class="faq" data-bubble="faq">
     <h2 data-i18n="faqH2">Pertanyaan yang paling sering ditanya</h2>
     <div class="tabs" id="tabs">
