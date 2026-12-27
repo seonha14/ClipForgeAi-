@@ -652,3 +652,21 @@
 @keyframes platformMarquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 @media (hover:hover) and (pointer:fine){.platforms:hover .marquee-track{animation-play-state:paused!important}}
 @media (prefers-reduced-motion:reduce){.marquee-track{animation:platformMarquee 40s linear infinite!important;width:max-content!important;justify-content:flex-start!important}.marquee-group{flex-wrap:nowrap!important;white-space:nowrap!important}.marquee-group:last-child{display:flex!important}}
+
+/* v1.9.14 hero reorder: badge, video hook, slogan */
+.hero{min-height:0!important;justify-content:flex-start!important;padding:96px 20px 36px!important;max-width:1180px;margin:0 auto}
+.hero .maint-badge{margin:0 auto 18px!important}
+.hero .stage-wrap{width:min(980px,100%)!important;margin:0 auto!important}
+.hero .flow-steps{width:min(980px,100%)!important;margin:14px auto 0!important;gap:10px}
+.hero .flow-step{padding:11px 14px!important}
+.hero h1{font-size:clamp(30px,4.6vw,58px)!important;line-height:1.12!important;max-width:920px;margin:34px auto 0!important}
+.hero p{margin:18px auto 0!important;max-width:640px}
+.hero .btn{margin-top:24px!important}
+.statement{padding-top:clamp(44px,7vh,76px)!important}
+@media (max-width:899px){
+ .hero{padding:84px 14px 28px!important}
+ .hero .flow-steps{grid-template-columns:1fr 1fr!important}
+ .hero .flow-step{padding:10px 11px!important}
+ .hero .flow-step b{font-size:13px}
+ .hero h1{font-size:clamp(27px,7.6vw,36px)!important;margin-top:26px!important}
+}
