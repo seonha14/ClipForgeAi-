@@ -781,3 +781,7 @@ html[data-theme="dark"] .statement p{color:rgba(20,17,11,.68)}
 html[data-theme="dark"] .statement .platforms{color:rgba(20,17,11,.75)}
 html[data-theme="dark"] .statement .platforms small{color:rgba(20,17,11,.52)}
 html[data-theme="dark"] .statement .platforms span:hover{color:#9a7400}
+
+/* v1.9.25 header logo icon */
+.wordmark{display:inline-flex!important;align-items:center;gap:8px}
+.logo-icon{width:28px;height:28px;border-radius:7px;display:block;flex:none}
