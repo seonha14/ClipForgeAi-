@@ -756,3 +756,16 @@ html[data-theme="dark"] .how-step b{color:#f5f1e6}
 
 /* v1.9.21 desktop timeline top margin */
 @media(min-width:900px){.how-timeline{margin-top:64px}}
+
+/* v1.9.23 timeline progress animation */
+.how-line::after{content:"";position:absolute;left:4%;top:50%;height:3px;width:92%;margin-top:-1.5px;border-radius:99px;background:var(--ink);transform-origin:left;transform:scaleX(0)}
+.how-timeline.play .how-line::after{animation:howFill 4.8s ease-in-out infinite}
+@keyframes howFill{0%{transform:scaleX(0)}70%,100%{transform:scaleX(1)}}
+.how-timeline.play .how-dot{animation:howPulse 4.8s ease-in-out infinite}
+.how-timeline.play .how-step b{animation:howLabel 4.8s ease-in-out infinite}
+.how-timeline.play .how-step:nth-child(2) .how-dot,.how-timeline.play .how-step:nth-child(2) b{animation-delay:1.05s}
+.how-timeline.play .how-step:nth-child(3) .how-dot,.how-timeline.play .how-step:nth-child(3) b{animation-delay:2.1s}
+.how-timeline.play .how-step:nth-child(4) .how-dot,.how-timeline.play .how-step:nth-child(4) b{animation-delay:3.15s}
+@keyframes howPulse{0%,18%,100%{box-shadow:0 0 0 0 rgba(245,197,24,0)}6%{box-shadow:0 0 0 9px rgba(245,197,24,.45)}}
+@keyframes howLabel{0%,18%,100%{color:inherit}6%{color:var(--amber)}}
+@media(prefers-reduced-motion:reduce){.how-timeline.play .how-line::after,.how-timeline.play .how-dot,.how-timeline.play .how-step b{animation:none}.how-line::after{transform:scaleX(1)}}

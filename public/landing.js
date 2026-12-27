@@ -379,3 +379,6 @@
     });
   })();
 })();
+
+/* v1.9.23 timeline play on view */
+(function(){var t=document.querySelector(".how-timeline");if(!t)return;if(!("IntersectionObserver" in window)){t.classList.add("play");return}new IntersectionObserver(function(es){es.forEach(function(e){t.classList.toggle("play",e.isIntersecting)})},{threshold:.35}).observe(t)})();
