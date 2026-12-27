@@ -769,3 +769,15 @@ html[data-theme="dark"] .how-step b{color:#f5f1e6}
 @keyframes howPulse{0%,18%,100%{box-shadow:0 0 0 0 rgba(245,197,24,0)}6%{box-shadow:0 0 0 9px rgba(245,197,24,.45)}}
 @keyframes howLabel{0%,18%,100%{color:inherit}6%{color:var(--amber)}}
 @media(prefers-reduced-motion:reduce){.how-timeline.play .how-line::after,.how-timeline.play .how-dot,.how-timeline.play .how-step b{animation:none}.how-line::after{transform:scaleX(1)}}
+
+/* v1.9.24 statement inverted background */
+.statement{background:#14110b;color:#f5f1e6;border-radius:28px;margin:0 clamp(10px,2vw,28px)}
+.statement p{color:rgba(245,241,230,.72)}
+.statement .platforms{color:rgba(245,241,230,.78)}
+.statement .platforms small{color:rgba(245,241,230,.55)}
+.statement .platforms span:hover{color:#ffd21a}
+html[data-theme="dark"] .statement{background:#f5f1e6;color:#14110b}
+html[data-theme="dark"] .statement p{color:rgba(20,17,11,.68)}
+html[data-theme="dark"] .statement .platforms{color:rgba(20,17,11,.75)}
+html[data-theme="dark"] .statement .platforms small{color:rgba(20,17,11,.52)}
+html[data-theme="dark"] .statement .platforms span:hover{color:#9a7400}
