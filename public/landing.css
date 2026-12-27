@@ -785,3 +785,8 @@ html[data-theme="dark"] .statement .platforms span:hover{color:#9a7400}
 /* v1.9.25 header logo icon */
 .wordmark{display:inline-flex!important;align-items:center;gap:8px}
 .logo-icon{width:28px;height:28px;border-radius:7px;display:block;flex:none}
+
+/* v1.9.27 wordmark one word */
+.wordmark{gap:0!important}
+.logo-icon{margin-right:8px}
+.wordmark .in{color:var(--amber)}
