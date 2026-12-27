@@ -116,10 +116,15 @@
             <p data-i18n="f3p">Status tiap postingan dan statistik channel-mu terkumpul di satu tempat. Nggak perlu buka empat aplikasi buat cek satu video.</p>
             <a class="how" href="#flow"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
           </article>
-          <div class="dots" id="dots">
-            <button type="button" class="active" aria-label="Fitur 1"><i></i></button>
-            <button type="button" aria-label="Fitur 2"><i></i></button>
-            <button type="button" aria-label="Fitur 3"><i></i></button>
+          <div class="feat-nav" aria-label="Navigasi fitur">
+            <button type="button" id="featPrev" aria-label="Fitur sebelumnya">&#8249;</button>
+            <div class="dots" id="dots">
+              <button type="button" class="active" aria-label="Fitur 1 dari 3"><i></i></button>
+              <button type="button" aria-label="Fitur 2 dari 3"><i></i></button>
+              <button type="button" aria-label="Fitur 3 dari 3"><i></i></button>
+            </div>
+            <span class="feat-count" id="featCount" aria-live="polite">1 / 3</span>
+            <button type="button" id="featNext" aria-label="Fitur berikutnya">&#8250;</button>
           </div>
         </div>
 

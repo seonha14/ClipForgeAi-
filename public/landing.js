@@ -407,3 +407,17 @@ document.addEventListener("keydown",function(e){if(e.altKey&&(e.key==="s"||e.key
 document.querySelectorAll("[data-lang]").forEach(function(b){b.addEventListener("click",function(){setTimeout(label,50)})});
 label();
 })();
+
+/* v1.9.32 feature nav arrows + swipe */
+(function(){
+var slides=document.querySelectorAll(".feat-slide"),mocks=document.querySelectorAll(".mock"),pastels=document.querySelectorAll(".pastel"),dots=document.querySelectorAll("#dots button"),count=document.getElementById("featCount"),card=document.querySelector(".sticky-card");
+if(!slides.length)return;var cur=0;
+function go(i){cur=(i+slides.length)%slides.length;[slides,mocks,pastels,dots].forEach(function(l){l.forEach(function(el,j){el.classList.toggle("active",j===cur)})});if(count)count.textContent=(cur+1)+" / "+slides.length}
+var p=document.getElementById("featPrev"),n=document.getElementById("featNext");
+if(p)p.addEventListener("click",function(){go(cur-1)});
+if(n)n.addEventListener("click",function(){go(cur+1)});
+dots.forEach(function(b,i){b.addEventListener("click",function(){go(i)})});
+var sx=null;
+if(card){card.addEventListener("touchstart",function(e){sx=e.touches[0].clientX},{passive:true});
+card.addEventListener("touchend",function(e){if(sx===null)return;var dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>48)go(cur+(dx<0?1:-1));sx=null},{passive:true})}
+})();
