@@ -416,20 +416,31 @@ if(copy)copy.addEventListener("click",function(){var active=document.querySelect
 var overlay=document.getElementById("howOverlay"),closeBtn=document.getElementById("howClose");
 if(!overlay)return;
 var kicker=document.getElementById("howDialogKicker"),title=document.getElementById("howDialogTitle"),body=document.getElementById("howDialogBody");
-var lastFocus=null;
-function open(i){
+var lastFocus=null,curIdx=0;
+function render(i){
  var slide=document.querySelectorAll(".feat-slide")[i]; if(!slide)return;
+ curIdx=i;
  var lang=window.__uploadinLang||document.documentElement.lang||"en";
  var dict=window.__uploadinDict||{}; var d=dict[lang]||{};
  kicker.textContent=(slide.querySelector(".kicker")||{}).textContent||"";
  title.textContent=(slide.querySelector("h3")||{}).textContent||"";
  body.textContent=(d.howDesc&&d.howDesc[i])||((slide.querySelector("p")||{}).textContent||"");
  closeBtn.setAttribute("aria-label",d.howClose||"Close");
+}
+function open(i){
+ render(i);
  lastFocus=document.activeElement;
  overlay.hidden=false;
  requestAnimationFrame(function(){overlay.classList.add("open")});
  closeBtn.focus();
 }
+/* v1.9.43 overlay follows active slide + language while open */
+function activeIdx(){var s=document.querySelectorAll(".feat-slide");for(var j=0;j<s.length;j++){if(s[j].classList.contains("active"))return j}return curIdx}
+if("MutationObserver" in window){
+ var mo=new MutationObserver(function(){if(overlay.hidden)return;var i=activeIdx();if(i!==curIdx)render(i)});
+ document.querySelectorAll(".feat-slide").forEach(function(s){mo.observe(s,{attributes:true,attributeFilter:["class"]})});
+}
+document.querySelectorAll("[data-lang]").forEach(function(b){b.addEventListener("click",function(){setTimeout(function(){if(!overlay.hidden)render(curIdx)},0)})});
 function close(){
  overlay.classList.remove("open");
  setTimeout(function(){overlay.hidden=true},220);
