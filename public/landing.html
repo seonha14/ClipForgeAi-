@@ -19,8 +19,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<script src="/lang-init.js?v=1.9.39"></script>
-<link rel="stylesheet" href="/landing.css?v=1.9.39">
+<script src="/lang-init.js?v=1.9.40"></script>
+<link rel="stylesheet" href="/landing.css?v=1.9.40">
 </head>
 <body>
 <a class="skip-link" href="#main">Lewati ke isi halaman / Skip to content</a>
@@ -203,6 +203,14 @@
           </div>
 
           <div class="cat-float" aria-hidden="true"><svg><use href="#cat"/></svg></div>
+          <div class="how-overlay" id="howOverlay" hidden>
+            <div class="how-dialog" role="dialog" aria-labelledby="howDialogTitle">
+              <button type="button" class="how-close" id="howClose" aria-label="Tutup">&times;</button>
+              <p class="kicker" id="howDialogKicker"></p>
+              <h3 id="howDialogTitle"></h3>
+              <p id="howDialogBody"></p>
+            </div>
+          </div>
         </div>
       <div class="feat-nav" aria-label="Navigasi fitur">
             <button type="button" id="featPrev" aria-label="Fitur sebelumnya">&#8249;</button>
@@ -379,15 +387,6 @@ curl_close($ch);
 </div>
 
 
-<div class="how-overlay" id="howOverlay" hidden>
-  <div class="how-backdrop" data-how-close></div>
-  <div class="how-dialog" role="dialog" aria-modal="true" aria-labelledby="howDialogTitle">
-    <button type="button" class="how-close" id="howClose" aria-label="Tutup">&times;</button>
-    <p class="kicker" id="howDialogKicker"></p>
-    <h3 id="howDialogTitle"></h3>
-    <p id="howDialogBody"></p>
-  </div>
-</div>
-<script src="/landing.js?v=1.9.39" defer></script>
+<script src="/landing.js?v=1.9.40" defer></script>
 </body>
 </html>

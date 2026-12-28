@@ -947,3 +947,18 @@ html[data-theme="dark"] .nav-menu{background:#211d14}
 .nav-menu a:hover,.nav-menu a:focus-visible,.nav-menu a:active{background:var(--yellow);color:#14110b}
 @media(max-width:899px){.hero{padding-top:108px!important}.top-right{gap:10px}.nav-menu{min-width:196px}}
 @media(prefers-reduced-motion:reduce){.nav-menu,.burger-btn span{transition:none}}
+
+/* v1.9.40 feature description fade overlay over illustration */
+.feat-visual .how-overlay{position:absolute;inset:0;z-index:30;display:block;padding:0;opacity:0;transition:opacity .25s ease;background:linear-gradient(to bottom,rgba(255,253,244,.97) 0%,rgba(255,253,244,.94) 46%,rgba(255,253,244,.55) 72%,rgba(255,253,244,0) 100%)}
+html[data-theme="dark"] .feat-visual .how-overlay{background:linear-gradient(to bottom,rgba(33,29,20,.97) 0%,rgba(33,29,20,.94) 46%,rgba(33,29,20,.55) 72%,rgba(33,29,20,0) 100%)}
+.feat-visual .how-overlay.open{opacity:1}
+.feat-visual .how-overlay[hidden]{display:none}
+.feat-visual .how-dialog{position:relative;width:auto;max-width:560px;background:transparent;border:0;border-radius:0;box-shadow:none;padding:30px 34px;transform:translateY(-8px);transition:transform .25s ease}
+html[data-theme="dark"] .feat-visual .how-dialog{background:transparent}
+.feat-visual .how-overlay.open .how-dialog{transform:none}
+.feat-visual .how-dialog h3{font-size:clamp(24px,3vw,36px);margin:10px 44px 12px 0}
+.feat-visual .how-dialog p:last-child{font-size:16px;line-height:1.65}
+.feat-visual .how-close{top:16px;right:16px;background:rgba(255,255,255,.7)}
+html[data-theme="dark"] .feat-visual .how-close{background:rgba(255,255,255,.08)}
+@media(max-width:899px){.feat-visual .how-dialog{padding:24px 22px}.feat-visual .how-dialog p:last-child{font-size:15px}}
+@media(prefers-reduced-motion:reduce){.feat-visual .how-overlay,.feat-visual .how-dialog{transition:none}}

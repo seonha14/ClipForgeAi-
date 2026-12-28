@@ -428,18 +428,16 @@ function open(i){
  lastFocus=document.activeElement;
  overlay.hidden=false;
  requestAnimationFrame(function(){overlay.classList.add("open")});
- document.body.style.overflow="hidden";
  closeBtn.focus();
 }
 function close(){
  overlay.classList.remove("open");
- document.body.style.overflow="";
  setTimeout(function(){overlay.hidden=true},220);
  if(lastFocus&&lastFocus.focus)lastFocus.focus();
 }
 document.querySelectorAll("[data-how]").forEach(function(b){b.addEventListener("click",function(){open(parseInt(b.getAttribute("data-how"),10))})});
 closeBtn.addEventListener("click",close);
-overlay.querySelector("[data-how-close]").addEventListener("click",close);
+overlay.addEventListener("click",function(e){if(e.target===overlay)close()});
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!overlay.hidden)close()});
 })();
 
