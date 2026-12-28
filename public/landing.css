@@ -874,3 +874,18 @@ html[data-theme="dark"] header{background:rgba(20,17,11,.88)}
 .hero{padding-top:150px}
 section[id]{scroll-margin-top:128px}
 @media(max-width:899px){.hero{padding-top:142px}.sub-bar{justify-content:flex-start}.sub-bar a{padding:0 14px}}
+
+/* v1.9.37 how overlay */
+button.how{background:none;border:0;border-bottom:2px solid currentColor;font:inherit;font-weight:700;cursor:pointer;padding:6px 2px;color:inherit}
+.how-overlay{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:20px;opacity:0;transition:opacity .22s ease}
+.how-overlay.open{opacity:1}
+.how-overlay[hidden]{display:none}
+.how-backdrop{position:absolute;inset:0;background:rgba(20,17,11,.55);backdrop-filter:blur(4px)}
+.how-dialog{position:relative;width:min(520px,100%);background:var(--card,#fffdf4);color:inherit;border:1px solid var(--line);border-radius:22px;padding:30px 28px 28px;box-shadow:0 24px 60px rgba(20,17,11,.28);transform:translateY(10px) scale(.98);transition:transform .22s ease}
+html[data-theme="dark"] .how-dialog{background:#211d14}
+.how-overlay.open .how-dialog{transform:none}
+.how-dialog h3{font-size:clamp(24px,4vw,34px);line-height:1.15;letter-spacing:-.02em;margin:10px 0 14px}
+.how-dialog p:last-child{font-size:16px;line-height:1.7;color:var(--grey);margin:0}
+.how-close{position:absolute;top:12px;right:12px;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:transparent;color:inherit;font-size:24px;line-height:1;cursor:pointer}
+.how-close:hover{background:var(--yellow);color:#14110b}
+@media(prefers-reduced-motion:reduce){.how-overlay,.how-dialog{transition:none}}

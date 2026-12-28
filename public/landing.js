@@ -29,7 +29,7 @@
       f4p:"Lihat views, likes, dan performa tiap video dari TikTok, YouTube, Instagram, dan Facebook dalam satu dashboard. Tahu mana yang jalan, tanpa buka empat aplikasi.", mockViews:"views",
       how:"Cara kerjanya", mockDrop:"TARUH VIDEOMU DI SINI", mockCal:"jadwal tayang",
       mockStat1:"platform tayang", mockStat2:"kali upload", mockStat3:"upload ulang",
-      apiH2:"API Integrate",apiP:"Hubungkan sistemmu ke UploadIn. Aplikasi, workflow, atau bot milikmu mengirim video dan jadwal lewat API UploadIn, lalu UploadIn mengurus antrean dan penayangan ke akun-akun yang terhubung.",apiCopy:"Salin",apiCopied:"Tersalin",navFitur:"Fitur",faqH2:"Pertanyaan yang paling sering ditanya", tabUmum:"Umum",
+      apiH2:"API Integrate",apiP:"Hubungkan sistemmu ke UploadIn. Aplikasi, workflow, atau bot milikmu mengirim video dan jadwal lewat API UploadIn, lalu UploadIn mengurus antrean dan penayangan ke akun-akun yang terhubung.",apiCopy:"Salin",apiCopied:"Tersalin",navFitur:"Fitur",howClose:"Tutup",howDesc:["Upload videomu sekali, lalu centang akun tujuan di TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels. UploadIn mengirim video yang sama ke semua akun pilihanmu, jadi kamu tidak upload ulang satu-satu.","Ini fitur antrean dan jadwal tayang yang sama. Kamu atur jam tayang tiap akun, videomu masuk queue, lalu UploadIn menayangkannya otomatis saat waktunya tiba. Kalau banyak akun, jadwalnya bisa digeser berurutan supaya tidak tayang serentak.","Semua akun dan postinganmu terkumpul di satu dashboard. Kamu bisa lihat mana yang sudah tayang, mana yang masih antre, dan mana yang gagal, tanpa membuka empat aplikasi.","Lihat performa videomu di semua platform dari satu tempat: views, likes, dan video mana yang paling jalan di TikTok, YouTube, Instagram, dan Facebook. Jadi kamu tahu konten seperti apa yang perlu dibuat lagi."],faqH2:"Pertanyaan yang paling sering ditanya", tabUmum:"Umum",
       q1:"UploadIn itu sebenarnya apa?",
       a1:"Alat sederhana buat posting video. Kamu upload satu video, UploadIn mempostingnya ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels — langsung atau terjadwal.",
       q2:"Akun siapa yang dipakai buat posting?",
@@ -98,7 +98,7 @@
       f4p:"See views, likes and performance for every video from TikTok, YouTube, Instagram and Facebook in one dashboard. Know what works, without opening four apps.", mockViews:"views",
       how:"How it works", mockDrop:"DROP YOUR VIDEO HERE", mockCal:"publish schedule",
       mockStat1:"platforms live", mockStat2:"single upload", mockStat3:"re-uploads",
-      apiH2:"API Integrate",apiP:"Connect your system to UploadIn. Your app, workflow or bot sends a video and a schedule through the UploadIn API, and UploadIn handles the queue and publishing to your connected accounts.",apiCopy:"Copy",apiCopied:"Copied",navFitur:"Features",faqH2:"Questions everyone asks first", tabUmum:"General",
+      apiH2:"API Integrate",apiP:"Connect your system to UploadIn. Your app, workflow or bot sends a video and a schedule through the UploadIn API, and UploadIn handles the queue and publishing to your connected accounts.",apiCopy:"Copy",apiCopied:"Copied",navFitur:"Features",howClose:"Close",howDesc:["Upload your video once, then tick the destination accounts on TikTok, YouTube Shorts, Instagram Reels and Facebook Reels. UploadIn sends the same video to every account you chose, so you never re-upload one by one.","This is the same queue and publish-schedule feature. You set a publish time for each account, your video enters the queue, and UploadIn publishes it automatically when the time comes. With many accounts, times can be staggered so they do not all go live at once.","All your accounts and posts live in one dashboard. See what is already live, what is still queued, and what failed, without opening four apps.","See how your videos perform across every platform in one place: views, likes, and which video is doing best on TikTok, YouTube, Instagram and Facebook. So you know what kind of content to make next."],faqH2:"Questions everyone asks first", tabUmum:"General",
       q1:"What does UploadIn actually do?",
       a1:"It is a simple video posting tool. You upload one video, UploadIn posts it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels — instantly or on schedule.",
       q2:"Whose accounts does it post to?",
@@ -148,7 +148,7 @@
       bubbleText = document.getElementById("bubbleText");
 
   function setLang(l){
-    lang = l;
+    lang = l; window.__uploadinLang = l; window.__uploadinDict = dict;
     try { localStorage.setItem("uploadin-lang", l); } catch (e) {}
     document.documentElement.lang = l;
     document.querySelectorAll("[data-i18n]").forEach(function(el){
@@ -409,4 +409,36 @@ if(!tabs.length)return;
 function show(name){tabs.forEach(function(t){var on=t.getAttribute("data-api-tab")===name;t.classList.toggle("active",on);t.setAttribute("aria-selected",on?"true":"false")});panels.forEach(function(p){var on=p.getAttribute("data-api-panel")===name;p.classList.toggle("active",on);p.hidden=!on})}
 tabs.forEach(function(t){t.addEventListener("click",function(){show(t.getAttribute("data-api-tab"))})});
 if(copy)copy.addEventListener("click",function(){var active=document.querySelector("[data-api-panel].active code");if(!active)return;var done=function(){var old=copy.textContent;copy.textContent=document.documentElement.lang==="id"?"Tersalin":"Copied";setTimeout(function(){copy.textContent=old},1600)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(active.textContent).then(done).catch(function(){})}else{var ta=document.createElement("textarea");ta.value=active.textContent;document.body.appendChild(ta);ta.select();try{document.execCommand("copy");done()}catch(e){}ta.remove()}});
+})();
+
+/* v1.9.37 feature how-it-works fade overlay */
+(function(){
+var overlay=document.getElementById("howOverlay"),closeBtn=document.getElementById("howClose");
+if(!overlay)return;
+var kicker=document.getElementById("howDialogKicker"),title=document.getElementById("howDialogTitle"),body=document.getElementById("howDialogBody");
+var lastFocus=null;
+function open(i){
+ var slide=document.querySelectorAll(".feat-slide")[i]; if(!slide)return;
+ var lang=window.__uploadinLang||document.documentElement.lang||"en";
+ var dict=window.__uploadinDict||{}; var d=dict[lang]||{};
+ kicker.textContent=(slide.querySelector(".kicker")||{}).textContent||"";
+ title.textContent=(slide.querySelector("h3")||{}).textContent||"";
+ body.textContent=(d.howDesc&&d.howDesc[i])||((slide.querySelector("p")||{}).textContent||"");
+ closeBtn.setAttribute("aria-label",d.howClose||"Close");
+ lastFocus=document.activeElement;
+ overlay.hidden=false;
+ requestAnimationFrame(function(){overlay.classList.add("open")});
+ document.body.style.overflow="hidden";
+ closeBtn.focus();
+}
+function close(){
+ overlay.classList.remove("open");
+ document.body.style.overflow="";
+ setTimeout(function(){overlay.hidden=true},220);
+ if(lastFocus&&lastFocus.focus)lastFocus.focus();
+}
+document.querySelectorAll("[data-how]").forEach(function(b){b.addEventListener("click",function(){open(parseInt(b.getAttribute("data-how"),10))})});
+closeBtn.addEventListener("click",close);
+overlay.querySelector("[data-how-close]").addEventListener("click",close);
+document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!overlay.hidden)close()});
 })();

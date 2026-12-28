@@ -108,25 +108,25 @@
             <div class="kicker" data-i18n="f1k">Capek upload satu-satu?</div>
             <h3 data-i18n="f1h">Upload Sekali, Posting ke Mana-mana</h3>
             <p data-i18n="f1p">Pilih videomu, centang mau posting ke mana saja, selesai. UploadIn yang mengantar ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels.</p>
-            <a class="how" href="#flow"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
+            <button type="button" class="how" data-how="0"><span data-i18n="how">Cara kerjanya</span> <em>→</em></button>
           </article>
           <article class="feat-slide">
             <div class="kicker" data-i18n="f2k">Jam posting beda-beda?</div>
             <h3 data-i18n="f2h">Jadwalkan, Biar UploadIn yang Jalan</h3>
             <p data-i18n="f2p">Atur jadwal tayang untuk tiap akun. Kamu bisa tidur, kerja, atau ngopi — videomu tetap tayang di jam yang kamu mau.</p>
-            <a class="how" href="#flow"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
+            <button type="button" class="how" data-how="1"><span data-i18n="how">Cara kerjanya</span> <em>→</em></button>
           </article>
           <article class="feat-slide">
             <div class="kicker" data-i18n="f3k">Nggak tahu mana yang jalan?</div>
             <h3 data-i18n="f3h">Pantau Semua dari Satu Dashboard</h3>
             <p data-i18n="f3p">Status tiap postingan dan statistik channel-mu terkumpul di satu tempat. Nggak perlu buka empat aplikasi buat cek satu video.</p>
-            <a class="how" href="#flow"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
+            <button type="button" class="how" data-how="2"><span data-i18n="how">Cara kerjanya</span> <em>→</em></button>
           </article>
           <article class="feat-slide">
             <div class="kicker" data-i18n="f4k">Video mana yang paling jalan?</div>
             <h3 data-i18n="f4h">Analytics Semua Platform</h3>
             <p data-i18n="f4p">Lihat views, likes, dan performa tiap video dari TikTok, YouTube, Instagram, dan Facebook dalam satu dashboard. Tahu mana yang jalan, tanpa buka empat aplikasi.</p>
-            <a class="how" href="#flow"><span data-i18n="how">Cara kerjanya</span> <em>→</em></a>
+            <button type="button" class="how" data-how="3"><span data-i18n="how">Cara kerjanya</span> <em>→</em></button>
           </article>
         </div>
 
@@ -375,6 +375,16 @@ curl_close($ch);
   </button>
 </div>
 
+
+<div class="how-overlay" id="howOverlay" hidden>
+  <div class="how-backdrop" data-how-close></div>
+  <div class="how-dialog" role="dialog" aria-modal="true" aria-labelledby="howDialogTitle">
+    <button type="button" class="how-close" id="howClose" aria-label="Tutup">&times;</button>
+    <p class="kicker" id="howDialogKicker"></p>
+    <h3 id="howDialogTitle"></h3>
+    <p id="howDialogBody"></p>
+  </div>
+</div>
 <script src="/landing.js" defer></script>
 </body>
 </html>
