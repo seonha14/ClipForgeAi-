@@ -832,3 +832,23 @@ footer a{display:inline-flex;align-items:center;min-height:44px}
  .feat-visual{height:380px!important;margin:8px 12px 76px!important}
  .feat-nav{position:absolute!important;right:12px!important;bottom:12px!important;left:auto!important;top:auto!important;z-index:6}
 }
+
+/* v1.9.34 short Fitur heading + Analytics slide */
+:root{--pastel4:linear-gradient(135deg,#e8e4fb,#d8d0f7 55%,#c3b8ef)}
+html[data-theme="dark"]{--pastel4:linear-gradient(135deg,#2b2745,#241f3d 55%,#1d1933)}
+.pastel.p4{background:var(--pastel4)}
+.analytics-window{width:min(380px,88%)}
+.analytics-chart{background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:14px;padding:10px 12px 4px;margin-bottom:12px}
+.analytics-chart svg{width:100%;height:auto;display:block}
+.analytics-rows{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.analytics-rows>div{display:flex;align-items:baseline;gap:6px;background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:12px;padding:9px 11px;min-width:0}
+.analytics-rows span{font-size:12px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.analytics-rows b{font-size:16px;margin-left:auto}
+.analytics-rows small{font-size:11px;color:var(--grey)}
+@media(max-width:899px){
+ .feat-slide:nth-child(4) h3::after{content:"Analytics"}
+ html[lang="id"] .feat-slide:nth-child(4) h3::after{content:"Analytics"}
+ .analytics-window{width:min(340px,92%)!important}
+ .analytics-rows span{font-size:11px}
+ .analytics-rows b{font-size:14px}
+}

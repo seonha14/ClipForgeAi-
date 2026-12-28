@@ -18,13 +18,15 @@
       cap4:"UploadIn postingkan — langsung atau terjadwal.",
       step1:"Hubungkan akun", step2:"Upload video",
       step3:"Pilih platform", step4:"Tayang terjadwal", howTitle:"Cara kerja UploadIn",
-      featH2:'Cara kerjanya: di mana UploadIn <span class="a">menghemat waktumu.</span>',
+      featH2:'Fitur',
       f1k:"Capek upload satu-satu?", f1h:"Upload Sekali, Posting ke Mana-mana",
       f1p:"Pilih videomu, centang mau posting ke mana saja, selesai. UploadIn yang mengantar ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels.",
       f2k:"Jam posting beda-beda?", f2h:"Jadwalkan, Biar UploadIn yang Jalan",
       f2p:"Atur jadwal tayang untuk tiap akun. Kamu bisa tidur, kerja, atau ngopi — videomu tetap tayang di jam yang kamu mau.",
       f3k:"Nggak tahu mana yang jalan?", f3h:"Pantau Semua dari Satu Dashboard",
       f3p:"Status tiap postingan dan statistik channel-mu terkumpul di satu tempat. Nggak perlu buka empat aplikasi buat cek satu video.",
+      f4k:"Video mana yang paling jalan?", f4h:"Analytics Semua Platform",
+      f4p:"Lihat views, likes, dan performa tiap video dari TikTok, YouTube, Instagram, dan Facebook dalam satu dashboard. Tahu mana yang jalan, tanpa buka empat aplikasi.", mockViews:"views",
       how:"Cara kerjanya", mockDrop:"TARUH VIDEOMU DI SINI", mockCal:"jadwal tayang",
       mockStat1:"platform tayang", mockStat2:"kali upload", mockStat3:"upload ulang",
       apiH2:"Auto-post dari sistemmu sendiri.",apiP:"API UploadIn adalah API milik UploadIn sendiri. Developer bisa menghubungkan sistemnya ke UploadIn untuk auto-post: kirim video dan jadwal lewat API UploadIn, tayang ke empat platform.",faqH2:"Pertanyaan yang paling sering ditanya", tabUmum:"Umum",
@@ -85,13 +87,15 @@
       cap4:"UploadIn posts it — now or on schedule.",
       step1:"Connect accounts", step2:"Upload video",
       step3:"Choose platforms", step4:"Go live on schedule", howTitle:"How UploadIn works",
-      featH2:'How it works: where UploadIn <span class="a">saves your time.</span>',
+      featH2:'Features',
       f1k:"Tired of uploading one by one?", f1h:"Upload Once, Post Everywhere",
       f1p:"Pick your video, tick where it should go, done. UploadIn delivers it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels.",
       f2k:"Different posting times?", f2h:"Schedule It, UploadIn Runs It",
       f2p:"Set a publish time for each account. Sleep, work, grab a coffee — your video still goes live exactly when you planned.",
       f3k:"Not sure what actually posted?", f3h:"Watch Everything From One Dashboard",
       f3p:"Post status and your channel stats in one place. No opening four apps just to check on one video.",
+      f4k:"Which video is performing best?", f4h:"Analytics Across Platforms",
+      f4p:"See views, likes and performance for every video from TikTok, YouTube, Instagram and Facebook in one dashboard. Know what works, without opening four apps.", mockViews:"views",
       how:"How it works", mockDrop:"DROP YOUR VIDEO HERE", mockCal:"publish schedule",
       mockStat1:"platforms live", mockStat2:"single upload", mockStat3:"re-uploads",
       apiH2:"Auto-post from your own system.",apiP:"The UploadIn API is UploadIn's own API. Developers connect their system to UploadIn to auto-post: send a video and a schedule through the UploadIn API, published to four platforms.",faqH2:"Questions everyone asks first", tabUmum:"General",
@@ -188,14 +192,14 @@
     var total = track.offsetHeight - window.innerHeight;
     if (total <= 0) return;
     var p = Math.min(1, Math.max(0, -r.top / Math.max(1, total)));
-    setSlide(Math.min(2, Math.floor(p * 3)));
+    setSlide(Math.min(slides.length - 1, Math.floor(p * slides.length)));
   }
   dotBtns.forEach(function(b, i){
     b.addEventListener("click", function(){
       var top = track.getBoundingClientRect().top + window.scrollY;
       var total = track.offsetHeight - window.innerHeight;
       if (total <= 0){ setSlide(i); return; }
-      window.scrollTo({ top: top + total * (i / 3 + 0.08), behavior: reduced ? "auto" : "smooth" });
+      window.scrollTo({ top: top + total * (i / slides.length + 0.08), behavior: reduced ? "auto" : "smooth" });
     });
   });
 
