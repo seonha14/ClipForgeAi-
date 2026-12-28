@@ -29,7 +29,7 @@
       f4p:"Lihat views, likes, dan performa tiap video dari TikTok, YouTube, Instagram, dan Facebook dalam satu dashboard. Tahu mana yang jalan, tanpa buka empat aplikasi.", mockViews:"views",
       how:"Cara kerjanya", mockDrop:"TARUH VIDEOMU DI SINI", mockCal:"jadwal tayang",
       mockStat1:"platform tayang", mockStat2:"kali upload", mockStat3:"upload ulang",
-      apiH2:"Auto-post dari sistemmu sendiri.",apiP:"API UploadIn adalah API milik UploadIn sendiri. Developer bisa menghubungkan sistemnya ke UploadIn untuk auto-post: kirim video dan jadwal lewat API UploadIn, tayang ke empat platform.",faqH2:"Pertanyaan yang paling sering ditanya", tabUmum:"Umum",
+      apiH2:"API Integrate",apiP:"Hubungkan sistemmu ke UploadIn. Aplikasi, workflow, atau bot milikmu mengirim video dan jadwal lewat API UploadIn, lalu UploadIn mengurus antrean dan penayangan ke akun-akun yang terhubung.",apiCopy:"Salin",apiCopied:"Tersalin",faqH2:"Pertanyaan yang paling sering ditanya", tabUmum:"Umum",
       q1:"UploadIn itu sebenarnya apa?",
       a1:"Alat sederhana buat posting video. Kamu upload satu video, UploadIn mempostingnya ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels — langsung atau terjadwal.",
       q2:"Akun siapa yang dipakai buat posting?",
@@ -98,7 +98,7 @@
       f4p:"See views, likes and performance for every video from TikTok, YouTube, Instagram and Facebook in one dashboard. Know what works, without opening four apps.", mockViews:"views",
       how:"How it works", mockDrop:"DROP YOUR VIDEO HERE", mockCal:"publish schedule",
       mockStat1:"platforms live", mockStat2:"single upload", mockStat3:"re-uploads",
-      apiH2:"Auto-post from your own system.",apiP:"The UploadIn API is UploadIn's own API. Developers connect their system to UploadIn to auto-post: send a video and a schedule through the UploadIn API, published to four platforms.",faqH2:"Questions everyone asks first", tabUmum:"General",
+      apiH2:"API Integrate",apiP:"Connect your system to UploadIn. Your app, workflow or bot sends a video and a schedule through the UploadIn API, and UploadIn handles the queue and publishing to your connected accounts.",apiCopy:"Copy",apiCopied:"Copied",faqH2:"Questions everyone asks first", tabUmum:"General",
       q1:"What does UploadIn actually do?",
       a1:"It is a simple video posting tool. You upload one video, UploadIn posts it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels — instantly or on schedule.",
       q2:"Whose accounts does it post to?",
@@ -424,4 +424,13 @@ dots.forEach(function(b,i){b.addEventListener("click",function(){go(i)})});
 var sx=null;
 if(card){card.addEventListener("touchstart",function(e){sx=e.touches[0].clientX},{passive:true});
 card.addEventListener("touchend",function(e){if(sx===null)return;var dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>48)go(cur+(dx<0?1:-1));sx=null},{passive:true})}
+})();
+
+/* v1.9.35 API language tabs + copy */
+(function(){
+var tabs=document.querySelectorAll("[data-api-tab]"),panels=document.querySelectorAll("[data-api-panel]"),copy=document.getElementById("apiCopy");
+if(!tabs.length)return;
+function show(name){tabs.forEach(function(t){var on=t.getAttribute("data-api-tab")===name;t.classList.toggle("active",on);t.setAttribute("aria-selected",on?"true":"false")});panels.forEach(function(p){var on=p.getAttribute("data-api-panel")===name;p.classList.toggle("active",on);p.hidden=!on})}
+tabs.forEach(function(t){t.addEventListener("click",function(){show(t.getAttribute("data-api-tab"))})});
+if(copy)copy.addEventListener("click",function(){var active=document.querySelector("[data-api-panel].active code");if(!active)return;var done=function(){var old=copy.textContent;copy.textContent=document.documentElement.lang==="id"?"Tersalin":"Copied";setTimeout(function(){copy.textContent=old},1600)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(active.textContent).then(done).catch(function(){})}else{var ta=document.createElement("textarea");ta.value=active.textContent;document.body.appendChild(ta);ta.select();try{document.execCommand("copy");done()}catch(e){}ta.remove()}});
 })();

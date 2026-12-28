@@ -215,18 +215,90 @@
 <div class="api-grid">
 <div>
 <p class="api-tag">API UPLOADIN</p>
-<h2 data-i18n="apiH2">Auto-post dari sistemmu sendiri.</h2>
-<p class="api-p" data-i18n="apiP">API UploadIn adalah API milik UploadIn sendiri. Developer bisa menghubungkan sistemnya ke UploadIn untuk auto-post: kirim video dan jadwal lewat API UploadIn, tayang ke empat platform.</p>
+<h2 data-i18n="apiH2">API Integrate</h2>
+<p class="api-p" data-i18n="apiP">Hubungkan sistemmu ke UploadIn. Aplikasi, workflow, atau bot milikmu mengirim video dan jadwal lewat API UploadIn, lalu UploadIn mengurus antrean dan penayangan ke akun-akun yang terhubung.</p>
 </div>
-<pre class="api-code"><code>POST /api/v1/uploads
-Authorization: Bearer &lt;api-key&gt;
+<div class="api-box">
+<div class="api-tabs" role="tablist" aria-label="Contoh kode API">
+<button type="button" class="active" data-api-tab="curl" role="tab" aria-selected="true">cURL</button>
+<button type="button" data-api-tab="javascript" role="tab" aria-selected="false">JavaScript</button>
+<button type="button" data-api-tab="python" role="tab" aria-selected="false">Python</button>
+<button type="button" data-api-tab="php" role="tab" aria-selected="false">PHP</button>
+<button type="button" class="api-copy" id="apiCopy" data-i18n="apiCopy">Salin</button>
+</div>
+<pre class="api-code api-panel active" data-api-panel="curl"><code>curl -X POST https://uploadin.id/api/v1/publish \
+  -H &quot;X-API-Key: $UPLOADIN_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#x27;{
+    &quot;video_url&quot;: &quot;https://example.com/video.mp4&quot;,
+    &quot;title&quot;: &quot;Video saya&quot;,
+    &quot;description&quot;: &quot;Caption video&quot;,
+    &quot;hashtags&quot;: [&quot;#klip&quot;, &quot;#viral&quot;],
+    &quot;accounts&quot;: &quot;all&quot;,
+    &quot;mode&quot;: &quot;schedule&quot;,
+    &quot;scheduled_at&quot;: &quot;2026-12-28T19:00:00+07:00&quot;
+  }&#x27;
+</code></pre>
+<pre class="api-code api-panel" data-api-panel="javascript" hidden><code>const res = await fetch(&quot;https://uploadin.id/api/v1/publish&quot;, {
+  method: &quot;POST&quot;,
+  headers: {
+    &quot;X-API-Key&quot;: process.env.UPLOADIN_API_KEY,
+    &quot;Content-Type&quot;: &quot;application/json&quot;
+  },
+  body: JSON.stringify({
+    video_url: &quot;https://example.com/video.mp4&quot;,
+    title: &quot;Video saya&quot;,
+    description: &quot;Caption video&quot;,
+    hashtags: [&quot;#klip&quot;, &quot;#viral&quot;],
+    accounts: &quot;all&quot;,
+    mode: &quot;schedule&quot;,
+    scheduled_at: &quot;2026-12-28T19:00:00+07:00&quot;
+  })
+});
+const data = await res.json();
+</code></pre>
+<pre class="api-code api-panel" data-api-panel="python" hidden><code>import os
+import requests
 
-{
-  "video_url": "https://…/video.mp4",
-  "platforms": ["tiktok", "youtube",
-    "instagram", "facebook"],
-  "schedule_at": "2026-12-27T19:00:00+07:00"
-}</code></pre>
+res = requests.post(
+    &quot;https://uploadin.id/api/v1/publish&quot;,
+    headers={&quot;X-API-Key&quot;: os.environ[&quot;UPLOADIN_API_KEY&quot;]},
+    json={
+        &quot;video_url&quot;: &quot;https://example.com/video.mp4&quot;,
+        &quot;title&quot;: &quot;Video saya&quot;,
+        &quot;description&quot;: &quot;Caption video&quot;,
+        &quot;hashtags&quot;: [&quot;#klip&quot;, &quot;#viral&quot;],
+        &quot;accounts&quot;: &quot;all&quot;,
+        &quot;mode&quot;: &quot;schedule&quot;,
+        &quot;scheduled_at&quot;: &quot;2026-12-28T19:00:00+07:00&quot;,
+    },
+    timeout=30,
+)
+data = res.json()
+</code></pre>
+<pre class="api-code api-panel" data-api-panel="php" hidden><code>&lt;?php
+$ch = curl_init(&quot;https://uploadin.id/api/v1/publish&quot;);
+curl_setopt_array($ch, [
+    CURLOPT_POST =&gt; true,
+    CURLOPT_RETURNTRANSFER =&gt; true,
+    CURLOPT_HTTPHEADER =&gt; [
+        &quot;X-API-Key: &quot; . getenv(&quot;UPLOADIN_API_KEY&quot;),
+        &quot;Content-Type: application/json&quot;,
+    ],
+    CURLOPT_POSTFIELDS =&gt; json_encode([
+        &quot;video_url&quot; =&gt; &quot;https://example.com/video.mp4&quot;,
+        &quot;title&quot; =&gt; &quot;Video saya&quot;,
+        &quot;description&quot; =&gt; &quot;Caption video&quot;,
+        &quot;hashtags&quot; =&gt; [&quot;#klip&quot;, &quot;#viral&quot;],
+        &quot;accounts&quot; =&gt; &quot;all&quot;,
+        &quot;mode&quot; =&gt; &quot;schedule&quot;,
+        &quot;scheduled_at&quot; =&gt; &quot;2026-12-28T19:00:00+07:00&quot;,
+    ]),
+]);
+$data = json_decode(curl_exec($ch), true);
+curl_close($ch);
+</code></pre>
+</div>
 </div>
 </section>
 <!-- FAQ -->

@@ -852,3 +852,14 @@ html[data-theme="dark"]{--pastel4:linear-gradient(135deg,#2b2745,#241f3d 55%,#1d
  .analytics-rows span{font-size:11px}
  .analytics-rows b{font-size:14px}
 }
+
+/* v1.9.35 API Integrate tabs */
+.api-box{min-width:0}
+.api-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.api-tabs button{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:99px;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:650;cursor:pointer}
+.api-tabs button.active{background:#14110b;color:#ffd21a;border-color:#14110b}
+html[data-theme="dark"] .api-tabs button.active{background:#f5f1e6;color:#14110b}
+.api-tabs .api-copy{margin-left:auto}
+.api-panel{max-height:420px;overflow:auto}
+.api-panel[hidden]{display:none}
+@media(max-width:520px){.api-tabs button{padding:0 11px;font-size:12.5px}.api-code{font-size:12px;padding:18px}}
