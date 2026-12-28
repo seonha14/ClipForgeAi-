@@ -19,8 +19,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<script src="/lang-init.js?v=1.9.44"></script>
-<link rel="stylesheet" href="/landing.css?v=1.9.44">
+<script src="/lang-init.js?v=1.9.45"></script>
+<link rel="stylesheet" href="/landing.css?v=1.9.45">
 </head>
 <body>
 <a class="skip-link" href="#main">Lewati ke isi halaman / Skip to content</a>
@@ -68,7 +68,7 @@
     <div class="stage-wrap" id="stageWrap">
       <div class="stage" id="stage">
         <video class="stage-video" id="flowVideo" src="/flow-motion.mp4" poster="/flow-poster.jpg" autoplay loop playsinline preload="none" aria-label="UploadIn flow"></video>
-        <button type="button" class="stage-play-overlay" id="flowOverlay" hidden aria-label="Play with sound"><span class="overlay-btn">&#9654;</span><span data-i18n="flowPlaySound">Putar dengan suara</span></button>
+        <button type="button" class="stage-play-overlay" id="flowOverlay" aria-label="Play"><span class="overlay-btn" id="flowOverlayIcon">&#9654;</span><span class="overlay-label" data-i18n="flowPlaySound">Putar dengan suara</span></button>
       </div>
       <div class="stage-controls">
         <button type="button" class="play-btn" id="playBtn" aria-label="Pause"><span id="playIcon">❚❚</span></button>
@@ -387,6 +387,6 @@ curl_close($ch);
 </div>
 
 
-<script src="/landing.js?v=1.9.44" defer></script>
+<script src="/landing.js?v=1.9.45" defer></script>
 </body>
 </html>

@@ -1001,3 +1001,17 @@ html[data-theme="dark"] .nav-menu{background:rgba(33,29,20,.88);border-color:rgb
 .nav-menu a:active{background:rgba(245,197,24,.32)}
 @media(max-width:899px){.top-right{gap:4px}.nav-menu{min-width:200px}}
 @media(prefers-reduced-motion:reduce){.theme-btn,.burger-btn,.nav-menu a{transition:none}}
+
+  /* v1.9.45 hero video center play/pause overlay */
+  .stage{position:relative}
+  .stage-play-overlay{inset:auto;top:50%;left:50%;transform:translate(-50%,-50%);width:auto;height:auto;background:transparent;padding:0;gap:10px;transition:opacity .25s ease}
+  .stage-play-overlay .overlay-btn{width:72px;height:72px;font-size:26px;padding-left:0;background:rgba(255,212,0,.92);backdrop-filter:blur(10px) saturate(160%);-webkit-backdrop-filter:blur(10px) saturate(160%);border:1px solid rgba(255,255,255,.55);transition:transform .2s ease,opacity .25s ease,background .25s ease}
+  .stage-play-overlay.is-paused .overlay-btn{padding-left:5px}
+  .stage-play-overlay .overlay-label{background:rgba(10,10,10,.55);color:#fff;padding:6px 14px;border-radius:999px;font-size:14px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  .stage-play-overlay.is-playing{opacity:.55}
+  .stage-play-overlay.is-playing .overlay-label{display:none}
+  .stage-play-overlay.is-playing .overlay-btn{background:rgba(10,10,10,.38);color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.28)}
+  .stage-play-overlay:hover,.stage-play-overlay:focus-visible{opacity:1}
+  .stage-play-overlay:hover .overlay-btn{transform:scale(1.06)}
+  .stage-play-overlay:focus-visible{outline:3px solid var(--yellow);outline-offset:6px;border-radius:999px}
+  @media (max-width:640px){.stage-play-overlay .overlay-btn{width:60px;height:60px;font-size:22px}}

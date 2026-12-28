@@ -234,13 +234,24 @@
     stageTime.textContent = "0:" + (sec < 10 ? "0" : "") + sec + " / 0:" + (tot < 10 ? "0" : "") + tot;
   }
   var flowOverlay = document.getElementById("flowOverlay");
+  var flowOverlayIcon = document.getElementById("flowOverlayIcon");
   function setPlayUI(){
-    playIcon.textContent = flowVideo.paused ? "\u25B6" : "\u275A\u275A";
-    playBtn.setAttribute("aria-label", flowVideo.paused ? "Play" : "Pause");
+    var paused = flowVideo.paused;
+    playIcon.textContent = paused ? "\u25B6" : "\u275A\u275A";
+    playBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
+    if (flowOverlayIcon) flowOverlayIcon.textContent = paused ? "\u25B6" : "\u275A\u275A";
+    flowOverlay.setAttribute("aria-label", paused ? "Play" : "Pause");
+    flowOverlay.classList.toggle("is-playing", !paused);
+    flowOverlay.classList.toggle("is-paused", paused);
   }
   function tryPlay(){
     var p = flowVideo.play();
-    if (p && p.catch){ p.catch(function(){ flowOverlay.hidden = false; setPlayUI(); }); }
+    if (p && p.catch){ p.catch(function(){ flowPlaying = false; setPlayUI(); }); }
+  }
+  function toggleFlow(){
+    if (flowVideo.paused){ flowPlaying = true; tryPlay(); }
+    else { flowPlaying = false; flowVideo.pause(); }
+    setPlayUI();
   }
   function switchFlowLang(l){
     var src = l === "id" ? "/flow-motion-id.mp4" : "/flow-motion.mp4";
@@ -265,7 +276,7 @@
     if (flowVideo.duration && isFinite(flowVideo.duration)) FLOW_LEN = flowVideo.duration;
   });
   flowVideo.addEventListener("timeupdate", function(){ flowRender(flowVideo.currentTime || 0); });
-  flowVideo.addEventListener("play", function(){ flowOverlay.hidden = true; flowPlaying = true; setPlayUI(); });
+  flowVideo.addEventListener("play", function(){ flowPlaying = true; setPlayUI(); });
   flowVideo.addEventListener("pause", function(){ setPlayUI(); });
   flowRender(0);
   try { if (localStorage.getItem("uploadin-lang") === "id") switchFlowLang("id"); } catch (e) {}
@@ -273,27 +284,28 @@
     flowVideo.removeAttribute("autoplay");
     flowVideo.pause();
     flowPlaying = false;
-    flowOverlay.hidden = false;
     setPlayUI();
   } else if ("IntersectionObserver" in window){
     new IntersectionObserver(function(entries){
       flowVisible = entries[0].isIntersecting;
       if (flowVisible && flowPlaying){ tryPlay(); }
-      else if (!flowVisible){ flowVideo.pause(); }
+      else if (!flowVisible && !flowVideo.paused){
+        /* scrolled away (e.g. to Fitur): auto-stop, resume only via user play */
+        flowPlaying = false;
+        flowVideo.pause();
+        setPlayUI();
+      }
     }, { threshold: 0.35 }).observe(stage);
+    document.addEventListener("visibilitychange", function(){
+      if (document.hidden && !flowVideo.paused){ flowPlaying = false; flowVideo.pause(); setPlayUI(); }
+    });
   } else {
     tryPlay();
   }
-  flowOverlay.addEventListener("click", function(){
-    flowPlaying = true;
-    flowOverlay.hidden = true;
-    tryPlay();
-  });
-  playBtn.addEventListener("click", function(){
-    if (flowVideo.paused){ flowPlaying = true; flowOverlay.hidden = true; tryPlay(); }
-    else { flowPlaying = false; flowVideo.pause(); }
-    setPlayUI();
-  });
+  flowOverlay.addEventListener("click", toggleFlow);
+  flowVideo.addEventListener("click", toggleFlow);
+  playBtn.addEventListener("click", toggleFlow);
+  setPlayUI();
 
   /* ---------- faq ---------- */
   var tabBtns = document.querySelectorAll("#tabs button");
