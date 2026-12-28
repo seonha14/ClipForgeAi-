@@ -217,6 +217,7 @@
   var savedLang = "en";
   try { savedLang = localStorage.getItem("uploadin-lang") || "en"; } catch (e) {}
   setLang(savedLang === "id" ? "id" : "en");
+  document.documentElement.classList.remove("i18n-pending");
 
   /* theme toggle (persisted) */
   (function(){

@@ -29,7 +29,7 @@
       f4p:"Lihat views, likes, dan performa tiap video dari TikTok, YouTube, Instagram, dan Facebook dalam satu dashboard. Tahu mana yang jalan, tanpa buka empat aplikasi.", mockViews:"views",
       how:"Cara kerjanya", mockDrop:"TARUH VIDEOMU DI SINI", mockCal:"jadwal tayang",
       mockStat1:"platform tayang", mockStat2:"kali upload", mockStat3:"upload ulang",
-      apiH2:"API Integrate",apiP:"Hubungkan sistemmu ke UploadIn. Aplikasi, workflow, atau bot milikmu mengirim video dan jadwal lewat API UploadIn, lalu UploadIn mengurus antrean dan penayangan ke akun-akun yang terhubung.",apiCopy:"Salin",apiCopied:"Tersalin",faqH2:"Pertanyaan yang paling sering ditanya", tabUmum:"Umum",
+      apiH2:"API Integrate",apiP:"Hubungkan sistemmu ke UploadIn. Aplikasi, workflow, atau bot milikmu mengirim video dan jadwal lewat API UploadIn, lalu UploadIn mengurus antrean dan penayangan ke akun-akun yang terhubung.",apiCopy:"Salin",apiCopied:"Tersalin",navFitur:"Fitur",faqH2:"Pertanyaan yang paling sering ditanya", tabUmum:"Umum",
       q1:"UploadIn itu sebenarnya apa?",
       a1:"Alat sederhana buat posting video. Kamu upload satu video, UploadIn mempostingnya ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels — langsung atau terjadwal.",
       q2:"Akun siapa yang dipakai buat posting?",
@@ -98,7 +98,7 @@
       f4p:"See views, likes and performance for every video from TikTok, YouTube, Instagram and Facebook in one dashboard. Know what works, without opening four apps.", mockViews:"views",
       how:"How it works", mockDrop:"DROP YOUR VIDEO HERE", mockCal:"publish schedule",
       mockStat1:"platforms live", mockStat2:"single upload", mockStat3:"re-uploads",
-      apiH2:"API Integrate",apiP:"Connect your system to UploadIn. Your app, workflow or bot sends a video and a schedule through the UploadIn API, and UploadIn handles the queue and publishing to your connected accounts.",apiCopy:"Copy",apiCopied:"Copied",faqH2:"Questions everyone asks first", tabUmum:"General",
+      apiH2:"API Integrate",apiP:"Connect your system to UploadIn. Your app, workflow or bot sends a video and a schedule through the UploadIn API, and UploadIn handles the queue and publishing to your connected accounts.",apiCopy:"Copy",apiCopied:"Copied",navFitur:"Features",faqH2:"Questions everyone asks first", tabUmum:"General",
       q1:"What does UploadIn actually do?",
       a1:"It is a simple video posting tool. You upload one video, UploadIn posts it to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels — instantly or on schedule.",
       q2:"Whose accounts does it post to?",
@@ -354,6 +354,7 @@
   var savedLang = "en";
   try { savedLang = localStorage.getItem("uploadin-lang") || "en"; } catch (e) {}
   setLang(savedLang === "id" ? "id" : "en");
+  document.documentElement.classList.remove("i18n-pending");
 
   /* theme toggle (persisted) */
   (function(){
@@ -386,31 +387,6 @@
 
 /* v1.9.23 timeline play on view */
 (function(){var t=document.querySelector(".how-timeline");if(!t)return;if(!("IntersectionObserver" in window)){t.classList.add("play");return}new IntersectionObserver(function(es){es.forEach(function(e){t.classList.toggle("play",e.isIntersecting)})},{threshold:.35}).observe(t)})();
-
-/* v1.9.31 accessibility voice */
-(function(){
-var btn=document.getElementById("voiceBtn"),status=document.getElementById("voiceStatus");
-if(!btn||!("speechSynthesis" in window))return;
-function lang(){try{return localStorage.getItem("uploadin-lang")||"en"}catch(e){return"en"}}
-function label(){var id=lang()==="id";btn.setAttribute("aria-label",speechSynthesis.speaking?(id?"Berhenti membaca":"Stop reading"):(id?"Dengarkan isi halaman":"Listen to this page"))}
-function announce(t){if(status)status.textContent=t}
-function stop(){speechSynthesis.cancel();btn.setAttribute("aria-pressed","false");label();announce(lang()==="id"?"Pembacaan berhenti.":"Reading stopped.")}
-function play(){
- if(speechSynthesis.speaking){stop();return}
- var id=lang()==="id";
- var els=document.querySelectorAll("main h1,main h2,main p,main li,main .how-step b");
- var text=[];els.forEach(function(e){var t=(e.innerText||"").trim();if(t&&text.indexOf(t)<0)text.push(t)});
- var u=new SpeechSynthesisUtterance(text.join(". "));
- u.lang=id?"id-ID":"en-US";u.rate=1;
- u.onend=function(){btn.setAttribute("aria-pressed","false");label()};
- speechSynthesis.speak(u);btn.setAttribute("aria-pressed","true");label();
- announce(id?"Membacakan isi halaman. Tekan lagi untuk berhenti.":"Reading this page aloud. Press again to stop.");
-}
-btn.addEventListener("click",play);
-document.addEventListener("keydown",function(e){if(e.altKey&&(e.key==="s"||e.key==="S")){e.preventDefault();play()}});
-document.querySelectorAll("[data-lang]").forEach(function(b){b.addEventListener("click",function(){setTimeout(label,50)})});
-label();
-})();
 
 /* v1.9.32 feature nav arrows + swipe */
 (function(){
