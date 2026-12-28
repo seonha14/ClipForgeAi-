@@ -442,3 +442,16 @@ closeBtn.addEventListener("click",close);
 overlay.querySelector("[data-how-close]").addEventListener("click",close);
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!overlay.hidden)close()});
 })();
+
+/* v1.9.39 burger menu */
+(function(){
+var btn=document.getElementById("burgerBtn"),menu=document.getElementById("navMenu");
+if(!btn||!menu)return;
+function isOpen(){return btn.getAttribute("aria-expanded")==="true"}
+function open(){menu.hidden=false;requestAnimationFrame(function(){menu.classList.add("open")});btn.setAttribute("aria-expanded","true")}
+function close(){menu.classList.remove("open");btn.setAttribute("aria-expanded","false");setTimeout(function(){if(!isOpen())menu.hidden=true},180)}
+btn.addEventListener("click",function(e){e.stopPropagation();isOpen()?close():open()});
+menu.querySelectorAll("a").forEach(function(a){a.addEventListener("click",close)});
+document.addEventListener("click",function(e){if(isOpen()&&!menu.contains(e.target)&&!btn.contains(e.target))close()});
+document.addEventListener("keydown",function(e){if(e.key==="Escape"&&isOpen()){close();btn.focus()}});
+})();
