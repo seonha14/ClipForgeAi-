@@ -1019,3 +1019,10 @@ html[data-theme="dark"] .nav-menu{background:rgba(33,29,20,.88);border-color:rgb
 /* v1.9.47 solid burger dropdown, no glass */
 .nav-menu{background:#fffdf4;-webkit-backdrop-filter:none;backdrop-filter:none}
 html[data-theme="dark"] .nav-menu{background:#211d14}
+
+/* v1.9.48 mobile cat buddy smaller/lower + timeline safe space so step 4 label is never covered */
+@media (max-width:899px){
+  .buddy{right:10px;bottom:calc(10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+  .buddy-cat{width:44px;height:44px}
+  .how-timeline{margin-bottom:84px}
+}
