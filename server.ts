@@ -6700,6 +6700,8 @@ function apiErr(res: any, status: number, code: string, error: string, field?: s
   return res.status(status).json(field ? { error, code, field } : { error, code });
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const API_LIMITS = {
   title: 100, description: 2200, hashtags: 30, hashtag: 100,
   accounts: 20, scheduleDays: 30, staggerMinutes: 1440,
@@ -6912,6 +6914,11 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
       if (ids.length > API_LIMITS.accounts) {
         cleanupFile();
         return apiErr(res, 400, "TOO_MANY_ACCOUNTS", `accounts can contain at most ${API_LIMITS.accounts} account IDs (got ${ids.length}).`, "accounts");
+      }
+      const malformed = ids.filter((id: string) => !UUID_RE.test(id));
+      if (malformed.length > 0) {
+        cleanupFile();
+        return apiErr(res, 400, "ACCOUNT_NOT_FOUND", `Unknown account IDs: ${malformed.join(", ")}. Use GET /api/v1/accounts to list valid IDs.`, "accounts");
       }
       const { data, error } = await owned(supabase.from("connected_accounts").select("id, platform, status").in("id", ids), ownerIdEarly);
       if (error) throw error;
@@ -7151,10 +7158,11 @@ app.post("/api/v1/uploads/status/batch", async (req, res) => {
   const ids = [...new Set(idsRaw.map((id: string) => id.trim()))];
   try {
     const ownerId = await getOwnerId();
-    const { data, error } = await owned(supabase
+    const uuidIds = ids.filter((id) => UUID_RE.test(id));
+    const { data, error } = uuidIds.length ? await owned(supabase
       .from("scheduled_uploads")
       .select("id, platform, account_id, status, scheduled_at, retry_count, last_error, publish_result")
-      .in("id", ids), ownerId);
+      .in("id", uuidIds), ownerId) : { data: [], error: null };
     if (error) throw error;
     const found = new Map(((data || []) as any[]).map((r: any) => [r.id, r]));
     res.json({
