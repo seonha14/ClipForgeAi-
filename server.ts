@@ -6693,6 +6693,156 @@ app.get("/api/v1/accounts", async (req, res) => {
   }
 });
 
+
+// --- API v1 validation + idempotency (v1.9.50) ------------------------------
+// Clear, stable errors: { error: human message, code: MACHINE_CODE, field }.
+function apiErr(res: any, status: number, code: string, error: string, field?: string) {
+  return res.status(status).json(field ? { error, code, field } : { error, code });
+}
+
+const API_LIMITS = {
+  title: 100, description: 2200, hashtags: 30, hashtag: 100,
+  accounts: 20, scheduleDays: 30, staggerMinutes: 1440,
+};
+
+function validatePublishFields(body: any, file: any) {
+  const mode = (typeof body.mode === "string" ? body.mode : "now").toLowerCase();
+  if (mode !== "now" && mode !== "schedule") {
+    return { error: { code: "INVALID_MODE", field: "mode", message: "mode must be 'now' or 'schedule'." } };
+  }
+  let scheduledAt = new Date().toISOString();
+  if (mode === "schedule") {
+    if (!isValidIsoDate(body.scheduled_at)) {
+      return { error: { code: "INVALID_SCHEDULED_AT", field: "scheduled_at", message: "scheduled_at is required for mode 'schedule' and must be an ISO 8601 date-time, e.g. 2026-12-29T19:00:00+07:00." } };
+    }
+    const t = new Date(body.scheduled_at).getTime();
+    if (t < Date.now() - 60 * 1000) {
+      return { error: { code: "SCHEDULED_AT_IN_PAST", field: "scheduled_at", message: "scheduled_at must be in the future." } };
+    }
+    if (t > Date.now() + API_LIMITS.scheduleDays * 24 * 60 * 60 * 1000) {
+      return { error: { code: "SCHEDULED_AT_TOO_FAR", field: "scheduled_at", message: `scheduled_at can be at most ${API_LIMITS.scheduleDays} days ahead.` } };
+    }
+    scheduledAt = new Date(t).toISOString();
+  }
+  const title = (typeof body.title === "string" ? body.title.trim() : "") || "Untitled Video";
+  if (typeof body.title !== "undefined" && typeof body.title !== "string") {
+    return { error: { code: "INVALID_TITLE", field: "title", message: "title must be a string." } };
+  }
+  if (title.length > API_LIMITS.title) {
+    return { error: { code: "TITLE_TOO_LONG", field: "title", message: `title must be at most ${API_LIMITS.title} characters (got ${title.length}).` } };
+  }
+  const description = typeof body.description === "string" ? body.description : "";
+  if (typeof body.description !== "undefined" && typeof body.description !== "string") {
+    return { error: { code: "INVALID_DESCRIPTION", field: "description", message: "description must be a string." } };
+  }
+  if (description.length > API_LIMITS.description) {
+    return { error: { code: "DESCRIPTION_TOO_LONG", field: "description", message: `description/caption must be at most ${API_LIMITS.description} characters (got ${description.length}).` } };
+  }
+  const hashtags = normalizeHashtags(body.hashtags);
+  if (hashtags.length > API_LIMITS.hashtags) {
+    return { error: { code: "TOO_MANY_HASHTAGS", field: "hashtags", message: `hashtags can contain at most ${API_LIMITS.hashtags} tags (got ${hashtags.length}).` } };
+  }
+  const badTag = hashtags.find((h) => h.length > API_LIMITS.hashtag || /\s/.test(h));
+  if (badTag) {
+    return { error: { code: "INVALID_HASHTAG", field: "hashtags", message: `Each hashtag must be one word of at most ${API_LIMITS.hashtag} characters: "${badTag.slice(0, 40)}".` } };
+  }
+  let staggerMinutes: number | null = null;
+  const rawStagger = body.stagger_minutes ?? body.staggerMinutes;
+  if (typeof rawStagger !== "undefined" && rawStagger !== null && rawStagger !== "") {
+    const n = Number(rawStagger);
+    if (!Number.isInteger(n) || n < 0 || n > API_LIMITS.staggerMinutes) {
+      return { error: { code: "INVALID_STAGGER", field: "stagger_minutes", message: `stagger_minutes must be a whole number between 0 and ${API_LIMITS.staggerMinutes}.` } };
+    }
+    staggerMinutes = n;
+  }
+  if (!file) {
+    if (typeof body.video_url !== "string" || !body.video_url) {
+      return { error: { code: "NO_VIDEO", field: "video_url", message: "Provide a video file (multipart field 'video') or a video_url (https)." } };
+    }
+    if (body.video_url.length > 2048 || !isHttpsUrl(body.video_url)) {
+      return { error: { code: "INVALID_VIDEO_URL", field: "video_url", message: "video_url must be a valid https URL of at most 2048 characters." } };
+    }
+    try {
+      const u = new URL(body.video_url);
+      if (u.username || u.password) throw new Error("credentials in url");
+    } catch {
+      return { error: { code: "INVALID_VIDEO_URL", field: "video_url", message: "video_url must not contain embedded credentials." } };
+    }
+  } else if (!file.size) {
+    return { error: { code: "EMPTY_VIDEO_FILE", field: "video", message: "The uploaded video file is empty." } };
+  }
+  return { value: { mode, scheduledAt, title, description, hashtags, staggerMinutes } };
+}
+
+// Idempotency storage: app_settings rows keyed idem_v1:<owner>:<sha256(key)>.
+// No new table/SQL needed. Value: { hash, status, response, created_at,
+// expires_at }. Completed replays return the stored response verbatim;
+// the same key with a different payload fingerprint is a 409. Rows expire
+// after 7 days and are pruned opportunistically on claim.
+const IDEM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const IDEM_PENDING_STALE_MS = 10 * 60 * 1000;
+
+function idemStorageKey(ownerId: string | null, key: string): string {
+  return `idem_v1:${ownerId || "owner"}:${crypto.createHash("sha256").update(key).digest("hex")}`;
+}
+
+async function pruneExpiredIdem() {
+  try {
+    await supabase.from("app_settings").delete()
+      .like("key", "idem_v1:%")
+      .filter("value->>expires_at", "lt", new Date().toISOString());
+  } catch { /* best effort */ }
+}
+
+// Returns { state: "claimed"|"replay"|"conflict"|"in_progress"|"unavailable", response? }
+async function claimIdempotency(ownerId: string | null, key: string, hash: string) {
+  const storageKey = idemStorageKey(ownerId, key);
+  const now = new Date();
+  const value = { hash, status: "pending", response: null, created_at: now.toISOString(), expires_at: new Date(now.getTime() + IDEM_TTL_MS).toISOString() };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { error } = await supabase.from("app_settings").insert({ key: storageKey, value });
+    if (!error) { void pruneExpiredIdem(); return { state: "claimed", storageKey }; }
+    if (error.code !== "23505") {
+      console.warn("[API v1] Idempotency storage unavailable, proceeding without it:", error.message);
+      return { state: "unavailable", storageKey };
+    }
+    const { data } = await supabase.from("app_settings").select("value").eq("key", storageKey).maybeSingle();
+    const existing: any = data?.value;
+    if (!existing) continue; // raced delete, retry insert
+    if (existing.expires_at && new Date(existing.expires_at).getTime() < Date.now()) {
+      await supabase.from("app_settings").delete().eq("key", storageKey);
+      continue;
+    }
+    if (existing.hash !== hash) return { state: "conflict", storageKey };
+    if (existing.status === "completed" && existing.response) {
+      return { state: "replay", storageKey, response: existing.response };
+    }
+    const age = Date.now() - new Date(existing.created_at || 0).getTime();
+    if (age > IDEM_PENDING_STALE_MS) {
+      await supabase.from("app_settings").delete().eq("key", storageKey);
+      continue;
+    }
+    return { state: "in_progress", storageKey };
+  }
+  return { state: "in_progress", storageKey };
+}
+
+async function completeIdempotency(storageKey: string, hash: string, response: any) {
+  try {
+    const now = new Date();
+    await supabase.from("app_settings").upsert({
+      key: storageKey,
+      value: { hash, status: "completed", response, created_at: now.toISOString(), expires_at: new Date(now.getTime() + IDEM_TTL_MS).toISOString() },
+    }, { onConflict: "key" });
+  } catch (e: any) {
+    console.warn("[API v1] Idempotency complete failed:", e?.message || e);
+  }
+}
+
+async function releaseIdempotency(storageKey: string) {
+  try { await supabase.from("app_settings").delete().eq("key", storageKey); } catch { /* best effort */ }
+}
+
 // POST /api/v1/publish — one video to N accounts.
 // Multipart: video file field `video` (100MB cap, same streaming upload as
 // /api/storage/upload) + form fields. JSON: { video_url } + the same fields.
@@ -6711,14 +6861,29 @@ app.get("/api/v1/accounts", async (req, res) => {
 app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (req, res) => {
   if (!supabase) return res.status(503).json({ error: "Storage offline" });
   const body: any = req.body || {};
+  const file = (req as any).file;
+  const cleanupFile = () => {
+    if (file) { try { fs.unlinkSync(file.path); } catch { /* best effort */ } }
+  };
 
-  const mode = (typeof body.mode === "string" ? body.mode : "now").toLowerCase();
-  if (mode !== "now" && mode !== "schedule") {
-    return res.status(400).json({ error: "mode must be 'now' or 'schedule'", code: "INVALID_MODE" });
+  // Validate everything cheap BEFORE account lookup, upload, or queueing,
+  // so a bad payload never creates rows or orphaned storage objects.
+  const validated: any = validatePublishFields(body, file);
+  if (validated.error) {
+    cleanupFile();
+    return apiErr(res, 400, validated.error.code, validated.error.message, validated.error.field);
   }
-  const scheduledAt = mode === "schedule" ? body.scheduled_at : new Date().toISOString();
-  if (!isValidIsoDate(scheduledAt)) {
-    return res.status(400).json({ error: "Invalid scheduled_at", code: "INVALID_SCHEDULED_AT" });
+  const { mode, scheduledAt, title, description, hashtags, staggerMinutes } = validated.value;
+
+  // Idempotency-Key header (preferred) or legacy body idempotency_key.
+  const rawIdem = req.headers["idempotency-key"] || body.idempotency_key;
+  let idemKey: string | null = null;
+  if (typeof rawIdem !== "undefined" && rawIdem !== null && rawIdem !== "") {
+    if (typeof rawIdem !== "string" || rawIdem.trim().length < 8 || rawIdem.trim().length > 200 || /[^\x21-\x7E]/.test(rawIdem.trim())) {
+      cleanupFile();
+      return apiErr(res, 400, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key must be 8-200 printable characters without spaces.", "Idempotency-Key");
+    }
+    idemKey = rawIdem.trim();
   }
 
   // Resolve target accounts BEFORE touching the video, so a bad accounts
@@ -6728,47 +6893,91 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
     try { accountsParam = JSON.parse(accountsParam); } catch { /* fall through to string handling */ }
   }
   if (typeof accountsParam === "string" && accountsParam.includes(",")) {
-    accountsParam = accountsParam.split(",").map((s: string) => s.trim()).filter(Boolean);
+    accountsParam = accountsParam.split(",").map((x: string) => x.trim()).filter(Boolean);
   }
 
+  const ownerIdEarly = await getOwnerId();
   let targets: { id: string; platform: string }[] = [];
   try {
     if (accountsParam === "all") {
-      const { data, error } = await owned(supabase.from("connected_accounts").select("id, platform").eq("status", "active"), await getOwnerId());
+      const { data, error } = await owned(supabase.from("connected_accounts").select("id, platform").eq("status", "active"), ownerIdEarly);
       if (error) throw error;
       targets = (data || []) as any;
     } else if (Array.isArray(accountsParam) && accountsParam.length > 0) {
-      const ids = accountsParam.filter((a) => typeof a === "string" && a.trim()).map((a: string) => a.trim());
-      if (ids.length === 0) {
-        return res.status(400).json({ error: "accounts must be an array of account IDs or 'all'", code: "INVALID_ACCOUNTS" });
+      const ids = [...new Set(accountsParam.filter((a) => typeof a === "string" && a.trim()).map((a: string) => a.trim()))];
+      if (ids.length === 0 || ids.some((id: string) => id.length > 100)) {
+        cleanupFile();
+        return apiErr(res, 400, "INVALID_ACCOUNTS", "accounts must be 'all' or an array of account IDs (see GET /api/v1/accounts).", "accounts");
       }
-      const { data, error } = await owned(supabase.from("connected_accounts").select("id, platform, status").in("id", ids), await getOwnerId());
+      if (ids.length > API_LIMITS.accounts) {
+        cleanupFile();
+        return apiErr(res, 400, "TOO_MANY_ACCOUNTS", `accounts can contain at most ${API_LIMITS.accounts} account IDs (got ${ids.length}).`, "accounts");
+      }
+      const { data, error } = await owned(supabase.from("connected_accounts").select("id, platform, status").in("id", ids), ownerIdEarly);
       if (error) throw error;
       const found = new Map(((data || []) as any[]).map((a: any) => [a.id, a]));
       const missing = ids.filter((id: string) => !found.has(id));
       if (missing.length > 0) {
-        return res.status(400).json({ error: `Unknown account IDs: ${missing.join(", ")}`, code: "ACCOUNT_NOT_FOUND" });
+        cleanupFile();
+        return apiErr(res, 400, "ACCOUNT_NOT_FOUND", `Unknown account IDs: ${missing.join(", ")}. Use GET /api/v1/accounts to list valid IDs.`, "accounts");
       }
       const inactive = ids.filter((id: string) => found.get(id).status !== "active");
       if (inactive.length > 0) {
-        return res.status(400).json({ error: `Accounts not active: ${inactive.join(", ")}`, code: "ACCOUNT_NOT_ACTIVE" });
+        cleanupFile();
+        return apiErr(res, 400, "ACCOUNT_NOT_ACTIVE", `Accounts not active (reconnect them in the dashboard first): ${inactive.join(", ")}`, "accounts");
       }
       targets = ids.map((id: string) => ({ id, platform: found.get(id).platform }));
     } else {
-      return res.status(400).json({ error: "accounts is required: array of account IDs or 'all'", code: "INVALID_ACCOUNTS" });
+      cleanupFile();
+      return apiErr(res, 400, "INVALID_ACCOUNTS", "accounts is required: 'all' or an array of account IDs (see GET /api/v1/accounts).", "accounts");
     }
   } catch (e: any) {
+    cleanupFile();
     return res.status(500).json({ error: e.message });
   }
   if (targets.length === 0) {
-    return res.status(400).json({ error: "No active accounts to publish to", code: "NO_ACCOUNTS" });
+    cleanupFile();
+    return apiErr(res, 400, "NO_ACCOUNTS", "No active accounts to publish to. Connect an account in the dashboard first.", "accounts");
+  }
+  if (targets.length > API_LIMITS.accounts) {
+    cleanupFile();
+    return apiErr(res, 400, "TOO_MANY_ACCOUNTS", `Too many target accounts (${targets.length}); the limit is ${API_LIMITS.accounts}.`, "accounts");
   }
 
-  // Resolve the video: uploaded file wins, else a JSON/form video_url.
-  const file = (req as any).file;
-  const cleanupFile = () => {
-    if (file) { try { fs.unlinkSync(file.path); } catch { /* best effort */ } }
+  // Claim the idempotency key before uploading/queueing. A replay returns
+  // the original response with no new upload and no duplicate queue rows.
+  let idemClaim: any = null;
+  let idemHash = "";
+  if (idemKey) {
+    const fingerprint = JSON.stringify({
+      mode, scheduled_at: mode === "schedule" ? scheduledAt : null,
+      accounts: accountsParam, title, description, hashtags,
+      stagger_minutes: staggerMinutes,
+      video_url: file ? null : body.video_url,
+      file: file ? { name: file.originalname, size: file.size, type: file.mimetype } : null,
+      thumbnail_url: typeof body.thumbnail_url === "string" ? body.thumbnail_url.slice(0, 200) : null,
+    });
+    idemHash = crypto.createHash("sha256").update(fingerprint).digest("hex");
+    idemClaim = await claimIdempotency(ownerIdEarly, idemKey, idemHash);
+    if (idemClaim.state === "replay") {
+      cleanupFile();
+      res.setHeader("Idempotency-Replayed", "true");
+      return res.json(idemClaim.response);
+    }
+    if (idemClaim.state === "conflict") {
+      cleanupFile();
+      return apiErr(res, 409, "IDEMPOTENCY_KEY_CONFLICT", "This Idempotency-Key was already used with a different payload. Use a new key for a new publish.", "Idempotency-Key");
+    }
+    if (idemClaim.state === "in_progress") {
+      cleanupFile();
+      return apiErr(res, 409, "IDEMPOTENCY_IN_PROGRESS", "A publish with this Idempotency-Key is still in progress. Retry in a few seconds to get its result.", "Idempotency-Key");
+    }
+  }
+  const releaseIdem = async () => {
+    if (idemClaim?.state === "claimed") await releaseIdempotency(idemClaim.storageKey);
   };
+
+  // Resolve the video: uploaded file wins, else a JSON/form video_url.
   let videoUrl: string;
   try {
     if (file) {
@@ -6778,10 +6987,12 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
       videoUrl = body.video_url;
     } else {
       cleanupFile();
-      return res.status(400).json({ error: "Provide a video file (field 'video') or a video_url (https)", code: "NO_VIDEO" });
+      await releaseIdem();
+      return apiErr(res, 400, "NO_VIDEO", "Provide a video file (multipart field 'video') or a video_url (https).", "video_url");
     }
   } catch (e: any) {
     cleanupFile();
+    await releaseIdem();
     console.error("[API v1] Video resolve error:", e?.message || e);
     return res.status(e?.statusCode || 500).json({ error: e?.message || "Video upload failed" });
   }
@@ -6793,15 +7004,13 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
   // at publish time with "Video fetch failed: HTTP 400".
   const republishPath = typeof videoUrl === "string" ? supabaseStoragePathFromUrl(videoUrl) : null;
   if (republishPath && !(await storageObjectExists(republishPath))) {
-    return res.status(400).json({ error: "Video file no longer exists in storage — it was deleted after publishing. Re-upload the video first to schedule it again.", code: "VIDEO_FILE_MISSING" });
+    await releaseIdem();
+    return apiErr(res, 400, "VIDEO_FILE_MISSING", "Video file no longer exists in storage — it was deleted after publishing. Re-upload the video first to schedule it again.", "video_url");
   }
 
   // DEF-10: default the title once so queue rows and the Library row agree
   // (previously the Library defaulted to "Untitled Video" while queue rows
   // kept the raw empty string, producing blank-titled rows).
-  const title = (typeof body.title === "string" ? body.title.trim() : "") || "Untitled Video";
-  const description = typeof body.description === "string" ? body.description : "";
-  const hashtags = normalizeHashtags(body.hashtags);
 
   // Thumbnail: the API caller (clipper bot) extracts a real frame from the
   // video and sends it as a small data URL (<=100KB) or an https URL.
@@ -6834,7 +7043,7 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
     // idempotency_key the bot already used (e.g. after a timeout where
     // the server inserted but the caller saw an error), reuse the
     // existing contents row instead of creating a duplicate Library row.
-    const v1IdemKey = typeof body.idempotency_key === "string" && body.idempotency_key ? body.idempotency_key : null;
+    const v1IdemKey = idemKey;
     if (v1IdemKey) {
       const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const { data: existingContent } = await supabase.from("contents").select("id").eq("user_id", await getOwnerId()).filter("payload->>idempotency_key", "eq", v1IdemKey).gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -6878,6 +7087,7 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
     // 1-minute scheduler through tryStartPublish() — nothing is fired
     // here.
     const staggerOn = await getStaggerEnabled();
+    const staggerMs = staggerMinutes !== null ? staggerMinutes * 60 * 1000 : (staggerOn ? STAGGER_MS : 0);
     const ownerId = await getOwnerId();
     const rows = targets.map((t, idx) => ({
       account_id: t.id,
@@ -6890,8 +7100,8 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
       thumbnail_url: thumbUrl,
       content_id: contentId,
       scheduled_at: mode === "now"
-        ? new Date(Date.now() + (staggerOn ? idx * STAGGER_MS : 0)).toISOString()
-        : scheduledAt,
+        ? new Date(Date.now() + idx * staggerMs).toISOString()
+        : new Date(new Date(scheduledAt).getTime() + idx * (staggerMinutes !== null ? staggerMs : 0)).toISOString(),
       timezone: "UTC",
       status: "queued",
       retry_count: 0,
@@ -6902,7 +7112,7 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
     // P2: audit mutating API-key calls (publish is the highest-value one).
     await logAudit({ userId: ownerId, ip: auditActor(req).ip }, "api.publish", "scheduled_upload", null, { mode, accounts: targets.length, rows: (inserted as any[])?.length ?? 0 });
 
-    res.json({
+    const responseBody = {
       rows: (inserted as any[]).map((r: any) => ({
         id: r.id,
         account_id: r.account_id,
@@ -6910,6 +7120,45 @@ app.post("/api/v1/publish", strictLimiter, videoUpload.single("video"), async (r
         status: r.status,
         scheduled_at: r.scheduled_at,
       })),
+    };
+    if (idemClaim?.state === "claimed") {
+      await completeIdempotency(idemClaim.storageKey, idemHash, responseBody);
+    }
+    res.json(responseBody);
+  } catch (e: any) {
+    await releaseIdem();
+    res.status(500).json({ error: e.message });
+  }
+});
+
+
+// POST /api/v1/uploads/status/batch — check many queue rows at once.
+// Body: { ids: ["...", ...] } (1-50). Returns one entry per requested id,
+// in request order; unknown/other-owner ids come back as status
+// "not_found" instead of failing the whole batch. No token fields.
+app.post("/api/v1/uploads/status/batch", async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: "Storage offline" });
+  const idsRaw = (req.body || {}).ids;
+  if (!Array.isArray(idsRaw) || idsRaw.length === 0) {
+    return apiErr(res, 400, "INVALID_IDS", "ids is required: an array of upload IDs from POST /api/v1/publish.", "ids");
+  }
+  if (idsRaw.length > 50) {
+    return apiErr(res, 400, "TOO_MANY_IDS", `ids can contain at most 50 upload IDs (got ${idsRaw.length}).`, "ids");
+  }
+  if (idsRaw.some((id: any) => typeof id !== "string" || !id.trim() || id.length > 100)) {
+    return apiErr(res, 400, "INVALID_IDS", "Every entry in ids must be a non-empty upload ID string.", "ids");
+  }
+  const ids = [...new Set(idsRaw.map((id: string) => id.trim()))];
+  try {
+    const ownerId = await getOwnerId();
+    const { data, error } = await owned(supabase
+      .from("scheduled_uploads")
+      .select("id, platform, account_id, status, scheduled_at, retry_count, last_error, publish_result")
+      .in("id", ids), ownerId);
+    if (error) throw error;
+    const found = new Map(((data || []) as any[]).map((r: any) => [r.id, r]));
+    res.json({
+      results: ids.map((id) => found.get(id) || { id, status: "not_found" }),
     });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
