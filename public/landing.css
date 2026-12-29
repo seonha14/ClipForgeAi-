@@ -1042,3 +1042,97 @@ html[data-theme="dark"] .api-window .api-copy{background:rgba(255,255,255,.1);co
 .api-copy.copied .api-copy-label{display:inline}
 .api-window .api-copy:hover,.api-window .api-copy.copied{background:var(--yellow);color:#14110b}
 @media(max-width:520px){.api-window .api-code{padding:18px 16px 64px}}
+
+/* v1.9.53 vibrant feature illustrations, readable in light + dark */
+:root{
+  --pastel1:linear-gradient(135deg,#ffec8f,#ffd95e 55%,#ffc94d);
+  --pastel2:linear-gradient(135deg,#ffd9ae,#ffb877 55%,#ff9d5c);
+  --pastel3:linear-gradient(135deg,#c2eed2,#8fe0ae 55%,#63cf8f);
+  --pastel4:linear-gradient(135deg,#e2d9ff,#c4b5ff 55%,#a78fff);
+}
+html[data-theme="dark"]{
+  --pastel1:linear-gradient(135deg,#6b5413,#856612 55%,#9a7414);
+  --pastel2:linear-gradient(135deg,#743d1e,#8f4c22 55%,#a85a28);
+  --pastel3:linear-gradient(135deg,#1c5638,#237a4c 55%,#2b8f5a);
+  --pastel4:linear-gradient(135deg,#41347a,#513f99 55%,#604cae);
+}
+.feat-visual .window{background:#fffdf6;border-color:rgba(20,17,11,.72);color:#1c1913;box-shadow:0 22px 42px -18px rgba(20,17,11,.42)}
+html[data-theme="dark"] .feat-visual .window{background:#221e17;border-color:rgba(255,244,214,.34);color:#f7f1df;box-shadow:0 22px 42px -16px rgba(0,0,0,.62)}
+.feat-visual .window .bar i:nth-child(1){background:#ff5f57}
+.feat-visual .window .bar i:nth-child(2){background:#febc2e}
+.feat-visual .window .bar i:nth-child(3){background:#28c840}
+.feat-visual .window .bar span{color:#6f6755;font-weight:700}
+html[data-theme="dark"] .feat-visual .window .bar span{color:#cfc5aa}
+.feat-visual .upload-box{background:#fff3bf;border-color:#d99a00;color:#5f4a00}
+html[data-theme="dark"] .feat-visual .upload-box{background:#3d3212;border-color:#ffd21a;color:#ffe98a}
+.feat-visual .upload-box b{color:#b88600}
+html[data-theme="dark"] .feat-visual .upload-box b{color:#ffd21a}
+.feat-visual .line{background:#ddd3b8}
+.feat-visual .line.dark{background:#2f6f5e}
+.feat-visual .line.yel{background:#f5b800}
+html[data-theme="dark"] .feat-visual .line{background:#574d38}
+html[data-theme="dark"] .feat-visual .line.dark{background:#39c48d}
+html[data-theme="dark"] .feat-visual .line.yel{background:#ffd21a}
+.feat-visual .chip{color:#1c1913;border-color:rgba(20,17,11,.55)}
+.feat-visual .dest .chip:nth-child(1){background:#d9f6f2}
+.feat-visual .dest .chip:nth-child(2){background:#ffe0dc}
+.feat-visual .dest .chip:nth-child(3){background:#ffe0ef}
+.feat-visual .dest .chip:nth-child(4){background:#dceaff}
+html[data-theme="dark"] .feat-visual .chip{color:#fff7e0;border-color:rgba(255,244,214,.36)}
+html[data-theme="dark"] .feat-visual .dest .chip:nth-child(1){background:#174f4a}
+html[data-theme="dark"] .feat-visual .dest .chip:nth-child(2){background:#6e2a24}
+html[data-theme="dark"] .feat-visual .dest .chip:nth-child(3){background:#652845}
+html[data-theme="dark"] .feat-visual .dest .chip:nth-child(4){background:#274a7d}
+.feat-visual .chip small{color:#655d4c}
+html[data-theme="dark"] .feat-visual .chip small{color:#e6dcc2}
+.feat-visual .chip .ok{background:#f5b800;color:#1c1913}
+.feat-visual .cal i{background:#ffe7cf}
+.feat-visual .cal i.on{background:#ff8a3d}
+.feat-visual .cal i.dark{background:#2f6f8f}
+html[data-theme="dark"] .feat-visual .cal i{background:#4a3524}
+html[data-theme="dark"] .feat-visual .cal i.on{background:#ff9a4d}
+html[data-theme="dark"] .feat-visual .cal i.dark{background:#3fa7c4}
+.feat-visual .bars i:nth-child(1){background:#63cf8f}
+.feat-visual .bars i:nth-child(2){background:#3fa7c4}
+.feat-visual .bars i:nth-child(3){background:#7c6bd9}
+.feat-visual .bars i:nth-child(4){background:#f5b800}
+.feat-visual .bars i:nth-child(5){background:#ff8a5c}
+.feat-visual .bars i:nth-child(6){background:#1f8a5b}
+.feat-visual .bars i:nth-child(7){background:#4d7dd1}
+.feat-visual .stat{color:#1c1913;border-color:rgba(20,17,11,.18)}
+.feat-visual .stat:nth-child(1){background:#d9f2e2}
+.feat-visual .stat:nth-child(2){background:#fff0bf}
+.feat-visual .stat:nth-child(3){background:#e2d9ff}
+.feat-visual .stat span{color:#5c5546}
+html[data-theme="dark"] .feat-visual .stat{color:#fff7e0;border-color:rgba(255,244,214,.24)}
+html[data-theme="dark"] .feat-visual .stat:nth-child(1){background:#1d5c3d}
+html[data-theme="dark"] .feat-visual .stat:nth-child(2){background:#6b5413}
+html[data-theme="dark"] .feat-visual .stat:nth-child(3){background:#46367f}
+html[data-theme="dark"] .feat-visual .stat span{color:#e6dcc2}
+.analytics-chart{background:#f4f0ff;border-color:#b7a6ff}
+html[data-theme="dark"] .analytics-chart{background:#2c2450;border-color:#8f7be8}
+.analytics-chart polyline:first-of-type{stroke:#6d4bd8}
+.analytics-chart polyline:last-of-type{stroke:#e89300}
+html[data-theme="dark"] .analytics-chart polyline:first-of-type{stroke:#c4b5ff}
+html[data-theme="dark"] .analytics-chart polyline:last-of-type{stroke:#ffd21a}
+.analytics-chart circle{fill:#ffd21a;stroke:#6d4bd8}
+.analytics-rows>div{color:#1c1913;border-color:rgba(20,17,11,.16)}
+.analytics-rows>div:nth-child(1){background:#d9f6f2}
+.analytics-rows>div:nth-child(2){background:#ffe0dc}
+.analytics-rows>div:nth-child(3){background:#ffe0ef}
+.analytics-rows>div:nth-child(4){background:#dceaff}
+.analytics-rows small{color:#5c5546}
+html[data-theme="dark"] .analytics-rows>div{color:#fff7e0;border-color:rgba(255,244,214,.24)}
+html[data-theme="dark"] .analytics-rows>div:nth-child(1){background:#174f4a}
+html[data-theme="dark"] .analytics-rows>div:nth-child(2){background:#6e2a24}
+html[data-theme="dark"] .analytics-rows>div:nth-child(3){background:#652845}
+html[data-theme="dark"] .analytics-rows>div:nth-child(4){background:#274a7d}
+html[data-theme="dark"] .analytics-rows small{color:#e6dcc2}
+.feat-nav{background:#fffdf4;border-color:rgba(20,17,11,.28);box-shadow:0 12px 30px rgba(20,17,11,.22)}
+.feat-nav .dots button i{background:#c4b998}
+.feat-nav .dots button.active i{background:#b88600}
+.feat-count{color:#1c1913}
+html[data-theme="dark"] .feat-nav{background:#2a251b;border-color:rgba(255,244,214,.38);box-shadow:0 12px 30px rgba(0,0,0,.5)}
+html[data-theme="dark"] .feat-nav .dots button i{background:#7a705c}
+html[data-theme="dark"] .feat-nav .dots button.active i{background:#ffd21a}
+html[data-theme="dark"] .feat-count{color:#fff7e0}
