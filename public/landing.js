@@ -414,13 +414,31 @@ if(card){card.addEventListener("touchstart",function(e){sx=e.touches[0].clientX}
 card.addEventListener("touchend",function(e){if(sx===null)return;var dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>48)go(cur+(dx<0?1:-1));sx=null},{passive:true})}
 })();
 
-/* v1.9.35 API language tabs + copy */
+/* v1.9.49 API tabs, macOS window, syntax highlight, copy feedback */
 (function(){
-var tabs=document.querySelectorAll("[data-api-tab]"),panels=document.querySelectorAll("[data-api-panel]"),copy=document.getElementById("apiCopy");
+var tabs=document.querySelectorAll("[data-api-tab]"),panels=document.querySelectorAll("[data-api-panel]"),copy=document.getElementById("apiCopy"),fileName=document.getElementById("apiFileName");
 if(!tabs.length)return;
-function show(name){tabs.forEach(function(t){var on=t.getAttribute("data-api-tab")===name;t.classList.toggle("active",on);t.setAttribute("aria-selected",on?"true":"false")});panels.forEach(function(p){var on=p.getAttribute("data-api-panel")===name;p.classList.toggle("active",on);p.hidden=!on})}
+var files={curl:"publish.sh",javascript:"publish.js",python:"publish.py",php:"publish.php"};
+function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}
+function highlight(code){
+  var re=/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(\$[A-Za-z_][A-Za-z0-9_]*)|\b(const|await|import|from|true|false|null|new|return|function|async|let|var)\b|\b(CURLOPT_[A-Z_]+)\b|(\s-[A-Za-z]\b)|([A-Za-z_][A-Za-z0-9_]*)(?=\s*(?::|=>))|([A-Za-z_][A-Za-z0-9_]*)(?=\s*\()|\b(\d+(?:\.\d+)?)\b/g;
+  return esc(code).replace(re,function(m,str,varr,kw,konst,flag,key,fn,num){
+    if(str)return '<span class="tok-str">'+str+'</span>';
+    if(varr)return '<span class="tok-var">'+varr+'</span>';
+    if(kw)return '<span class="tok-kw">'+kw+'</span>';
+    if(konst)return '<span class="tok-const">'+konst+'</span>';
+    if(flag)return '<span class="tok-flag">'+flag+'</span>';
+    if(key)return '<span class="tok-key">'+key+'</span>';
+    if(fn)return '<span class="tok-fn">'+fn+'</span>';
+    if(num)return '<span class="tok-num">'+num+'</span>';
+    return m;
+  });
+}
+panels.forEach(function(panel){var code=panel.querySelector("code");if(code&&!code.dataset.hl){code.innerHTML=highlight(code.textContent);code.dataset.hl="1"}});
+function show(name){tabs.forEach(function(t){var on=t.getAttribute("data-api-tab")===name;t.classList.toggle("active",on);t.setAttribute("aria-selected",on?"true":"false")});panels.forEach(function(p){var on=p.getAttribute("data-api-panel")===name;p.classList.toggle("active",on);p.hidden=!on});if(fileName&&files[name])fileName.textContent=files[name]}
 tabs.forEach(function(t){t.addEventListener("click",function(){show(t.getAttribute("data-api-tab"))})});
-if(copy)copy.addEventListener("click",function(){var active=document.querySelector("[data-api-panel].active code");if(!active)return;var done=function(){copy.classList.add("copied");copy.setAttribute("aria-label",document.documentElement.lang==="id"?"Tersalin":"Copied");setTimeout(function(){copy.classList.remove("copied");copy.setAttribute("aria-label",document.documentElement.lang==="id"?"Salin kode":"Copy code")},1600)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(active.textContent).then(done).catch(function(){})}else{var ta=document.createElement("textarea");ta.value=active.textContent;document.body.appendChild(ta);ta.select();try{document.execCommand("copy");done()}catch(e){}ta.remove()}});
+var copyTimer=null;
+if(copy)copy.addEventListener("click",function(){var active=document.querySelector("[data-api-panel].active code");if(!active)return;var label=copy.querySelector(".api-copy-label");var done=function(){var id=document.documentElement.lang==="id";copy.classList.add("copied");if(label)label.textContent=id?"Tersalin":"Copied";copy.setAttribute("aria-label",id?"Tersalin":"Copied");copy.setAttribute("title",id?"Tersalin":"Copied");clearTimeout(copyTimer);copyTimer=setTimeout(function(){copy.classList.remove("copied");if(label)label.textContent="";copy.setAttribute("aria-label",id?"Salin kode":"Copy code");copy.setAttribute("title",id?"Salin":"Copy")},1800)};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(active.textContent).then(done).catch(function(){})}else{var ta=document.createElement("textarea");ta.value=active.textContent;document.body.appendChild(ta);ta.select();try{document.execCommand("copy");done()}catch(e){}ta.remove()}});
 })();
 
 /* v1.9.37 feature how-it-works fade overlay */

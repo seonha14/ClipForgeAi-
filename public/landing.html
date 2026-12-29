@@ -19,8 +19,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<script src="/lang-init.js?v=1.9.48"></script>
-<link rel="stylesheet" href="/landing.css?v=1.9.48">
+<script src="/lang-init.js?v=1.9.49"></script>
+<link rel="stylesheet" href="/landing.css?v=1.9.49">
 </head>
 <body>
 <a class="skip-link" href="#main">Lewati ke isi halaman / Skip to content</a>
@@ -242,6 +242,7 @@
 <button type="button" data-api-tab="python" role="tab" aria-selected="false">Python</button>
 <button type="button" data-api-tab="php" role="tab" aria-selected="false">PHP</button>
 </div>
+<div class="api-window"><div class="api-titlebar" aria-hidden="true"><span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span><span class="api-filename" id="apiFileName">publish.sh</span></div>
 <pre class="api-code api-panel active" data-api-panel="curl"><code>curl -X POST https://uploadin.id/api/v1/publish \
   -H &quot;X-API-Key: $UPLOADIN_API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
@@ -314,7 +315,8 @@ curl_setopt_array($ch, [
 $data = json_decode(curl_exec($ch), true);
 curl_close($ch);
 </code></pre>
-<button type="button" class="api-copy" id="apiCopy" aria-label="Salin kode" title="Salin"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+<button type="button" class="api-copy" id="apiCopy" aria-label="Salin kode" title="Salin"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="api-copy-label" aria-hidden="true"></span></button>
+</div>
 </div>
 </div>
 </section>
@@ -387,6 +389,6 @@ curl_close($ch);
 </div>
 
 
-<script src="/landing.js?v=1.9.48" defer></script>
+<script src="/landing.js?v=1.9.49" defer></script>
 </body>
 </html>

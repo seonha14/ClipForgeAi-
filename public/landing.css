@@ -1026,3 +1026,19 @@ html[data-theme="dark"] .nav-menu{background:#211d14}
   .buddy-cat{width:44px;height:44px}
   .how-timeline{margin-bottom:84px}
 }
+
+/* v1.9.49 API code macOS window + syntax colours + copied label */
+.api-window{position:relative;background:#14110b;border-radius:16px;overflow:hidden;box-shadow:0 24px 56px rgba(20,17,11,.28),inset 0 1px 0 rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.08)}
+.api-titlebar{display:flex;align-items:center;gap:8px;padding:13px 16px;background:#211d14;border-bottom:1px solid rgba(255,255,255,.07)}
+.api-titlebar .dot{width:12px;height:12px;border-radius:50%;flex:none}
+.dot-r{background:#ff5f57}.dot-y{background:#febc2e}.dot-g{background:#28c840}
+.api-filename{margin-left:8px;font-family:"Geist Mono",monospace;font-size:12px;color:rgba(245,241,230,.55);letter-spacing:.02em}
+.api-window .api-code{background:transparent;color:#e8e3d5;border-radius:0;box-shadow:none;padding:20px 22px 68px}
+html[data-theme="dark"] .api-window .api-code{background:transparent;color:#e8e3d5}
+.tok-str{color:#a6d189}.tok-key{color:#82aaff}.tok-kw{color:#c792ea}.tok-fn{color:#ffd21a}.tok-num{color:#f78c6c}.tok-var{color:#89ddff}.tok-flag{color:#ff7a93}.tok-const{color:#ffcb6b}
+.api-window .api-copy{right:14px;bottom:14px;width:auto;min-width:44px;height:44px;padding:0 13px;display:inline-flex;align-items:center;justify-content:center;gap:7px;background:rgba(255,255,255,.1);color:#f5f1e6;transition:background .18s ease,color .18s ease}
+html[data-theme="dark"] .api-window .api-copy{background:rgba(255,255,255,.1);color:#f5f1e6}
+.api-copy-label{display:none;font:inherit;font-size:13px;font-weight:700;line-height:1}
+.api-copy.copied .api-copy-label{display:inline}
+.api-window .api-copy:hover,.api-window .api-copy.copied{background:var(--yellow);color:#14110b}
+@media(max-width:520px){.api-window .api-code{padding:18px 16px 64px}}
