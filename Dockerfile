@@ -18,6 +18,7 @@ RUN npm run build
 # verifikasi itu (pernah kejadian di v33).
 RUN cp tiktok8OxxmAk00UH2gcaO6rm1MPpm4122TQ0R.txt dist/
 RUN cp "tiktok-developers-site-verification=2F5D9E4b.txt" dist/
+RUN cp tiktoklzr92S7cC42SPQxqaXFFjHcmcTAi3Q8m.txt dist/
 
 # Fly.io menyuntik PORT lewat env; nilai default di sini hanya fallback
 # (server.ts membaca process.env.PORT || 3000).
