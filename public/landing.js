@@ -340,15 +340,23 @@
   });
   filterFaq("umum");
 
-  /* ---------- cat buddy bubble per section ---------- */
-  var bubbleClosed = false;
-  document.getElementById("bubbleX").addEventListener("click", function(){
-    bubbleClosed = true;
-    bubble.classList.add("gone");
+  /* ---------- cat buddy bubble: hidden until the cat is clicked ---------- */
+  var bubbleOpen = false;
+  var buddyCat = document.getElementById("buddyCat");
+  function setBubble(open){
+    bubbleOpen = !!open;
+    bubble.classList.toggle("gone", !bubbleOpen);
+    bubble.setAttribute("aria-hidden", bubbleOpen ? "false" : "true");
+    if (buddyCat) buddyCat.setAttribute("aria-expanded", bubbleOpen ? "true" : "false");
+  }
+  setBubble(false);
+  document.getElementById("bubbleX").addEventListener("click", function(){ setBubble(false); });
+  if (buddyCat) buddyCat.addEventListener("click", function(){ setBubble(!bubbleOpen); });
+  document.addEventListener("click", function(e){
+    if (bubbleOpen && !e.target.closest(".buddy")) setBubble(false);
   });
-  document.getElementById("buddyCat").addEventListener("click", function(){
-    bubbleClosed = !bubbleClosed;
-    bubble.classList.toggle("gone", bubbleClosed);
+  document.addEventListener("keydown", function(e){
+    if (bubbleOpen && e.key === "Escape") setBubble(false);
   });
 
   if ("IntersectionObserver" in window){
