@@ -1147,3 +1147,7 @@ html[data-theme="dark"] .btn-demo:hover{background:var(--yellow);color:#141310;b
 
 .final .btn-demo{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.75);margin-top:0}
 .final .btn-demo:hover{background:var(--yellow);color:#141310;border-color:var(--yellow)}
+
+/* Final CTA demo button: card is black in both themes, keep high contrast */
+.final-card .final-actions a.btn-demo,html[data-theme="dark"] .final-card .final-actions a.btn-demo{background:#ffd600;color:#141310;border:2px solid #ffd600;margin-top:0;opacity:1;visibility:visible}
+.final-card .final-actions a.btn-demo:hover,html[data-theme="dark"] .final-card .final-actions a.btn-demo:hover{background:#fff;color:#141310;border-color:#fff}
