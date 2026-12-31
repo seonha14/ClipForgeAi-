@@ -135,6 +135,19 @@ header.top{height:72px;flex:none;border-bottom:1px solid var(--line);padding:0 1
 @media (min-width:768px){.ver-badge{display:inline-block}}
 .demo-badge{padding:5px 11px;background:#141310;color:var(--yellow);border-radius:999px;
   font-family:"Geist Mono",monospace;font-size:10.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase}
+.head-links{display:flex;align-items:center;gap:8px;flex:none}
+.head-link{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 14px;
+  border-radius:999px;border:1px solid rgba(0,0,0,.18);background:#ffffff;color:#141310;
+  font-size:13px;font-weight:600;line-height:1;text-decoration:none;white-space:nowrap;transition:all .18s}
+.head-link:hover{border-color:rgba(0,0,0,.4);transform:translateY(-1px)}
+.head-link:active{transform:scale(.97)}
+.head-link.primary{background:var(--yellow);border-color:var(--yellow);font-weight:700}
+.head-link.primary:hover{border-color:#141310}
+@media (max-width:639px){
+  header.top{height:auto;min-height:72px;flex-wrap:wrap;padding-top:10px;padding-bottom:10px;row-gap:8px}
+  .head-links{order:3;width:100%}
+  .head-link{flex:1;height:36px}
+}
 .head-right{display:flex;align-items:center;gap:10px;flex:none}
 @media (min-width:1024px){.head-right{gap:14px}}
 .icon-btn{width:42px;height:42px;border-radius:50%;border:1px solid rgba(0,0,0,.14);
