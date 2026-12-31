@@ -134,6 +134,10 @@ app.use(
           "https://platform-lookaside.fbsbx.com", // Facebook avatars
           "https://*.googleusercontent.com", // Google profile pictures
         ],
+        // Cloudflare Web Analytics (automatic setup): beacon script +
+        // RUM endpoint only, nothing else widened.
+        "script-src": ["'self'", "https://static.cloudflareinsights.com"],
+        "connect-src": ["'self'", "https://cloudflareinsights.com"],
         "media-src": [
           "'self'",
           "blob:",
