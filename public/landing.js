@@ -5,7 +5,7 @@
   /* ---------- i18n ---------- */
   var dict = {
     id:{
-      ctaTop:"Join Beta Tester", ctaHero:"Join Beta Tester", maintBadge:"Sedang Maintenance",
+      ctaTop:"Join Beta Tester", ctaHero:"Join Beta Tester", ctaDemo:"Lihat Demo", maintBadge:"Sedang Maintenance",
       heroH1:'Satu Video, <span class="a">Empat Platform</span>, Sekali Upload.',
       heroP:"UploadIn memposting videomu ke TikTok, YouTube Shorts, Instagram Reels, dan Facebook Reels — langsung, atau sesuai jadwal yang kamu atur.",
       stmtH2:"Di balik tiap postingan,<br>ada satu upload.",
@@ -74,7 +74,7 @@
       }
     },
     en:{
-      ctaTop:"Join Beta Tester", ctaHero:"Join Beta Tester", maintBadge:"Under Maintenance",
+      ctaTop:"Join Beta Tester", ctaHero:"Join Beta Tester", ctaDemo:"View Demo", maintBadge:"Under Maintenance",
       heroH1:'One Video, <span class="a">Four Platforms</span>, One Upload.',
       heroP:"UploadIn posts your video to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels — right away, or on the schedule you set.",
       stmtH2:"Behind every post,<br>there is one upload.",

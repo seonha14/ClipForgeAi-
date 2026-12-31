@@ -10388,6 +10388,14 @@ async function startServer() {
         }
         return next();
       });
+      // Public web-app demo (public/demo.html + demo.js, generic data).
+      // Scripts are external same-origin files, so the strict CSP
+      // (script-src 'self') needs no relaxation for this route.
+      app.get("/demo", (_req, res) => {
+        res.sendFile(path.join(distPath, "demo.html"), {
+          headers: { "Cache-Control": "no-cache" },
+        });
+      });
       // Static legal pages (plain HTML, no JS) for platform review checkers.
       app.get("/privacy-policy", (_req, res) => {
         res.sendFile(path.join(distPath, "privacy-policy.html"), {

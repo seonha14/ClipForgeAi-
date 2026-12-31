@@ -1136,3 +1136,11 @@ html[data-theme="dark"] .feat-nav{background:#2a251b;border-color:rgba(255,244,2
 html[data-theme="dark"] .feat-nav .dots button i{background:#7a705c}
 html[data-theme="dark"] .feat-nav .dots button.active i{background:#ffd21a}
 html[data-theme="dark"] .feat-count{color:#fff7e0}
+
+/* v1.9.56 hero CTA row: Join + Lihat Demo */
+.hero-ctas{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;align-items:center;margin-top:24px}
+.hero .hero-ctas .btn{margin-top:0!important}
+.btn-demo{background:transparent;color:var(--ink);border:2px solid var(--ink)}
+.btn-demo:hover{background:var(--yellow);color:var(--ink)}
+html[data-theme="dark"] .btn-demo{background:transparent;color:#fff;border-color:rgba(255,255,255,.7)}
+html[data-theme="dark"] .btn-demo:hover{background:var(--yellow);color:#141310;border-color:var(--yellow)}
