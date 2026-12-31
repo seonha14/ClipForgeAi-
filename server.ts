@@ -10396,6 +10396,12 @@ async function startServer() {
           headers: { "Cache-Control": "no-cache" },
         });
       });
+      app.get("/llms.txt", (_req, res) => {
+        res.type("text/plain; charset=utf-8");
+        res.sendFile(path.join(distPath, "llms.txt"), {
+          headers: { "Cache-Control": "no-cache" },
+        });
+      });
       // Static legal pages (plain HTML, no JS) for platform review checkers.
       app.get("/privacy-policy", (_req, res) => {
         res.sendFile(path.join(distPath, "privacy-policy.html"), {

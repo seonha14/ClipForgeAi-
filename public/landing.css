@@ -1144,3 +1144,6 @@ html[data-theme="dark"] .feat-count{color:#fff7e0}
 .btn-demo:hover{background:var(--yellow);color:var(--ink)}
 html[data-theme="dark"] .btn-demo{background:transparent;color:#fff;border-color:rgba(255,255,255,.7)}
 html[data-theme="dark"] .btn-demo:hover{background:var(--yellow);color:#141310;border-color:var(--yellow)}
+
+.final .btn-demo{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.75);margin-top:0}
+.final .btn-demo:hover{background:var(--yellow);color:#141310;border-color:var(--yellow)}

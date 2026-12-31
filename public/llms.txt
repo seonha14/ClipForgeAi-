@@ -1,0 +1,15 @@
+# UploadIn
+
+> UploadIn helps short-form creators and clippers upload one video and auto-post it to TikTok, YouTube Shorts, Instagram Reels, and Facebook Reels, with scheduling for each connected account. Satu Video, Empat Platform, Sekali Upload.
+
+## Links
+
+- [Home](https://uploadin.id/): What UploadIn does and how it works.
+- [Demo](https://uploadin.id/demo): Interactive demo of the UploadIn web app with example data. No sign-in needed.
+- [Join Beta Tester](https://uploadin.id/join): Join the first beta wave.
+- [Privacy Policy](https://uploadin.id/privacy-policy)
+- [Terms of Service](https://uploadin.id/terms-of-service)
+
+## Contact
+
+- support@uploadin.id
