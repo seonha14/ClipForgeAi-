@@ -10376,7 +10376,7 @@ async function startServer() {
         const host = (req.hostname || "").toLowerCase();
         if (host === "uploadin.id" || host === "www.uploadin.id") {
           return res.sendFile(path.join(distPath, "landing.html"), {
-            headers: { "Cache-Control": "no-cache" },
+            headers: { "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=86400" },
           });
         }
         return next();

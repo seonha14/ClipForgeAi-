@@ -240,7 +240,6 @@
     playIcon.textContent = paused ? "\u25B6" : "\u275A\u275A";
     playBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
     if (flowOverlayIcon) flowOverlayIcon.textContent = paused ? "\u25B6" : "\u275A\u275A";
-    flowOverlay.setAttribute("aria-label", paused ? "Play" : "Pause");
     flowOverlay.classList.toggle("is-playing", !paused);
     flowOverlay.classList.toggle("is-paused", paused);
   }

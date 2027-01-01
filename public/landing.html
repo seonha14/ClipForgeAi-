@@ -16,11 +16,12 @@
 <meta property="og:url" content="https://uploadin.id/">
 <meta property="og:image" content="https://uploadin.id/og.png">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="preload" as="image" href="/flow-poster.webp" type="image/webp" fetchpriority="high">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <script src="/lang-init.js?v=1.9.53"></script>
-<link rel="stylesheet" href="/landing.css?v=1.9.59">
+<link rel="stylesheet" href="/landing.css?v=1.9.61">
 </head>
 <body>
 <a class="skip-link" href="#main">Lewati ke isi halaman / Skip to content</a>
@@ -41,7 +42,7 @@
 </svg>
 
 <header id="topbar">
-  <a class="wordmark" href="#" aria-label="UploadIn"><img class="logo-icon" src="/icons/icon-192.png" alt="" width="28" height="28">Upload<span class="in">In</span><sup>®</sup></a>
+  <a class="wordmark" href="#"><img class="logo-icon" src="/icons/icon-192.png" alt="" width="28" height="28">Upload<span class="in">In</span><sup>®</sup></a>
   <div class="top-right">
     <div class="lang" role="group" aria-label="Language">
       <button type="button" data-lang="id">ID</button>
@@ -67,8 +68,8 @@
     <span class="maint-badge"><i></i><span data-i18n="maintBadge">Under Maintenance</span></span>
     <div class="stage-wrap" id="stageWrap">
       <div class="stage" id="stage">
-        <video class="stage-video" id="flowVideo" src="/flow-motion.mp4" poster="/flow-poster.jpg" autoplay loop playsinline preload="none" aria-label="UploadIn flow"></video>
-        <button type="button" class="stage-play-overlay" id="flowOverlay" aria-label="Play"><span class="overlay-btn" id="flowOverlayIcon">&#9654;</span><span class="overlay-label" data-i18n="flowPlaySound">Putar dengan suara</span></button>
+        <video class="stage-video" id="flowVideo" src="/flow-motion.mp4" poster="/flow-poster.webp" fetchpriority="high" autoplay loop playsinline preload="none" aria-label="UploadIn flow"></video>
+        <button type="button" class="stage-play-overlay" id="flowOverlay"><span class="overlay-btn" id="flowOverlayIcon">&#9654;</span><span class="overlay-label" data-i18n="flowPlaySound">Putar dengan suara</span></button>
       </div>
       <div class="stage-controls">
         <button type="button" class="play-btn" id="playBtn" aria-label="Pause"><span id="playIcon">❚❚</span></button>
@@ -95,7 +96,7 @@
   <section class="statement" data-bubble="statement">
     <h2 data-i18n="stmtH2">Di balik tiap postingan,<br>ada satu upload.</h2>
     <p data-i18n="stmtP">Hubungkan akunmu sekali saja. Setelah itu, satu kali upload cukup untuk semua platform tujuanmu.</p>
-    <div class="platforms" aria-label="Platform: TikTok, YouTube Shorts, Instagram Reels, Facebook Reels">
+    <div class="platforms" role="img" aria-label="Platform: TikTok, YouTube Shorts, Instagram Reels, Facebook Reels">
       <div class="marquee-track" aria-hidden="true"><div class="marquee-group"><span>TikTok</span><span>YouTube <small>Shorts</small></span><span>Instagram <small>Reels</small></span><span>Facebook <small>Reels</small></span></div><div class="marquee-group"><span>TikTok</span><span>YouTube <small>Shorts</small></span><span>Instagram <small>Reels</small></span><span>Facebook <small>Reels</small></span></div></div>
     </div>
   </section>
@@ -212,7 +213,7 @@
             </div>
           </div>
         </div>
-      <div class="feat-nav" aria-label="Navigasi fitur">
+      <div class="feat-nav" role="group" aria-label="Navigasi fitur">
             <button type="button" id="featPrev" aria-label="Fitur sebelumnya">&#8249;</button>
             <div class="dots" id="dots">
               <button type="button" class="active" aria-label="Fitur 1 dari 4"><i></i></button>
@@ -390,6 +391,6 @@ curl_close($ch);
 </div>
 
 
-<script src="/landing.js?v=1.9.59" defer></script>
+<script src="/landing.js?v=1.9.61" defer></script>
 </body>
 </html>
