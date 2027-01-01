@@ -1,0 +1,63 @@
+{
+  "specVersion": "1.0",
+  "entries": [
+    {
+      "identifier": "urn:air:uploadin.id:pages:home",
+      "displayName": "UploadIn \u2014 Upload once, post everywhere",
+      "type": "text/html",
+      "url": "https://uploadin.id/",
+      "representativeQueries": [
+        "What is UploadIn?",
+        "How do I post one video to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels at once?"
+      ]
+    },
+    {
+      "identifier": "urn:air:uploadin.id:pages:demo",
+      "displayName": "UploadIn interactive demo",
+      "type": "text/html",
+      "url": "https://uploadin.id/demo",
+      "representativeQueries": [
+        "Show me the UploadIn dashboard demo",
+        "Can I try UploadIn without signing in?"
+      ]
+    },
+    {
+      "identifier": "urn:air:uploadin.id:pages:join",
+      "displayName": "Join UploadIn beta",
+      "type": "text/html",
+      "url": "https://uploadin.id/join",
+      "representativeQueries": [
+        "How do I join the UploadIn beta?",
+        "Sign up for UploadIn beta tester access"
+      ]
+    },
+    {
+      "identifier": "urn:air:uploadin.id:pages:llms",
+      "displayName": "UploadIn llms.txt",
+      "type": "text/plain",
+      "url": "https://uploadin.id/llms.txt",
+      "representativeQueries": [
+        "Summarize UploadIn for an AI agent",
+        "What public pages does UploadIn have?"
+      ]
+    },
+    {
+      "identifier": "urn:air:uploadin.id:pages:privacy",
+      "displayName": "UploadIn Privacy Policy",
+      "type": "text/html",
+      "url": "https://uploadin.id/privacy-policy",
+      "representativeQueries": [
+        "What data does UploadIn collect?"
+      ]
+    },
+    {
+      "identifier": "urn:air:uploadin.id:pages:terms",
+      "displayName": "UploadIn Terms of Service",
+      "type": "text/html",
+      "url": "https://uploadin.id/terms-of-service",
+      "representativeQueries": [
+        "What are UploadIn's terms of service?"
+      ]
+    }
+  ]
+}

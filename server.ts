@@ -10357,6 +10357,9 @@ async function startServer() {
           if (filePath.endsWith('sw.js') || filePath.endsWith('.webmanifest')) {
             res.setHeader("Cache-Control", "no-cache");
           }
+          if (filePath.includes('/fonts/') && filePath.endsWith('.woff2')) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
           if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css|png|jpg|jpeg|webp|svg|woff2?)$/.test(filePath)) {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
           }
@@ -10398,6 +10401,14 @@ async function startServer() {
       app.get("/demo", (_req, res) => {
         res.sendFile(path.join(distPath, "demo.html"), {
           headers: { "Cache-Control": "no-cache" },
+        });
+      });
+      // ARD manifest (Agentic Resource Discovery): public resources only.
+      // Explicit route because express.static ignores dotfile paths.
+      app.get("/.well-known/ard.json", (_req, res) => {
+        res.type("application/json; charset=utf-8");
+        res.sendFile(path.join(distPath, "ard.json"), {
+          headers: { "Cache-Control": "public, max-age=3600" },
         });
       });
       app.get("/llms.txt", (_req, res) => {
