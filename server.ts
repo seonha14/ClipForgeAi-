@@ -10365,6 +10365,11 @@ async function startServer() {
           // DEF-04: sw.js + manifest must revalidate every load so a new
           // service worker is picked up promptly after deploy (browsers
           // cap SW-script caching at 24h).
+          // Machine-readable public files (robots/llms/ARD): long edge
+          // cache so crawlers/audits never wait on the slow origin.
+          if (/(robots\.txt|llms\.txt|ard\.json)$/.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400");
+          }
           if (filePath.endsWith('sw.js') || filePath.endsWith('.webmanifest')) {
             res.setHeader("Cache-Control", "no-cache");
           }
@@ -10428,13 +10433,13 @@ async function startServer() {
       app.get("/.well-known/ard.json", (_req, res) => {
         res.type("application/json; charset=utf-8");
         res.sendFile(path.join(distPath, "ard.json"), {
-          headers: { "Cache-Control": "public, max-age=3600" },
+          headers: { "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400" },
         });
       });
       app.get("/llms.txt", (_req, res) => {
         res.type("text/plain; charset=utf-8");
         res.sendFile(path.join(distPath, "llms.txt"), {
-          headers: { "Cache-Control": "no-cache" },
+          headers: { "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400" },
         });
       });
       // Static legal pages (plain HTML, no JS) for platform review checkers.

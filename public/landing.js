@@ -169,9 +169,8 @@
 
   /* ---------- header state ---------- */
   var topbar = document.getElementById("topbar");
-  function onScrollHeader(){
-    topbar.classList.toggle("scrolled", window.scrollY > window.innerHeight * 0.72);
-  }
+  var viewportH = window.innerHeight;
+  window.addEventListener("resize", function(){ viewportH = window.innerHeight; }, { passive:true });
 
   /* ---------- sticky feature slides ---------- */
   var track = document.getElementById("track");
@@ -187,9 +186,14 @@
       list.forEach(function(el, j){ el.classList.toggle("active", j === i); });
     });
   }
-  function onScrollFeatures(){
+  // Read all geometry before any DOM write in the same frame;
+  // interleaving class writes with rect reads forced a reflow
+  // on every scroll tick (Lighthouse forced-reflow insight).
+  function onScrollFrame(){
+    var y = window.scrollY;
     var r = track.getBoundingClientRect();
-    var total = track.offsetHeight - window.innerHeight;
+    var total = track.offsetHeight - viewportH;
+    topbar.classList.toggle("scrolled", y > viewportH * 0.72);
     if (total <= 0) return;
     var p = Math.min(1, Math.max(0, -r.top / Math.max(1, total)));
     setSlide(Math.min(slides.length - 1, Math.floor(p * slides.length)));
@@ -197,7 +201,7 @@
   dotBtns.forEach(function(b, i){
     b.addEventListener("click", function(){
       var top = track.getBoundingClientRect().top + window.scrollY;
-      var total = track.offsetHeight - window.innerHeight;
+      var total = track.offsetHeight - viewportH;
       if (total <= 0){ setSlide(i); return; }
       window.scrollTo({ top: top + total * (i / slides.length + 0.08), behavior: reduced ? "auto" : "smooth" });
     });
@@ -208,11 +212,11 @@
     if (!ticking){
       ticking = true;
       requestAnimationFrame(function(){
-        onScrollHeader(); onScrollFeatures(); ticking = false;
+        onScrollFrame(); ticking = false;
       });
     }
   }, { passive:true });
-  onScrollHeader(); onScrollFeatures();
+  onScrollFrame();
 
   /* ---------- flow stage video (18s loop) ---------- */
   var stage = document.getElementById("stage"),
