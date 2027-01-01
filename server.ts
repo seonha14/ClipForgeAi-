@@ -136,7 +136,7 @@ app.use(
         ],
         // Cloudflare Web Analytics (automatic setup): beacon script +
         // RUM endpoint only, nothing else widened.
-        "script-src": ["'self'", "https://static.cloudflareinsights.com"],
+        "script-src": ["'self'", "https://static.cloudflareinsights.com", "'sha256-dpmRiYCFE/tWlC38OlRLyy5A60T9rC0JGQLLQsLcKNM='"], // hash = inline lang-init in landing.html
         "connect-src": ["'self'", "https://cloudflareinsights.com"],
         "media-src": [
           "'self'",
