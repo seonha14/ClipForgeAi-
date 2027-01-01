@@ -7,6 +7,7 @@
 - [Home](https://uploadin.id/): What UploadIn does and how it works.
 - [Demo](https://uploadin.id/demo): Interactive demo of the UploadIn web app with example data. No sign-in needed.
 - [Join Beta Tester](https://uploadin.id/join): Join the first beta wave.
+- [Agent Skill](https://uploadin.id/.well-known/agent-skills/uploadin-publish/SKILL.md): How an AI agent publishes via the UploadIn API (beta invitation, X-API-Key required).
 - [Privacy Policy](https://uploadin.id/privacy-policy)
 - [Terms of Service](https://uploadin.id/terms-of-service)
 

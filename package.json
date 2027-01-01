@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "1.9.68",
+  "version": "1.9.69",
   "type": "module",
   "engines": {
     "node": ">=20"

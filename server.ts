@@ -10436,6 +10436,13 @@ async function startServer() {
           headers: { "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400" },
         });
       });
+      app.get("/.well-known/agent-skills/uploadin-publish/SKILL.md", (_req, res) => {
+        res.type("text/markdown; charset=utf-8");
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.sendFile(path.join(distPath, "agent-skills/uploadin-publish/SKILL.md"), {
+          headers: { "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400" },
+        });
+      });
       app.get("/llms.txt", (_req, res) => {
         res.type("text/plain; charset=utf-8");
         res.sendFile(path.join(distPath, "llms.txt"), {

@@ -2,62 +2,32 @@
   "specVersion": "1.0",
   "entries": [
     {
-      "identifier": "urn:air:uploadin.id:pages:home",
-      "displayName": "UploadIn \u2014 Upload once, post everywhere",
-      "type": "text/html",
-      "url": "https://uploadin.id/",
+      "identifier": "urn:air:uploadin.id:skills:uploadin-publish",
+      "displayName": "UploadIn Publish API skill",
+      "description": "Agent skill for publishing one short-form video to connected TikTok, YouTube Shorts, Instagram Reels and Facebook Reels accounts through the UploadIn API. API access is currently by beta invitation and requires an X-API-Key.",
+      "type": "application/agent-skills+md",
+      "url": "https://uploadin.id/.well-known/agent-skills/uploadin-publish/SKILL.md",
       "representativeQueries": [
-        "What is UploadIn?",
-        "How do I post one video to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels at once?"
-      ]
-    },
-    {
-      "identifier": "urn:air:uploadin.id:pages:demo",
-      "displayName": "UploadIn interactive demo",
-      "type": "text/html",
-      "url": "https://uploadin.id/demo",
-      "representativeQueries": [
-        "Show me the UploadIn dashboard demo",
-        "Can I try UploadIn without signing in?"
-      ]
-    },
-    {
-      "identifier": "urn:air:uploadin.id:pages:join",
-      "displayName": "Join UploadIn beta",
-      "type": "text/html",
-      "url": "https://uploadin.id/join",
-      "representativeQueries": [
-        "How do I join the UploadIn beta?",
-        "Sign up for UploadIn beta tester access"
-      ]
-    },
-    {
-      "identifier": "urn:air:uploadin.id:pages:llms",
-      "displayName": "UploadIn llms.txt",
-      "type": "text/plain",
-      "url": "https://uploadin.id/llms.txt",
-      "representativeQueries": [
-        "Summarize UploadIn for an AI agent",
-        "What public pages does UploadIn have?"
-      ]
-    },
-    {
-      "identifier": "urn:air:uploadin.id:pages:privacy",
-      "displayName": "UploadIn Privacy Policy",
-      "type": "text/html",
-      "url": "https://uploadin.id/privacy-policy",
-      "representativeQueries": [
-        "What data does UploadIn collect?"
-      ]
-    },
-    {
-      "identifier": "urn:air:uploadin.id:pages:terms",
-      "displayName": "UploadIn Terms of Service",
-      "type": "text/html",
-      "url": "https://uploadin.id/terms-of-service",
-      "representativeQueries": [
-        "What are UploadIn's terms of service?"
-      ]
+        "Publish this video to TikTok and YouTube Shorts with UploadIn",
+        "Schedule a short-form video to all my connected accounts",
+        "Check the status of an UploadIn publish job"
+      ],
+      "capabilities": [
+        "video-publishing",
+        "scheduling",
+        "tiktok",
+        "youtube-shorts",
+        "instagram-reels",
+        "facebook-reels"
+      ],
+      "metadata": {
+        "home": "https://uploadin.id/",
+        "demo": "https://uploadin.id/demo",
+        "joinBeta": "https://uploadin.id/join",
+        "llmsTxt": "https://uploadin.id/llms.txt",
+        "privacyPolicy": "https://uploadin.id/privacy-policy",
+        "termsOfService": "https://uploadin.id/terms-of-service"
+      }
     }
   ]
 }
