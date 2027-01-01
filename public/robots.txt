@@ -19,4 +19,3 @@ Allow: /
 Disallow: /api/
 
 Sitemap: https://uploadin.id/sitemap.xml
-Agentmap: https://uploadin.id/.well-known/ard.json

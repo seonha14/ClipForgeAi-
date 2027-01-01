@@ -154,11 +154,20 @@ app.use(
 // httpOnly session cookie is sent. In dev, localhost origins are allowed.
 // Requests without an Origin header (curl, server-to-server bot) pass.
 const APP_ORIGIN = process.env.APP_URL || "https://clipforge-ai.fly.dev";
+// uploadin.id is the public host; browsers send Origin on font loads,
+// so it must be allowlisted or every font request 500s (CORS error
+// thrown as 500) and Lighthouse reports console errors.
+const ALLOWED_ORIGINS = new Set([
+  APP_ORIGIN,
+  "https://uploadin.id",
+  "https://www.uploadin.id",
+  "https://clipforge-ai.fly.dev",
+]);
 app.use(
   cors({
     origin: (origin, cb) => {
       if (!origin) return cb(null, true);
-      if (origin === APP_ORIGIN) return cb(null, true);
+      if (ALLOWED_ORIGINS.has(origin)) return cb(null, true);
       if (process.env.NODE_ENV !== "production") {
         try {
           const u = new URL(origin);
@@ -169,7 +178,9 @@ app.use(
           /* fall through to deny */
         }
       }
-      cb(new Error("Not allowed by CORS"));
+      // Deny without throwing: an Error here becomes HTTP 500 for
+      // plain static requests that happen to carry an Origin header.
+      cb(null, false);
     },
     credentials: true,
   })
@@ -10359,6 +10370,12 @@ async function startServer() {
           }
           if (filePath.includes('/fonts/') && filePath.endsWith('.woff2')) {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
+          // Landing assets: landing.js/css are cache-busted with ?v=,
+          // poster/icons/og change rarely — 30d cache (Lighthouse
+          // cache-insight) instead of the 4h CDN default.
+          if (/(landing\.(js|css)|flow-poster\.webp|og\.png)$/.test(filePath) || filePath.includes('/icons/')) {
+            res.setHeader("Cache-Control", "public, max-age=2592000");
           }
           if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css|png|jpg|jpeg|webp|svg|woff2?)$/.test(filePath)) {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
