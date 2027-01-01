@@ -16,7 +16,7 @@
 <meta property="og:url" content="https://uploadin.id/">
 <meta property="og:image" content="https://uploadin.id/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="preload" as="image" href="/flow-poster.webp" type="image/webp" fetchpriority="high">
+<link rel="preload" as="image" href="/flow-poster.webp?v=1.9.67" type="image/webp" fetchpriority="high">
 <!-- v1.9.64: fonts self-hosted + landing.css inlined (minified) to kill render-blocking chain. Source of truth stays public/landing.css (join.html still links it); re-inline after CSS edits. -->
 <link rel="preload" as="font" type="font/woff2" href="/fonts/geist-latin.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="/fonts/space-grotesk-latin.woff2" crossorigin>
@@ -71,7 +71,7 @@
     <span class="maint-badge"><i></i><span data-i18n="maintBadge">Under Maintenance</span></span>
     <div class="stage-wrap" id="stageWrap">
       <div class="stage" id="stage">
-        <video class="stage-video" id="flowVideo" src="/flow-motion.mp4" poster="/flow-poster.webp" fetchpriority="high" autoplay loop playsinline preload="none" aria-label="UploadIn flow"></video>
+        <video class="stage-video" id="flowVideo" src="/flow-motion.mp4" poster="/flow-poster.webp?v=1.9.67" fetchpriority="high" autoplay loop playsinline preload="none" aria-label="UploadIn flow"></video>
         <button type="button" class="stage-play-overlay" id="flowOverlay"><span class="overlay-btn" id="flowOverlayIcon">&#9654;</span><span class="overlay-label" data-i18n="flowPlaySound">Putar dengan suara</span></button>
       </div>
       <div class="stage-controls">
@@ -394,6 +394,6 @@ curl_close($ch);
 </div>
 
 
-<script src="/landing.js?v=1.9.66" defer></script>
+<script src="/landing.js?v=1.9.67" defer></script>
 </body>
 </html>

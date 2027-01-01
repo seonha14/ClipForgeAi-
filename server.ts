@@ -10374,7 +10374,10 @@ async function startServer() {
           // Landing assets: landing.js/css are cache-busted with ?v=,
           // poster/icons/og change rarely — 30d cache (Lighthouse
           // cache-insight) instead of the 4h CDN default.
-          if (/(landing\.(js|css)|flow-poster\.webp|og\.png)$/.test(filePath) || filePath.includes('/icons/')) {
+          if (/landing\.(js|css)$/.test(filePath) || filePath.endsWith('flow-poster.webp')) {
+            // Versioned with ?v= in landing.html — immutable is safe.
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else if (filePath.endsWith('og.png') || filePath.includes('/icons/')) {
             res.setHeader("Cache-Control", "public, max-age=2592000");
           }
           if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css|png|jpg|jpeg|webp|svg|woff2?)$/.test(filePath)) {
